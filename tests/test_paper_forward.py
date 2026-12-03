@@ -623,6 +623,31 @@ class PaperForwardTests(unittest.TestCase):
             "DESCRIPTIVE_ONLY_NOT_VALIDATED",
         )
 
+
+    def test_summary_rejects_realized_gross_total_mismatch(self):
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
+        ))
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:30:00+00:00", 110, 111, 109, 110
+        ))
+        self.state["realized_gross_pnl_usd"] += 1.0
+
+        with self.assertRaisesRegex(ValueError, "realized_gross_pnl_usd"):
+            paper_summary(self.state)
+
+    def test_summary_rejects_equity_that_does_not_reconcile_to_closed_ledger(self):
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
+        ))
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:30:00+00:00", 110, 111, 109, 110
+        ))
+        self.state["equity_usd"] += 2.0
+
+        with self.assertRaisesRegex(ValueError, "paper equity does not reconcile"):
+            paper_summary(self.state)
+
     def test_summary_reports_gross_only_and_never_claims_net_validation(self):
         process_signal_bar(self.state, signal(), bar(
             "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
@@ -777,6 +802,29 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "missing its estimated cost reserve"):
             paper_portfolio_snapshot(self.state)
+
+
+    def test_summary_rejects_realized_net_counter_mismatch(self):
+        item = signal("verified-cost-summary-mismatch")
+        item["asset"] = "AAPL"
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:30:00+00:00", 95, 96, 94, 95),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+        self.state["realized_net_pnl_usd"] += 0.5
+
+        with self.assertRaisesRegex(ValueError, "realized_net_pnl_usd"):
+            paper_summary(self.state)
 
     def test_verified_cost_stop_close_books_net_pnl_once(self):
         item = signal("verified-cost-stop")

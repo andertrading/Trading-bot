@@ -610,11 +610,91 @@ def process_signal_bar(
     return state
 
 
+
+def _finite_amount(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be finite")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be finite") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite")
+    return result
+
+
+def _validate_realized_ledger(state: dict, closed_trades: list[dict]) -> None:
+    """Fail closed if cached realized totals or equity diverge from closed trades."""
+    initial_capital = _finite_amount(
+        state.get("initial_capital_usd"), "initial_capital_usd"
+    )
+    gross_total = 0.0
+    costs_total = 0.0
+    net_total = 0.0
+    equity_delta = 0.0
+
+    for trade in closed_trades:
+        if not isinstance(trade, dict):
+            raise ValueError("closed paper trade record is invalid")
+        gross = _finite_amount(
+            trade.get("gross_pnl_usd"), "closed_trade.gross_pnl_usd"
+        )
+        gross_total += gross
+        if not math.isfinite(gross_total):
+            raise ValueError("closed paper gross PnL total is invalid")
+
+        if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+            raw_costs = trade.get("costs_usd")
+            raw_net = trade.get("net_pnl_usd")
+            if raw_costs is None and raw_net is None:
+                # The close-side cost evidence was unresolved. Gains are not
+                # credited to spendable equity; losses remain conservative.
+                equity_delta += min(gross, 0.0)
+            elif raw_costs is None or raw_net is None:
+                raise ValueError("verified closed trade has incomplete cost accounting")
+            else:
+                costs = _finite_amount(raw_costs, "closed_trade.costs_usd")
+                net = _finite_amount(raw_net, "closed_trade.net_pnl_usd")
+                if costs < 0:
+                    raise ValueError("closed trade costs cannot be negative")
+                expected_net = gross - costs
+                if not math.isclose(net, expected_net, rel_tol=1e-8, abs_tol=1e-8):
+                    raise ValueError("closed trade net PnL does not reconcile to gross PnL minus costs")
+                costs_total += costs
+                net_total += net
+                equity_delta += net
+        else:
+            if trade.get("costs_usd") is not None or trade.get("net_pnl_usd") is not None:
+                raise ValueError("non-verified closed trade cannot report net costs")
+            equity_delta += gross
+
+    if not all(math.isfinite(value) for value in (costs_total, net_total, equity_delta)):
+        raise ValueError("closed paper ledger totals are invalid")
+
+    cached_totals = (
+        ("realized_gross_pnl_usd", gross_total),
+        ("realized_costs_usd", costs_total),
+        ("realized_net_pnl_usd", net_total),
+    )
+    for field, expected in cached_totals:
+        actual = _finite_amount(state.get(field, 0.0), field)
+        if not math.isclose(actual, expected, rel_tol=1e-8, abs_tol=1e-8):
+            raise ValueError(f"{field} does not reconcile to the closed paper ledger")
+
+    expected_equity = initial_capital + equity_delta
+    actual_equity = _finite_amount(state.get("equity_usd"), "equity_usd")
+    if not math.isfinite(expected_equity) or not math.isclose(
+        actual_equity, expected_equity, rel_tol=1e-8, abs_tol=1e-8
+    ):
+        raise ValueError("paper equity does not reconcile to the closed paper ledger")
+
+
 def paper_summary(state: dict) -> dict:
     _validate_state(state)
     trades = list(state["trades"].values())
     closed = [trade for trade in trades if trade.get("status") == "CLOSED"]
     open_trades = [trade for trade in trades if trade.get("status") == "OPEN"]
+    _validate_realized_ledger(state, closed)
     wins = [trade for trade in closed if float(trade["gross_pnl_usd"]) > 0]
     losses = [trade for trade in closed if float(trade["gross_pnl_usd"]) < 0]
     gross = float(state["realized_gross_pnl_usd"])
