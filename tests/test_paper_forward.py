@@ -43,13 +43,18 @@ class PaperForwardTests(unittest.TestCase):
                 "status": "CLOSED",
                 "cost_mode": "GROSS_DIAGNOSTIC",
                 "gross_pnl_usd": 5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": 1.0,
             },
             "verified": {
                 "status": "CLOSED",
                 "cost_mode": "VERIFIED_REGISTRY",
                 "gross_pnl_usd": 5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": 1.0,
                 "costs_usd": 1.0,
                 "net_pnl_usd": 4.0,
+                "result_r_net": 0.8,
             },
         }
         self.state.update({
@@ -71,6 +76,8 @@ class PaperForwardTests(unittest.TestCase):
                 "status": "CLOSED",
                 "cost_mode": "VERIFIED_REGISTRY",
                 "gross_pnl_usd": -5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": -1.0,
                 "costs_usd": None,
                 "net_pnl_usd": None,
             },
@@ -78,8 +85,11 @@ class PaperForwardTests(unittest.TestCase):
                 "status": "CLOSED",
                 "cost_mode": "VERIFIED_REGISTRY",
                 "gross_pnl_usd": 5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": 1.0,
                 "costs_usd": 1.0,
                 "net_pnl_usd": 4.0,
+                "result_r_net": 0.8,
             },
         }
         self.state.update({
