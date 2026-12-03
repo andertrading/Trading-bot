@@ -43,13 +43,18 @@ class PaperForwardTests(unittest.TestCase):
                 "status": "CLOSED",
                 "cost_mode": "GROSS_DIAGNOSTIC",
                 "gross_pnl_usd": 5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": 1.0,
             },
             "verified": {
                 "status": "CLOSED",
                 "cost_mode": "VERIFIED_REGISTRY",
                 "gross_pnl_usd": 5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": 1.0,
                 "costs_usd": 1.0,
                 "net_pnl_usd": 4.0,
+                "result_r_net": 0.8,
             },
         }
         self.state.update({
@@ -71,6 +76,8 @@ class PaperForwardTests(unittest.TestCase):
                 "status": "CLOSED",
                 "cost_mode": "VERIFIED_REGISTRY",
                 "gross_pnl_usd": -5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": -1.0,
                 "costs_usd": None,
                 "net_pnl_usd": None,
             },
@@ -78,8 +85,11 @@ class PaperForwardTests(unittest.TestCase):
                 "status": "CLOSED",
                 "cost_mode": "VERIFIED_REGISTRY",
                 "gross_pnl_usd": 5.0,
+                "risk_budget_usd": 5.0,
+                "result_r": 1.0,
                 "costs_usd": 1.0,
                 "net_pnl_usd": 4.0,
+                "result_r_net": 0.8,
             },
         }
         self.state.update({
@@ -647,6 +657,19 @@ class PaperForwardTests(unittest.TestCase):
         )
 
 
+
+    def test_summary_rejects_gross_r_multiple_mismatch(self):
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
+        ))
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:30:00+00:00", 110, 111, 109, 110
+        ))
+        self.state["trades"]["s1"]["result_r"] += 1.0
+
+        with self.assertRaisesRegex(ValueError, "result_r does not reconcile"):
+            paper_summary(self.state)
+
     def test_summary_rejects_realized_gross_total_mismatch(self):
         process_signal_bar(self.state, signal(), bar(
             "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
@@ -826,6 +849,29 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing its estimated cost reserve"):
             paper_portfolio_snapshot(self.state)
 
+
+
+    def test_summary_rejects_verified_net_r_multiple_mismatch(self):
+        item = signal("verified-cost-r-mismatch")
+        item["asset"] = "AAPL"
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:30:00+00:00", 95, 96, 94, 95),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+        self.state["trades"]["verified-cost-r-mismatch"]["result_r_net"] += 0.5
+
+        with self.assertRaisesRegex(ValueError, "result_r_net does not reconcile"):
+            paper_summary(self.state)
 
     def test_summary_rejects_realized_net_counter_mismatch(self):
         item = signal("verified-cost-summary-mismatch")

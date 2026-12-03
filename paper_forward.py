@@ -653,10 +653,25 @@ def _validate_realized_ledger(state: dict, closed_trades: list[dict]) -> None:
         if not math.isfinite(gross_total):
             raise ValueError("closed paper gross PnL total is invalid")
 
+        gross_r = _finite_amount(
+            trade.get("result_r"), "closed_trade.result_r"
+        )
+        raw_risk_budget = trade.get("risk_budget_usd")
+        risk_budget = (
+            _number(raw_risk_budget, "closed_trade.risk_budget_usd")
+            if raw_risk_budget is not None else None
+        )
+        if risk_budget is not None and not math.isclose(
+            gross_r, gross / risk_budget, rel_tol=1e-8, abs_tol=1e-8
+        ):
+            raise ValueError("closed trade result_r does not reconcile to gross PnL and risk budget")
+
         if trade.get("cost_mode") == "VERIFIED_REGISTRY":
             raw_costs = trade.get("costs_usd")
             raw_net = trade.get("net_pnl_usd")
             if raw_costs is None and raw_net is None:
+                if trade.get("result_r_net") is not None:
+                    raise ValueError("unresolved verified close cannot report net R")
                 # The close-side cost evidence was unresolved. Gains are not
                 # credited to spendable equity; losses remain conservative.
                 equity_delta += min(gross, 0.0)
@@ -670,12 +685,27 @@ def _validate_realized_ledger(state: dict, closed_trades: list[dict]) -> None:
                 expected_net = gross - costs
                 if not math.isclose(net, expected_net, rel_tol=1e-8, abs_tol=1e-8):
                     raise ValueError("closed trade net PnL does not reconcile to gross PnL minus costs")
+                if risk_budget is None:
+                    raise ValueError("verified closed trade is missing its risk budget")
+                raw_net_r = trade.get("result_r_net")
+                if raw_net_r is not None:
+                    net_r = _finite_amount(
+                        raw_net_r, "closed_trade.result_r_net"
+                    )
+                    if not math.isclose(
+                        net_r, net / risk_budget, rel_tol=1e-8, abs_tol=1e-8
+                    ):
+                        raise ValueError("closed trade result_r_net does not reconcile to net PnL and risk budget")
                 costs_total += costs
                 net_total += net
                 equity_delta += net
         else:
-            if trade.get("costs_usd") is not None or trade.get("net_pnl_usd") is not None:
-                raise ValueError("non-verified closed trade cannot report net costs")
+            if (
+                trade.get("costs_usd") is not None
+                or trade.get("net_pnl_usd") is not None
+                or trade.get("result_r_net") is not None
+            ):
+                raise ValueError("non-verified closed trade cannot report net costs or net R")
             equity_delta += gross
 
     if not all(math.isfinite(value) for value in (costs_total, net_total, equity_delta)):
@@ -797,10 +827,7 @@ def paper_summary(state: dict) -> dict:
         trade.get("cost_mode") == "VERIFIED_REGISTRY"
         and trade.get("costs_usd") is not None
         and trade.get("net_pnl_usd") is not None
-        and (
-            trade.get("result_r_net") is not None
-            or trade.get("risk_budget_usd") is not None
-        )
+        and trade.get("risk_budget_usd") is not None
         for trade in closed
     )
     max_drawdown_pct_net = None
@@ -833,11 +860,7 @@ def paper_summary(state: dict) -> dict:
             if net_losing_pnl > 0 else None
         )
         net_r_values = [
-            float(
-                trade["result_r_net"]
-                if trade.get("result_r_net") is not None
-                else float(trade["net_pnl_usd"]) / float(trade["risk_budget_usd"])
-            )
+            float(trade["net_pnl_usd"]) / float(trade["risk_budget_usd"])
             for trade in closed
         ]
         if not all(math.isfinite(value) for value in net_r_values):
@@ -875,10 +898,7 @@ def paper_summary(state: dict) -> dict:
             trade.get("cost_mode") == "VERIFIED_REGISTRY"
             and trade.get("costs_usd") is not None
             and trade.get("net_pnl_usd") is not None
-            and (
-                trade.get("result_r_net") is not None
-                or trade.get("risk_budget_usd") is not None
-            )
+            and trade.get("risk_budget_usd") is not None
             for trade in timeframe_trades
         )
         timeframe_net = None
@@ -901,11 +921,7 @@ def paper_summary(state: dict) -> dict:
                 float(trade["net_pnl_usd"]) for trade in timeframe_net_losses
             ))
             net_r_values = [
-                float(
-                    trade["result_r_net"]
-                    if trade.get("result_r_net") is not None
-                    else float(trade["net_pnl_usd"]) / float(trade["risk_budget_usd"])
-                )
+                float(trade["net_pnl_usd"]) / float(trade["risk_budget_usd"])
                 for trade in timeframe_trades
             ]
             if not all(math.isfinite(value) for value in net_r_values):
