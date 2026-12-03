@@ -2,8 +2,10 @@ name: eToro Read-Only Market Evidence
 
 on:
   schedule:
-    # 15:17 UTC overlaps London and US regular sessions; avoid the top-of-hour schedule peak.
-    - cron: "17 15 * * 1-5"
+    # GitHub recorded the last seven scheduled starts 60–118 minutes after the
+    # configured cron. 14:30 UTC preserves London/US overlap if delayed by up
+    # to two hours, while still running at the US open when dispatched on time.
+    - cron: "30 14 * * 1-5"
   workflow_dispatch:
 
 permissions:
