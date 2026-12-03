@@ -2,10 +2,10 @@ name: eToro Read-Only Market Evidence
 
 on:
   schedule:
-    # GitHub recorded the last seven scheduled starts 60–118 minutes after the
-    # configured cron. 14:30 UTC preserves London/US overlap if delayed by up
-    # to two hours, while still running at the US open when dispatched on time.
-    - cron: "30 14 * * 1-5"
+    # Recent scheduled starts have arrived 60–165 minutes after the configured
+    # cron. 13:30 UTC keeps the London session open for a longer dispatch delay
+    # while retaining the same single weekday capture and read-only scope.
+    - cron: "30 13 * * 1-5"
   workflow_dispatch:
 
 permissions:
