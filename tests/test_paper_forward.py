@@ -9,7 +9,6 @@ from paper_forward import (
     paper_summary,
     paper_portfolio_snapshot,
     process_signal_bar,
-    _refresh_costs_status,
 )
 
 
@@ -53,9 +52,14 @@ class PaperForwardTests(unittest.TestCase):
                 "net_pnl_usd": 4.0,
             },
         }
-        self.state["costs_status"] = "VERIFIED_NET_COSTS_INCLUDED"
+        self.state.update({
+            "realized_gross_pnl_usd": 10.0,
+            "realized_costs_usd": 1.0,
+            "realized_net_pnl_usd": 4.0,
+            "equity_usd": 1009.0,
+            "costs_status": "VERIFIED_NET_COSTS_INCLUDED",
+        })
 
-        _refresh_costs_status(self.state)
         snapshot = paper_portfolio_snapshot(self.state)
 
         self.assertEqual(self.state["costs_status"], "NOT_INCLUDED_UNVERIFIED")
@@ -78,12 +82,31 @@ class PaperForwardTests(unittest.TestCase):
                 "net_pnl_usd": 4.0,
             },
         }
+        self.state.update({
+            "realized_gross_pnl_usd": 0.0,
+            "realized_costs_usd": 1.0,
+            "realized_net_pnl_usd": 4.0,
+            "equity_usd": 999.0,
+            "costs_status": "VERIFIED_NET_COSTS_INCLUDED",
+        })
 
-        _refresh_costs_status(self.state)
         snapshot = paper_portfolio_snapshot(self.state)
 
         self.assertEqual(self.state["costs_status"], "UNRESOLVED_CLOSE_COSTS")
         self.assertEqual(snapshot["portfolio_basis"], "PAPER_GROSS_CONSERVATIVE_CAPITAL")
+
+
+    def test_snapshot_rejects_realized_ledger_mismatch_before_admitting_capital(self):
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
+        ))
+        process_signal_bar(self.state, signal(), bar(
+            "2026-11-22T10:30:00+00:00", 110, 111, 109, 110
+        ))
+        self.state["realized_gross_pnl_usd"] += 1.0
+
+        with self.assertRaisesRegex(ValueError, "realized_gross_pnl_usd"):
+            paper_portfolio_snapshot(self.state)
 
     def test_initial_virtual_capital_is_separate_and_fixed(self):
         self.assertEqual(self.state["equity_usd"], 1000.0)

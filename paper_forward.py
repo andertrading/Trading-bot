@@ -149,6 +149,16 @@ def paper_portfolio_snapshot(
     Open positions must carry both reserved risk and notional evidence.
     """
     _validate_state(state)
+    if any(not isinstance(trade, dict) for trade in state["trades"].values()):
+        raise ValueError("paper trade record is invalid")
+    closed_trades = [
+        trade for trade in state["trades"].values()
+        if trade.get("status") == "CLOSED"
+    ]
+    _validate_realized_ledger(state, closed_trades)
+    # Re-derive this persisted label on every snapshot; older saved ledgers
+    # may contain a status written before the full-ledger reconciliation.
+    _refresh_costs_status(state)
     if state.get("execution_mode") != "PAPER_ONLY" or state.get("currency") != "USD":
         raise ValueError("paper portfolio must be PAPER_ONLY and denominated in USD")
 
