@@ -1332,6 +1332,18 @@ def _has_daily_gaps(df, asset):
         for session_date in session_dates
         if session_date >= recent_cutoff
     ]
+    calendar_override = getattr(df, "attrs", {}).get("market_calendar_override")
+    override_calendar = None
+    if calendar_override:
+        try:
+            override_calendar = exchange_calendars.get_calendar(calendar_override)
+        except Exception:
+            logger.error(
+                "CALENDARIO ALTERNATIVO NO DISPONIBLE | %s | %s",
+                asset,
+                calendar_override,
+            )
+            return True
 
     for previous_date, current_date in zip(
         recent_dates,
@@ -1340,7 +1352,12 @@ def _has_daily_gaps(df, asset):
         missing_date = previous_date + timedelta(days=1)
 
         while missing_date < current_date:
-            if _is_trading_day(missing_date, asset):
+            is_session = (
+                bool(override_calendar.is_session(pd.Timestamp(missing_date)))
+                if override_calendar is not None
+                else _is_trading_day(missing_date, asset)
+            )
+            if is_session:
                 logger.error(
                     "SESIÓN DIARIA AUSENTE | %s | fecha=%s | anterior=%s | siguiente=%s",
                     asset,
@@ -2320,7 +2337,16 @@ def _extended_daily_yahoo_start(now):
 
 
 def _download_yahoo(asset, config, interval):
+    research_daily_capture = (
+        interval == "1d"
+        and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
     ticker = config.get("yahoo")
+    if research_daily_capture and asset in LONDON_ASSETS:
+        # Research-only proxy: same USD share class listed on SIX, confirmed
+        # on the official iShares product pages. Never used by live/intraday paths.
+        ticker = YAHOO_EXTENDED_DAILY_REPAIR_TICKERS.get(asset, ticker)
 
     if not ticker:
         logger.error("No hay ticker de Yahoo para %s", asset)
@@ -2439,6 +2465,19 @@ def _download_yahoo(asset, config, interval):
             )
             return None
 
+        if research_daily_capture and asset in LONDON_ASSETS:
+            yahoo_exchange = str(
+                meta.get("fullExchangeName") or meta.get("exchangeName") or ""
+            )
+            if not ticker.endswith(".SW") or "swiss" not in yahoo_exchange.lower():
+                logger.error(
+                    "LISTING SIX NO VERIFICADA | %s | ticker=%s | exchange=%s",
+                    asset,
+                    ticker,
+                    yahoo_exchange or "sin verificar",
+                )
+                return None
+
         timestamps = result.get("timestamp", [])
         indicators = result.get("indicators", {})
         quotes = indicators.get("quote", [])
@@ -2552,15 +2591,20 @@ def _download_yahoo(asset, config, interval):
             )
             return None
 
-        research_daily_capture = (
-            interval == "1d"
-            and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
-            in {"1", "true", "yes", "on"}
-        )
         if research_daily_capture:
             lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "1825"))
             research_cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=lookback_days)
             df = df.loc[df.index >= research_cutoff].copy()
+            if asset in LONDON_ASSETS:
+                df.attrs["data_source_ticker"] = ticker
+                df.attrs["market_calendar_override"] = "XSWX"
+                df.attrs["market_data_note"] = (
+                    "SIX USD cross-listing of the same iShares share class; "
+                    "research proxy only, not LSE execution prices or LSE volume"
+                )
+                df.attrs["volume_provenance_note"] = (
+                    "SIX listing volume; not interchangeable with LSE volume"
+                )
 
         if len(df) < 220:
             logger.warning(
