@@ -114,8 +114,17 @@ The captured five-year CSVs have not yet been converted into the runner's histor
 
 Under the proposed RR tolerance, the 887 historical candidate labels fall on 559 distinct trading dates: 294 dates have one asset candidate, 209 have two, 49 have three, and 7 have all four. Consecutive candidate runs reach 14 sessions for AAPL, 13 for MSFT, 19 for NVDA, and 20 for TSLA (median run length: 2 sessions for each asset).
 
-The existing scheduler deduplicates scans of the same asset/timeframe/candle via a stable signal ID, but it can create a new signal on each subsequent daily candle; the entry window expires after two future sessions. Sustained candidate runs can therefore produce repeated daily alerts. Before enabling Telegram alerts, the desired cross-candle policy (for example, one active signal per asset/timeframe or a cooldown) should be decided and tested. This PR does not change alert behavior. Operational alerts remain disabled by default and `STRATEGY_VALIDATED=False`.
-\n### Explicit blockers before any five-year trade backtest
+The existing scheduler deduplicates scans of the same asset/timeframe/candle via a stable signal ID, but it can create a new signal on each subsequent daily candle; the entry window expires after two future sessions. Sustained candidate runs can therefore produce repeated daily alerts.
+
+The offline census now simulates a minimum gap between alerts for the same asset (using completed daily bars, not calendar days). On the 887 tolerance-adjusted candidates:
+- 1-bar gap: 887 hypothetical alerts; 0 suppressed.
+- 2-bar gap: 524 alerts; 363 suppressed (AAPL 145, MSFT 112, NVDA 177, TSLA 90).
+- 3-bar gap: 384 alerts; 503 suppressed (AAPL 104, MSFT 86, NVDA 129, TSLA 65).
+- 5-bar gap: 267 alerts; 620 suppressed (AAPL 74, MSFT 59, NVDA 90, TSLA 44).
+
+A 3-bar minimum gap is a reasonable *research candidate* because the existing entry window lasts two future daily bars; it would prevent another alert until that window has had time to expire. This is only a frequency simulation: it does not prove that the earlier signal was filled, resolved, profitable, or economically valid. No cooldown has been implemented in production, and no alert behavior was changed. Operational alerts remain disabled by default and `STRATEGY_VALIDATED=False`.
+
+### Explicit blockers before any five-year trade backtest
 
 | Gate | Current evidence | What remains required |
 |---|---|---|
