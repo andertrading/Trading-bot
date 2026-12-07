@@ -346,6 +346,26 @@ class PaperForwardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "estimated stop costs require VERIFIED_REGISTRY cost mode"):
             process_signal_bar(self.state, signal("new-entry"), fill_bar)
 
+    def test_portfolio_snapshot_rejects_unreconciled_legacy_open_risk(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(ValueError, "missing entry, stop, quantity, or risk-budget evidence"):
+            paper_portfolio_snapshot(self.state)
+
+    def test_paper_summary_rejects_unreconciled_legacy_open_risk(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(ValueError, "missing entry, stop, quantity, or risk-budget evidence"):
+            paper_summary(self.state)
+
     def test_open_legacy_trade_without_stop_risk_evidence_blocks_new_entries(self):
         self.state["trades"]["legacy-open"] = {
             "status": "OPEN",
