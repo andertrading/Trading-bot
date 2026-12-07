@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - research/extended-daily-history-5y-20261122
 
   workflow_dispatch:
 
