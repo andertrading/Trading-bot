@@ -215,7 +215,14 @@ def _unreconciled_open_risk_count(state: dict) -> int:
 
 
 def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
-    """Return a validated cash reserve, including legacy verified-cost trades."""
+    """Return a reconciled USD cash reserve, including verified stop costs."""
+    cost_mode = trade.get("cost_mode")
+    has_cost_estimate = trade.get("estimated_stop_costs_usd") is not None
+    if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+        raise ValueError("paper trade cost mode is invalid")
+    if cost_mode != "VERIFIED_REGISTRY" and has_cost_estimate:
+        raise ValueError("estimated stop costs require VERIFIED_REGISTRY cost mode")
+
     has_entry_evidence = any(
         field in trade
         for field in ("entry_fill_price", "quantity", "entry_timestamp")
@@ -225,29 +232,61 @@ def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
             raise ValueError(
                 "open paper trade is missing quantity or entry fill price"
             )
-        entry_price = _number(
-            trade["entry_fill_price"], "entry_fill_price"
-        )
+        entry_price = _number(trade["entry_fill_price"], "entry_fill_price")
         quantity = _number(trade["quantity"], "quantity")
-        calculated_notional = entry_price * quantity
-        if not math.isfinite(calculated_notional):
-            raise ValueError("calculated paper trade notional is invalid")
+        conversion_rate = 1.0
+        if cost_mode == "VERIFIED_REGISTRY":
+            conversion_rate = _number(
+                trade.get("risk_conversion_rate_to_usd"),
+                "risk_conversion_rate_to_usd",
+            )
+        elif trade.get("risk_conversion_rate_to_usd") is not None:
+            recorded_rate = _number(
+                trade["risk_conversion_rate_to_usd"],
+                "risk_conversion_rate_to_usd",
+            )
+            if not math.isclose(recorded_rate, 1.0, rel_tol=0.0, abs_tol=1e-8):
+                raise ValueError(
+                    "gross-diagnostic cash notional must use USD-normalized prices"
+                )
+        calculated_notional_usd = entry_price * quantity * conversion_rate
+        if not math.isfinite(calculated_notional_usd):
+            raise ValueError("calculated paper trade USD notional is invalid")
         tolerance = max(1e-8, abs(notional_usd) * 1e-8)
-        if abs(calculated_notional - notional_usd) > tolerance:
+        if abs(calculated_notional_usd - notional_usd) > tolerance:
             raise ValueError(
-                "paper trade notional does not match quantity multiplied by entry fill price"
+                "paper trade USD notional does not match entry fill, quantity, and conversion rate"
             )
 
-    if "cash_reserved_usd" in trade:
-        reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
-    elif trade.get("cost_mode") == "VERIFIED_REGISTRY":
+    if cost_mode == "VERIFIED_REGISTRY":
         if "estimated_stop_costs_usd" not in trade:
             raise ValueError("verified open trade is missing its estimated cost reserve")
-        reserved = notional_usd + _number(
-            trade["estimated_stop_costs_usd"], "estimated_stop_costs_usd"
-        )
+        raw_estimated_costs = trade["estimated_stop_costs_usd"]
+        if isinstance(raw_estimated_costs, bool):
+            raise ValueError("estimated_stop_costs_usd must be a finite non-negative number")
+        try:
+            estimated_costs = float(raw_estimated_costs)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "estimated_stop_costs_usd must be a finite non-negative number"
+            ) from exc
+        if not math.isfinite(estimated_costs) or estimated_costs < 0:
+            raise ValueError("estimated_stop_costs_usd must be a finite non-negative number")
+        minimum_verified_reserve = notional_usd + estimated_costs
+        if "cash_reserved_usd" in trade:
+            reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
+            tolerance = max(1e-8, abs(minimum_verified_reserve) * 1e-8)
+            if reserved + tolerance < minimum_verified_reserve:
+                raise ValueError(
+                    "verified paper trade cash reserve is below notional plus estimated costs"
+                )
+        else:
+            reserved = minimum_verified_reserve
+    elif "cash_reserved_usd" in trade:
+        reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
     else:
         reserved = notional_usd
+
     if reserved + 1e-9 < notional_usd:
         raise ValueError("paper trade cash reserve cannot be below its notional")
     return reserved
