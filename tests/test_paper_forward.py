@@ -331,6 +331,21 @@ class PaperForwardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "below its calculated stop-loss exposure"):
             process_signal_bar(self.state, signal("second-entry"), fill_bar)
 
+    def test_gross_open_trade_cannot_smuggle_verified_cost_estimate(self):
+        fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+        self.state["trades"]["mismatched-cost-mode"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "risk_budget_usd": 5.0,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 1.0,
+            "cost_mode": "GROSS_DIAGNOSTIC",
+            "estimated_stop_costs_usd": 2.0,
+        }
+        with self.assertRaisesRegex(ValueError, "estimated stop costs require VERIFIED_REGISTRY cost mode"):
+            process_signal_bar(self.state, signal("new-entry"), fill_bar)
+
     def test_open_legacy_trade_without_stop_risk_evidence_blocks_new_entries(self):
         self.state["trades"]["legacy-open"] = {
             "status": "OPEN",
