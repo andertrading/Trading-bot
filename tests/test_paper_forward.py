@@ -560,6 +560,16 @@ class PaperForwardTests(unittest.TestCase):
         self.assertAlmostEqual(trade["risk_capital_base_usd"], 1000.0)
         self.assertAlmostEqual(trade["notional_usd"], 1000.0)
 
+    def test_state_rejects_unknown_trade_status(self):
+        self.state["trades"]["corrupt"] = {"status": "MAYBE_OPEN"}
+        with self.assertRaisesRegex(ValueError, "paper trade status is invalid"):
+            paper_portfolio_snapshot(self.state)
+
+    def test_state_rejects_malformed_processed_bar_timestamp(self):
+        self.state["processed_bars"]["s1"] = "not-a-timestamp"
+        with self.assertRaises(ValueError):
+            paper_portfolio_snapshot(self.state)
+
     def test_invalid_paper_state_or_missing_open_notional_is_rejected(self):
         process_signal_bar(
             self.state, signal(),
