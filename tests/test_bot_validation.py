@@ -512,6 +512,7 @@ class TestBotValidation(unittest.TestCase):
     def test_twelvedata_daily_claim_without_config_evidence_is_blocked(self):
         candidate = {
             **self.candidate,
+            "asset": "TTWO",
             "data_valid": True,
             "data_timestamp": datetime.now(timezone.utc).isoformat(),
             "data_age_minutes": 1.0,
