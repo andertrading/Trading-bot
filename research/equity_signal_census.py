@@ -20,6 +20,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+import numpy as np
 import pandas as pd
 
 from backtest_v3 import MIN_BARS, PERIODS
@@ -82,8 +83,10 @@ def load_source(zip_path: Path):
             required = ("Open", "High", "Low", "Close", "Volume")
             if any(column not in frame.columns for column in required):
                 raise ValueError(f"{asset}: faltan columnas OHLCV")
-            if not frame[list(required)].apply(pd.to_numeric, errors="coerce").notna().all().all():
-                raise ValueError(f"{asset}: hay valores OHLCV ausentes/no numéricos")
+            for column in required:
+                frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            if not np.isfinite(frame[list(required)].to_numpy(dtype=float)).all():
+                raise ValueError(f"{asset}: hay valores OHLCV ausentes/no finitos")
             if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
                 raise ValueError(f"{asset}: hay precios no positivos")
             if (
