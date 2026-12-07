@@ -129,7 +129,7 @@ def trend_continuation(data, asset, timeframe, index=-1):
 
 def mtf_daily_trend_pullback(data, asset, timeframe, index=-1):
     """M15 pullback only when the last completed daily trend is bullish."""
-    if timeframe != "15m" or not _has_trusted_volume_provenance(data):
+    if timeframe != "15m":
         return {"action": "NO TRADE"}
     row = data.iloc[index]
     if row.get("DAILY_TREND_UP") is not True and row.get("DAILY_TREND_UP") != 1:
@@ -407,7 +407,7 @@ def daily_swing_volume_confirmed_breakout(data, asset, timeframe, index=-1):
 
 def mtf_daily_volume_confirmed_breakout(data, asset, timeframe, index=-1):
     """M15 breakout with completed-daily trend and relative-volume confirmation."""
-    if timeframe != "15m":
+    if timeframe != "15m" or not _has_trusted_volume_provenance(data):
         return {"action": "NO TRADE"}
     row = data.iloc[index]
     if row.get("DAILY_TREND_UP") is not True and row.get("DAILY_TREND_UP") != 1:
