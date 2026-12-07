@@ -1171,7 +1171,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
                 "verification_scope": "FULL_SERIES_OHLC_RECONCILIATION",
                 "source": "https://example.org/corporate-actions",
                 "independent_comparison_source": "https://example.net/independent-ohlc",
-                "source_dataset_sha256": "a" * 64,
+                "reconciled_ohlc_sha256": engine._ohlc_reconciliation_sha256(frame),
                 "reconciled_rows": 5,
                 "expected_rows": 5,
                 "verified_at": "2026-11-22T00:00:00Z",
@@ -1191,6 +1191,33 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         self.assertEqual(
             result.attrs["price_adjustment_verified_at"],
             "2026-11-22T00:00:00Z",
+        )
+
+    def test_full_series_evidence_does_not_apply_to_changed_ohlc_data(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        config = {
+            **engine.ASSETS["BTC"],
+            "twelvedata_daily_adjustment_verification": {
+                "status": "FULL_SERIES_RECONCILED",
+                "verification_scope": "FULL_SERIES_OHLC_RECONCILIATION",
+                "source": "https://example.org/corporate-actions",
+                "independent_comparison_source": "https://example.net/independent-ohlc",
+                "reconciled_ohlc_sha256": engine._ohlc_reconciliation_sha256(frame),
+                "reconciled_rows": 5,
+                "expected_rows": 5,
+                "verified_at": "2026-11-22T00:00:00Z",
+            },
+        }
+        changed = frame.copy()
+        changed.iloc[-1, changed.columns.get_loc("Close")] += 0.01
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(changed, "BTC", "1d")
+        self.assertFalse(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
     def test_corporate_action_spot_check_does_not_verify_full_daily_series(self):
