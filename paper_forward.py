@@ -463,7 +463,13 @@ def _finish_trade(
     exit_bar: dict | None = None,
 ) -> None:
     quantity = float(trade["quantity"])
-    pnl = (exit_price - float(trade["entry_fill_price"])) * quantity
+    conversion_rate = 1.0
+    if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+        conversion_rate = _number(
+            trade.get("risk_conversion_rate_to_usd"),
+            "risk_conversion_rate_to_usd",
+        )
+    pnl = (exit_price - float(trade["entry_fill_price"])) * quantity * conversion_rate
     costs = None
     net_pnl = None
     if trade.get("cost_mode") == "VERIFIED_REGISTRY":
