@@ -71,6 +71,33 @@ class EquitySignalCensusTests(unittest.TestCase):
             for name, value in csv_files.items():
                 archive.writestr(name, value)
 
+    def test_census_accepts_extracted_artifact_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / "fixture.zip"
+            extracted = Path(directory) / "extracted"
+            extracted.mkdir()
+            self._build_artifact(artifact)
+            with zipfile.ZipFile(artifact) as archive:
+                archive.extractall(extracted)
+
+            def fake_signal(data, asset, timeframe, index=-1):
+                if index == 219:
+                    return {
+                        "action": "BUY CANDIDATE",
+                        "score": 70,
+                        "reasons": ["fixture"],
+                    }
+                return {"action": "NO TRADE", "reason": "RR fixture rejection"}
+
+            with (
+                patch.object(census_module, "add_indicators", side_effect=lambda frame: frame.copy()),
+                patch.object(census_module, "evaluate_signal_at", side_effect=fake_signal),
+            ):
+                summary, candidates = census_module.census(extracted)
+
+            self.assertEqual(summary["total_candidates_with_volume_bonus"], 4)
+            self.assertEqual(len(candidates), 4)
+
     def test_census_is_read_only_and_counts_only_candidate_labels(self):
         with tempfile.TemporaryDirectory() as directory:
             artifact = Path(directory) / "fixture.zip"
