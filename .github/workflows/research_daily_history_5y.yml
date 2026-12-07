@@ -26,7 +26,7 @@ jobs:
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
       BACKTEST_DAILY_LOOKBACK_DAYS: "1825"
-      CAPTURE_ASSETS: "CSPX,CNDX,ETH"
+      CAPTURE_ASSETS: "CSPX,CNDX"
       RESEARCH_CAPTURE_DAILY_ONLY: "true"
     steps:
       - name: Checkout research branch
