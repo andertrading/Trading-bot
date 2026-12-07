@@ -689,6 +689,10 @@ class ScheduledScanTests(unittest.TestCase):
             "status": "OPEN",
             "asset": "BTC",
             "risk_reserved_usd": 2.5,
+            "risk_budget_usd": 2.5,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 0.5,
             "notional_usd": 50.0,
         }
         store.state["paper_forward_verified"] = verified
