@@ -67,7 +67,7 @@ ASSETS = {
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
         "twelvedata_daily_adjustment_verification": {
-            "status": "INDEPENDENTLY_VERIFIED",
+            "status": "CORPORATE_ACTION_SPOT_CHECK_ONLY",
             "source": "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
             "verified_at": "2026-12-07T20:47:30.800495+00:00",
             "split_ratio": "3:1",
@@ -89,7 +89,7 @@ ASSETS = {
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
         "twelvedata_daily_adjustment_verification": {
-            "status": "INDEPENDENTLY_VERIFIED",
+            "status": "CORPORATE_ACTION_SPOT_CHECK_ONLY",
             "source": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
             "verified_at": "2026-12-07T20:47:30.800495+00:00",
             "split_ratio": "10:1",
@@ -113,7 +113,7 @@ ASSETS = {
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
         "twelvedata_daily_adjustment_verification": {
-            "status": "INDEPENDENTLY_VERIFIED",
+            "status": "CORPORATE_ACTION_SPOT_CHECK_ONLY",
             "source": "https://investor.apple.com/faq/",
             "verified_at": "2026-12-07T20:48:32.299854+00:00",
             "verification_basis": "Apple's official split history lists its latest split on 2020-08-28, before the captured window began on 2021-12-09; no split adjustment is required within this window.",
@@ -130,7 +130,7 @@ ASSETS = {
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
         "twelvedata_daily_adjustment_verification": {
-            "status": "INDEPENDENTLY_VERIFIED",
+            "status": "CORPORATE_ACTION_SPOT_CHECK_ONLY",
             "source": "https://www.microsoft.com/en-us/investor/FAQ",
             "verified_at": "2026-12-07T20:48:32.299854+00:00",
             "verification_basis": "Microsoft's official split history lists its latest split on 2003-02-18, before the captured window began on 2021-12-09; no split adjustment is required within this window.",
@@ -147,7 +147,7 @@ ASSETS = {
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
         "twelvedata_daily_adjustment_verification": {
-            "status": "INDEPENDENTLY_VERIFIED",
+            "status": "CORPORATE_ACTION_SPOT_CHECK_ONLY",
             "source": "https://www.financecharts.com/stocks/TTWO/stock-splits",
             "corroborating_source": "https://ir.take2games.com/static-files/73264ac1-0c48-4410-a234-e16b722f509f",
             "verified_at": "2026-12-07T20:51:25.566946+00:00",
