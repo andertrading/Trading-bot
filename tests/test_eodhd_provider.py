@@ -249,7 +249,7 @@ class TestEODHDDispatch(unittest.TestCase):
         self.assertTrue(intraday.attrs["price_adjustment_verified"])
         self.assertFalse(daily_unverified.attrs["price_adjustment_verified"])
         self.assertEqual(
-            daily_stock.attrs["price_adjustment_verification_status"],
+            daily_unverified.attrs["price_adjustment_verification_status"],
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
         self.assertTrue(daily_etf.attrs["price_adjustment_verified"])
