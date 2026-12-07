@@ -617,6 +617,26 @@ class UpstashSignalStateStore:
                 payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
             ))
 
+    def update_paper_states(
+        self,
+        paper_state: dict,
+        verified_paper_state: dict,
+    ) -> None:
+        """Persist both isolated paper ledgers in one atomic state replacement."""
+        for label, value in (
+            ("paper_state", paper_state),
+            ("verified_paper_state", verified_paper_state),
+        ):
+            if not isinstance(value, dict) or value.get("execution_mode") != "PAPER_ONLY":
+                raise ValueError(f"{label} must be an isolated PAPER_ONLY state")
+        with self._lock:
+            payload = self.load()
+            payload["paper_forward"] = dict(paper_state)
+            payload["paper_forward_verified"] = dict(verified_paper_state)
+            self._set_raw(json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+            ))
+
     def prune(self, now=None, retention_days: int = 90,
               max_terminal_records: int = 10000) -> int:
         """Bound state growth while preserving pending signals and undelivered events."""
