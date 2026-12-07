@@ -325,6 +325,57 @@ class TestStrategies(unittest.TestCase):
             2.0,
         )
 
+    def test_rr_float_rounding_at_exact_two_is_accepted(self):
+        data = make_valid_data()
+        last = data.index[-1]
+        # Real AAPL daily observation from 2025-10-30 in the immutable research capture.
+        # Its mathematically 2.0 RR evaluates to 1.9999999999999925 in binary float.
+        price = 271.39999
+        atr = 5.003186374897484
+
+        data.loc[last, "Close"] = price
+        data.loc[last, "EMA20"] = 270.0
+        data.loc[last, "EMA50"] = 269.0
+        data.loc[last, "EMA200"] = 268.0
+        data.loc[last, "ATR"] = atr
+        data.loc[last, "ATR_PERCENT"] = atr / price * 100
+        data.loc[last, "HIGH20"] = 271.0
+
+        raw_rr = (
+            (price + 3.0 * atr - price)
+            / (price - (price - 1.5 * atr))
+        )
+        self.assertLess(raw_rr, 2.0)
+
+        result = evaluate_signal_at(
+            "AAPL",
+            data,
+            "1d",
+        )
+
+        self.assertEqual(
+            result["action"],
+            "BUY CANDIDATE",
+            msg=str(result),
+        )
+        self.assertAlmostEqual(result["risk_reward"], 2.0)
+
+    def test_rr_below_threshold_beyond_tolerance_is_rejected(self):
+        data = make_valid_data()
+
+        with patch("strategies.TARGET_ATR", 2.99):
+            result = evaluate_signal_at(
+                "AAPL",
+                data,
+                "1d",
+            )
+
+        self.assertEqual(result["action"], "NO TRADE")
+        self.assertIn(
+            "Relación riesgo/beneficio insuficiente",
+            result["reason"],
+        )
+
     def test_stop_and_target_are_correct(self):
         result = evaluate_signal_at(
             "AAPL",

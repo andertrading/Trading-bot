@@ -12,6 +12,8 @@ TARGET_ATR = 3.0
 MIN_SCORE = 70
 MAX_ATR_PERCENT = 5.0
 MIN_RISK_REWARD = 2.0
+# Keep aligned with backtest_v3 and signal_lifecycle RR tolerances.
+RR_TOLERANCE = 1e-6
 
 
 def _is_dataframe(value):
@@ -343,7 +345,7 @@ def evaluate_signal_at(data, asset, timeframe, index=-1):
 
     if (
         not _valid_number(risk_reward)
-        or risk_reward < MIN_RISK_REWARD
+        or risk_reward < MIN_RISK_REWARD - RR_TOLERANCE
     ):
         return _no_trade(
             asset,
