@@ -279,8 +279,6 @@ def daily_swing_donchian_breakout(data, asset, timeframe, index=-1):
     resolved_index = index if index >= 0 else len(data) + index
     if resolved_index < 20 or resolved_index >= len(data):
         return {"action": "NO TRADE"}
-    if not _has_trusted_volume_provenance(data):
-        return {"action": "NO TRADE"}
 
     row = data.iloc[resolved_index]
     previous_window = data.iloc[resolved_index - 20:resolved_index]
@@ -365,6 +363,8 @@ def daily_swing_volume_confirmed_breakout(data, asset, timeframe, index=-1):
         return {"action": "NO TRADE"}
     resolved_index = index if index >= 0 else len(data) + index
     if resolved_index < 20 or resolved_index >= len(data):
+        return {"action": "NO TRADE"}
+    if not _has_trusted_volume_provenance(data):
         return {"action": "NO TRADE"}
 
     row = data.iloc[resolved_index]
