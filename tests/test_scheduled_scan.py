@@ -276,6 +276,61 @@ class ScheduledScanTests(unittest.TestCase):
             "REJECTED_INVALID_RISK_POLICY",
         )
 
+    def test_failed_initial_alert_retries_while_same_entry_is_still_valid(self):
+        store = MemoryStore("url", "token")
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "TELEGRAM_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "_send_signal_report", side_effect=[False, True]
+        ) as send_report:
+            first = scheduled_scan.run_scheduled_scan("15m")
+            second = scheduled_scan.run_scheduled_scan("15m")
+
+        signal = next(iter(store.state["signals"].values()))
+        self.assertEqual(first["signals_created"], 1)
+        self.assertEqual(first["alerts_sent"], 0)
+        self.assertEqual(second["signals_created"], 0)
+        self.assertEqual(second["alerts_retried"], 1)
+        self.assertTrue(signal["alert_sent"])
+        self.assertEqual(send_report.call_count, 2)
+
+    def test_failed_initial_alert_is_not_retried_after_entry_conditions_invalidate(self):
+        store = MemoryStore("url", "token")
+        no_trade_scan = copy.deepcopy(self.scan)
+        no_trade_scan["results"][0]["action"] = "NO TRADE"
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan",
+            side_effect=[self.scan, no_trade_scan]
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "TELEGRAM_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "_send_signal_report", return_value=False
+        ) as send_report:
+            first = scheduled_scan.run_scheduled_scan("15m")
+            second = scheduled_scan.run_scheduled_scan("15m")
+
+        signal = next(iter(store.state["signals"].values()))
+        self.assertEqual(first["signals_created"], 1)
+        self.assertEqual(first["alerts_sent"], 0)
+        self.assertEqual(second["lifecycle_transitions"], 1)
+        self.assertEqual(signal["status"], "INVALIDATED")
+        self.assertFalse(signal["alert_sent"])
+        self.assertEqual(send_report.call_count, 1)
+
     def test_same_candle_does_not_create_duplicate_signal(self):
         store = MemoryStore("url", "token")
         with patch.object(
