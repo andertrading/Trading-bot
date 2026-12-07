@@ -1045,7 +1045,8 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         )
         trade = self.state["trades"]["verified-cost-fx-stop"]
         self.assertEqual(trade["status"], "OPEN")
-        # Simulate a verified quote currency worth 0.90 USD per quote unit.\n        trade["risk_conversion_rate_to_usd"] = 0.9
+        # Simulate a verified quote currency worth 0.90 USD per quote unit.
+        trade["risk_conversion_rate_to_usd"] = 0.9
         trade["gross_stop_risk_usd"] = (
             (trade["entry_fill_price"] - trade["stop"])
             * trade["quantity"]
