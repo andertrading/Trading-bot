@@ -186,6 +186,13 @@ def main() -> int:
                     config.get("yahoo") if expected_provider == "yahoo"
                     else config.get("twelvedata_symbol", asset)
                 ),
+                "source_ticker": attrs.get(
+                    "data_source_ticker",
+                    config.get("yahoo") if expected_provider == "yahoo" else config.get("twelvedata_symbol", asset),
+                ),
+                "market_calendar": attrs.get("market_calendar_override", config.get("market_calendar")),
+                "market_data_note": attrs.get("market_data_note"),
+                "volume_provenance_note": attrs.get("volume_provenance_note"),
                 "currency": config.get("currency"),
                 "row_count": int(len(frame)),
                 "first_timestamp_utc": first.isoformat(),
