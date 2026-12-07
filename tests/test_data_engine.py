@@ -3128,3 +3128,56 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSSPX.SW")
         self.assertEqual(download_history.call_count, 1)
         download_alternate.assert_called_once()
+
+
+class TestYahooMissingSixSessionRepair(unittest.TestCase):
+    def setUp(self):
+        calendar = engine.exchange_calendars.get_calendar("XSWX")
+        sessions = calendar.sessions_in_range(
+            pd.Timestamp("2026-02-20"),
+            pd.Timestamp("2026-03-10"),
+        ).tz_localize("UTC")
+        self.primary = make_ohlcv(sessions)
+        self.lse = make_ohlcv(sessions)
+        self.missing = pd.Timestamp("2026-03-02", tz="UTC")
+        self.assertIn(self.missing, self.primary.index)
+        self.primary = self.primary.drop(index=self.missing)
+
+    def test_fills_missing_six_session_from_same_isin_lse_after_close_parity(self):
+        repaired, metadata = engine._fill_missing_six_sessions_from_lse(
+            self.primary, self.lse, "CNDX", "CNDX.L"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertIn(self.missing, repaired.index)
+        self.assertEqual(repaired.loc[self.missing, "Open"], 100.0)
+        self.assertEqual(repaired.loc[self.missing, "Close"], 101.0)
+        self.assertEqual(repaired.loc[self.missing, "Volume"], 0.0)
+        self.assertEqual(metadata["missing_session_repair_count"], 1)
+        self.assertEqual(
+            metadata["missing_session_repair_source_ticker"], "CNDX.L"
+        )
+        self.assertIn("LSE volume was not mixed", metadata["volume_provenance_note"])
+
+    def test_rejects_missing_session_repair_when_overlapping_closes_diverge(self):
+        self.lse.loc[
+            pd.Timestamp("2026-02-27", tz="UTC"), "Close"
+        ] = 110.0
+
+        repaired, metadata = engine._fill_missing_six_sessions_from_lse(
+            self.primary, self.lse, "CNDX", "CNDX.L"
+        )
+
+        self.assertIsNone(repaired)
+        self.assertIsNone(metadata)
+
+    def test_rejects_missing_session_repair_when_lse_bar_is_incoherent(self):
+        self.lse.loc[self.missing, "Low"] = 101.5
+
+        repaired, metadata = engine._fill_missing_six_sessions_from_lse(
+            self.primary, self.lse, "CNDX", "CNDX.L"
+        )
+
+        self.assertIsNone(repaired)
+        self.assertIsNone(metadata)
+
