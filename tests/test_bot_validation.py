@@ -512,6 +512,7 @@ class TestBotValidation(unittest.TestCase):
     def test_twelvedata_daily_claim_without_config_evidence_is_blocked(self):
         candidate = {
             **self.candidate,
+            "asset": "BTC",
             "data_valid": True,
             "data_timestamp": datetime.now(timezone.utc).isoformat(),
             "data_age_minutes": 1.0,
@@ -933,7 +934,7 @@ class TestTwelveDataDailyRequestSuppression(unittest.TestCase):
         self,
         mock_download,
     ):
-        result = Bot.analyze_asset("TSLA", "1d")
+        result = Bot.analyze_asset("BTC", "1d")
         mock_download.assert_not_called()
         self.assertEqual(result["action"], "NO TRADE")
         self.assertIn("no se solicita histórico", result["reason"])

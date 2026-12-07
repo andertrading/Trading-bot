@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   tests:
@@ -40,6 +41,73 @@ jobs:
       - name: Ejecutar tests de la carpeta tests
         run: |
           python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Validar runner de investigación offline
+        run: |
+          python -m py_compile research/equity_signal_census.py
+          python research/equity_signal_census.py --help
+          python - <<'PY'
+          import sys
+          import research.equity_signal_census
+          assert "backtest_v3" not in sys.modules
+          assert "data_engine" not in sys.modules
+          assert "twelvedata_provider" not in sys.modules
+          assert "eodhd_provider" not in sys.modules
+          print("OK: offline census does not import provider/data-engine modules.")
+          PY
+
+      - name: Ejecutar census sobre artefacto histórico ya capturado
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/daily-history-five-year-capture-20261207'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 47912308814 --repo "$GITHUB_REPOSITORY" --name daily-history-5y-47912308814 --dir /tmp/stock_history_5y
+          python research/equity_signal_census.py /tmp/stock_history_5y --output-dir /tmp/equity_signal_census
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(
+              Path("/tmp/equity_signal_census/equity_signal_census.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+          assert report["total_candidates_with_volume_bonus"] == 672
+          assert report["total_candidates_without_volume_bonus"] == 610
+          assert report["total_candidates_with_rr_float_tolerance"] == 887
+          assert report["total_candidates_without_volume_with_rr_float_tolerance"] == 803
+          assert [item["minimum_gap_completed_daily_bars"] for item in report["alert_cooldown_scenarios"]] == [1, 2, 3, 5]
+          assert all(item["candidate_bars"] == 887 for item in report["alert_cooldown_scenarios"])
+          rr_rejections = sum(
+              item["rejection_reason_counts"].get(
+                  "Relación riesgo/beneficio insuficiente", 0
+              )
+              for item in report["asset_summaries"]
+          )
+          assert rr_rejections == 215, rr_rejections
+          print(
+              "OK: artefacto original reproducido; "
+              "672 candidatos base, 887 con tolerancia RR, "
+              "803 sin bonus de volumen y 215 rechazos base por RR."
+          )
+          PY
+          python - <<'PY'
+          from asset_economic_registry import classify_registry_asset, load_registry
+
+          registry = load_registry()
+          expected = {
+              "round_trip_fee_evidence_missing",
+              "spread_treatment_unverified",
+              "historical_spread_model_not_validated",
+              "execution_price_basis_evidence_missing",
+          }
+          for asset in ("AAPL", "MSFT", "NVDA", "TSLA"):
+              result = classify_registry_asset(asset, registry)
+              assert result["status"] == "COSTS_UNVERIFIED", (asset, result)
+              assert set(result["blockers"]) == expected, (asset, result)
+              assert result["account_portfolio_data_accessed"] is False
+          print("OK: las cuatro acciones siguen bloqueadas por costes y sin datos personales de cartera.")
+          PY
 
       - name: Comprobar arranque de Bot.py
         run: |

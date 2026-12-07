@@ -1152,7 +1152,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
-        result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        result = engine._attach_market_data_metadata(frame, "BTC", "1d")
         self.assertEqual(result.attrs["data_provider"], "twelvedata")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
@@ -1160,20 +1160,25 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
-    def test_twelvedata_daily_can_be_marked_verified_only_by_explicit_asset_evidence(self):
+    def test_twelvedata_daily_requires_hash_bound_full_series_reconciliation(self):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         config = {
-            **engine.ASSETS["TSLA"],
+            **engine.ASSETS["BTC"],
             "twelvedata_daily_adjustment_verification": {
-                "status": "INDEPENDENTLY_VERIFIED",
-                "source": "https://example.org/split-adjustment-audit.json",
+                "status": "FULL_SERIES_RECONCILED",
+                "verification_scope": "FULL_SERIES_OHLC_RECONCILIATION",
+                "source": "https://example.org/corporate-actions",
+                "independent_comparison_source": "https://example.net/independent-ohlc",
+                "reconciled_ohlc_sha256": engine._ohlc_reconciliation_sha256(frame),
+                "reconciled_rows": 5,
+                "expected_rows": 5,
                 "verified_at": "2026-11-22T00:00:00Z",
             },
         }
-        with patch.dict(engine.ASSETS, {"TSLA": config}):
-            result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(frame, "BTC", "1d")
         self.assertTrue(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
@@ -1181,11 +1186,58 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         )
         self.assertEqual(
             result.attrs["price_adjustment_verification_source"],
-            "https://example.org/split-adjustment-audit.json",
+            "https://example.org/corporate-actions",
         )
         self.assertEqual(
             result.attrs["price_adjustment_verified_at"],
             "2026-11-22T00:00:00Z",
+        )
+
+    def test_full_series_evidence_does_not_apply_to_changed_ohlc_data(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        config = {
+            **engine.ASSETS["BTC"],
+            "twelvedata_daily_adjustment_verification": {
+                "status": "FULL_SERIES_RECONCILED",
+                "verification_scope": "FULL_SERIES_OHLC_RECONCILIATION",
+                "source": "https://example.org/corporate-actions",
+                "independent_comparison_source": "https://example.net/independent-ohlc",
+                "reconciled_ohlc_sha256": engine._ohlc_reconciliation_sha256(frame),
+                "reconciled_rows": 5,
+                "expected_rows": 5,
+                "verified_at": "2026-11-22T00:00:00Z",
+            },
+        }
+        changed = frame.copy()
+        changed.iloc[-1, changed.columns.get_loc("Close")] += 0.01
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(changed, "BTC", "1d")
+        self.assertFalse(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
+        )
+
+    def test_corporate_action_spot_check_does_not_verify_full_daily_series(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        config = {
+            **engine.ASSETS["BTC"],
+            "twelvedata_daily_adjustment_verification": {
+                "status": "INDEPENDENTLY_VERIFIED",
+                "source": "https://example.org/split-adjustment-audit.json",
+                "verified_at": "2026-11-22T00:00:00Z",
+            },
+        }
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(frame, "BTC", "1d")
+        self.assertFalse(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
     def test_boolean_without_sourced_evidence_does_not_unlock_daily_data(self):
@@ -1193,16 +1245,44 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         config = {
-            **engine.ASSETS["TSLA"],
+            **engine.ASSETS["BTC"],
             "twelvedata_daily_adjustment_independently_verified": True,
         }
-        with patch.dict(engine.ASSETS, {"TSLA": config}):
-            result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(frame, "BTC", "1d")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
+
+    def test_stock_corporate_action_spot_checks_do_not_unlock_daily_series(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        expected_sources = {
+            "TSLA": "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
+            "NVDA": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
+            "AAPL": "https://investor.apple.com/faq/",
+            "MSFT": "https://www.microsoft.com/en-us/investor/FAQ",
+            "TTWO": "https://www.financecharts.com/stocks/TTWO/stock-splits",
+        }
+        for asset, source in expected_sources.items():
+            with self.subTest(asset=asset):
+                evidence = engine.ASSETS[asset]["twelvedata_daily_adjustment_verification"]
+                self.assertEqual(evidence["status"], "CORPORATE_ACTION_SPOT_CHECK_ONLY")
+                self.assertTrue(evidence["source"].startswith("https://"))
+                result = engine._attach_market_data_metadata(
+                    frame, asset, "1d"
+                )
+                self.assertFalse(result.attrs["price_adjustment_verified"])
+                self.assertEqual(
+                    result.attrs["price_adjustment_verification_status"],
+                    "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
+                )
+                self.assertIsNone(
+                    result.attrs["price_adjustment_verification_source"]
+                )
 
     def test_twelvedata_intraday_raw_mode_remains_documented(self):
         frame = make_ohlcv(
@@ -1232,7 +1312,7 @@ class TestTwelveDataInstrumentMetadata(unittest.TestCase):
     def test_accepts_equity_identity_with_expected_timezone_and_mic(self):
         meta = {
             "exchange": "NASDAQ",
-            "mic_code": "XNAS",
+            "mic_code": "XNGS",
             "type": "Common Stock",
             "exchange_timezone": "America/New_York",
         }
@@ -1303,7 +1383,7 @@ class TestTwelveDataInstrumentMetadata(unittest.TestCase):
     def test_rejects_wrong_equity_timezone(self):
         meta = {
             "exchange": "NASDAQ",
-            "mic_code": "XNAS",
+            "mic_code": "XNGS",
             "type": "Common Stock",
             "exchange_timezone": "Europe/London",
         }
@@ -1434,7 +1514,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                 "symbol": "TSLA",
                 "currency": "USD",
                 "exchange": "NASDAQ",
-                "mic_code": "XNAS",
+                "mic_code": "XNGS",
                 "type": "Common Stock",
                 "exchange_timezone": "America/New_York",
             },
@@ -1463,7 +1543,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
 
         self.assertIsNotNone(result)
         self.assertEqual(request.call_args.args[0]["exchange"], "NASDAQ")
-        self.assertEqual(request.call_args.args[0]["mic_code"], "XNAS")
+        self.assertEqual(request.call_args.args[0]["mic_code"], "XNGS")
 
     def test_daily_requests_explicit_split_adjustment_and_intraday_raw(self):
         class Response:
@@ -3128,3 +3208,56 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSSPX.SW")
         self.assertEqual(download_history.call_count, 1)
         download_alternate.assert_called_once()
+
+
+class TestYahooMissingSixSessionRepair(unittest.TestCase):
+    def setUp(self):
+        calendar = engine.exchange_calendars.get_calendar("XSWX")
+        sessions = calendar.sessions_in_range(
+            pd.Timestamp("2026-02-20"),
+            pd.Timestamp("2026-03-10"),
+        ).tz_localize("UTC")
+        self.primary = make_ohlcv(sessions)
+        self.lse = make_ohlcv(sessions)
+        self.missing = pd.Timestamp("2026-03-02", tz="UTC")
+        self.assertIn(self.missing, self.primary.index)
+        self.primary = self.primary.drop(index=self.missing)
+
+    def test_fills_missing_six_session_from_same_isin_lse_after_close_parity(self):
+        repaired, metadata = engine._fill_missing_six_sessions_from_lse(
+            self.primary, self.lse, "CNDX", "CNDX.L"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertIn(self.missing, repaired.index)
+        self.assertEqual(repaired.loc[self.missing, "Open"], 100.0)
+        self.assertEqual(repaired.loc[self.missing, "Close"], 101.0)
+        self.assertEqual(repaired.loc[self.missing, "Volume"], 0.0)
+        self.assertEqual(metadata["missing_session_repair_count"], 1)
+        self.assertEqual(
+            metadata["missing_session_repair_source_ticker"], "CNDX.L"
+        )
+        self.assertIn("LSE volume was not mixed", metadata["volume_provenance_note"])
+
+    def test_rejects_missing_session_repair_when_overlapping_closes_diverge(self):
+        self.lse.loc[
+            pd.Timestamp("2026-02-27", tz="UTC"), "Close"
+        ] = 110.0
+
+        repaired, metadata = engine._fill_missing_six_sessions_from_lse(
+            self.primary, self.lse, "CNDX", "CNDX.L"
+        )
+
+        self.assertIsNone(repaired)
+        self.assertIsNone(metadata)
+
+    def test_rejects_missing_session_repair_when_lse_bar_is_incoherent(self):
+        self.lse.loc[self.missing, "Low"] = 101.5
+
+        repaired, metadata = engine._fill_missing_six_sessions_from_lse(
+            self.primary, self.lse, "CNDX", "CNDX.L"
+        )
+
+        self.assertIsNone(repaired)
+        self.assertIsNone(metadata)
+

@@ -1,0 +1,101 @@
+name: Research - Five-Year Daily History Capture
+run-name: Research - ETF validation retry (CSPX only)
+
+on:
+  push:
+    branches:
+      - research/daily-history-five-year-capture-20261207
+    paths:
+      - ".github/workflows/research_daily_history_5y.yml"
+      - "research/capture_daily_history_5y.py"
+      - "data_engine.py"
+      - "config.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-daily-history-5y-etf-validation
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BACKTEST_EXTENDED_DAILY_HISTORY: "true"
+      BACKTEST_DAILY_LOOKBACK_DAYS: "1825"
+      CAPTURE_ASSETS: "CSPX"
+      RESEARCH_CAPTURE_DAILY_ONLY: "true"
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+
+      - name: Configure Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate capture script
+        run: python -m py_compile research/capture_daily_history_5y.py
+
+      - name: Capture five-year daily history
+        run: python research/capture_daily_history_5y.py
+
+      - name: Write capture summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("research_artifacts/daily_history_5y/manifest.json")
+          summary = Path(__import__("os").environ["GITHUB_STEP_SUMMARY"])
+          if not path.is_file():
+              summary.write_text("## Five-year daily history capture\n\nNo manifest was produced.\n")
+              raise SystemExit(0)
+          data = json.loads(path.read_text(encoding="utf-8"))
+          lines = [
+              "## Five-year daily history capture",
+              "",
+              f"- Status: **{data.get('capture_status')}**",
+              f"- Assets captured: **{data.get('assets_captured')}/{len(data.get('assets_expected', []))}**",
+              f"- Missing assets: **{', '.join(data.get('assets_missing', [])) or 'none'}**",
+              f"- Errors: **{len(data.get('errors', []))}**",
+              "",
+              "| Asset | Provider | Rows | First UTC | Last UTC | Coverage | Adjustment verified |",
+              "|---|---|---:|---|---|---|---|",
+          ]
+          for item in data.get("snapshots", []):
+              lines.append(
+                  "| {asset} | {provider} | {rows} | {first} | {last} | {coverage} | {verified} |".format(
+                      asset=item.get("asset"),
+                      provider=item.get("provider"),
+                      rows=item.get("row_count"),
+                      first=item.get("first_timestamp_utc"),
+                      last=item.get("last_timestamp_utc"),
+                      coverage=item.get("coverage_status"),
+                      verified=item.get("price_adjustment_verified"),
+                  )
+              )
+          if data.get("errors"):
+              lines.extend(["", "### Errors"])
+              for error in data["errors"]:
+                  lines.append(f"- {error.get('asset')}: {error.get('error')}")
+          summary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload immutable research snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-history-5y-${{ github.run_id }}
+          path: research_artifacts/daily_history_5y/
+          if-no-files-found: warn
+          retention-days: 90

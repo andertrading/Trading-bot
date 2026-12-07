@@ -1,4 +1,5 @@
 
+import hashlib
 import logging
 import os
 import threading
@@ -1332,6 +1333,18 @@ def _has_daily_gaps(df, asset):
         for session_date in session_dates
         if session_date >= recent_cutoff
     ]
+    calendar_override = getattr(df, "attrs", {}).get("market_calendar_override")
+    override_calendar = None
+    if calendar_override:
+        try:
+            override_calendar = exchange_calendars.get_calendar(calendar_override)
+        except Exception:
+            logger.error(
+                "CALENDARIO ALTERNATIVO NO DISPONIBLE | %s | %s",
+                asset,
+                calendar_override,
+            )
+            return True
 
     for previous_date, current_date in zip(
         recent_dates,
@@ -1340,7 +1353,12 @@ def _has_daily_gaps(df, asset):
         missing_date = previous_date + timedelta(days=1)
 
         while missing_date < current_date:
-            if _is_trading_day(missing_date, asset):
+            is_session = (
+                bool(override_calendar.is_session(pd.Timestamp(missing_date)))
+                if override_calendar is not None
+                else _is_trading_day(missing_date, asset)
+            )
+            if is_session:
                 logger.error(
                     "SESIÓN DIARIA AUSENTE | %s | fecha=%s | anterior=%s | siguiente=%s",
                     asset,
@@ -1542,10 +1560,18 @@ def _download_twelvedata(
     }
     # Ask Twelve Data for the configured listing rather than relying on
     # symbol-only resolution when the exchange/MIC are known.
-    if config.get("twelvedata_exchange"):
-        params["exchange"] = config["twelvedata_exchange"]
-    if config.get("twelvedata_mic_code"):
-        params["mic_code"] = config["twelvedata_mic_code"]
+    research_daily_capture = (
+        interval == "1d"
+        and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    # Resolve canonical symbols without query-side exchange filters in the
+    # isolated research capture; returned exchange/MIC remain strictly checked.
+    if not research_daily_capture:
+        if config.get("twelvedata_exchange"):
+            params["exchange"] = config["twelvedata_exchange"]
+        if config.get("twelvedata_mic_code"):
+            params["mic_code"] = config["twelvedata_mic_code"]
 
     if start_date is None and end_date is None:
         params["outputsize"] = 5000
@@ -1724,6 +1750,16 @@ def _download_twelvedata(
             asset,
         )
 
+        research_daily_capture = (
+            interval == "1d"
+            and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+        if research_daily_capture and df is not None:
+            lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "1825"))
+            research_cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=lookback_days)
+            df = df.loc[df.index >= research_cutoff].copy()
+
         if df is None or len(df) < 220:
             logger.warning(
                 "Histórico insuficiente para %s %s",
@@ -1762,10 +1798,26 @@ def _download_twelvedata(
 
         return df
 
-    except requests.RequestException:
+    except requests.RequestException as error:
+        response = getattr(error, "response", None)
+        status_code = response.status_code if response is not None else "no_http_response"
+        provider_message = None
+        if response is not None:
+            try:
+                error_payload = response.json()
+                if isinstance(error_payload, dict):
+                    provider_message = (
+                        error_payload.get("message")
+                        or error_payload.get("code")
+                    )
+            except (ValueError, requests.exceptions.JSONDecodeError):
+                provider_message = None
         logger.error(
-            "Error de conexión Twelve Data para %s",
+            "Twelve Data request failed | %s | status=%s | provider_message=%s | error_type=%s",
             asset,
+            status_code,
+            str(provider_message)[:240] if provider_message else "not_provided",
+            type(error).__name__,
         )
         return None
 
@@ -2243,6 +2295,159 @@ def _download_yahoo_daily_history(ticker, start, end):
     return dataframe[["Open", "High", "Low", "Close", "Volume"]]
 
 
+def _fill_missing_six_sessions_from_lse(
+    dataframe, lse_dataframe, asset, lse_ticker
+):
+    """Fill missing SIX sessions from the same-ISIN USD LSE listing only after close-parity checks."""
+    if dataframe is None or dataframe.empty:
+        return None, None
+
+    try:
+        calendar = exchange_calendars.get_calendar("XSWX")
+        sessions = calendar.sessions_in_range(
+            pd.Timestamp(dataframe.index.min().date()),
+            pd.Timestamp(dataframe.index.max().date()),
+        )
+    except Exception:
+        logger.exception("No se pudo validar el calendario SIX para %s", asset)
+        return None, None
+
+    existing_dates = {timestamp.date() for timestamp in dataframe.index}
+    missing_dates = [
+        session.date()
+        for session in sessions
+        if session.date() not in existing_dates
+    ]
+    if not missing_dates:
+        return dataframe.copy(), None
+
+    if (
+        lse_dataframe is None
+        or lse_dataframe.empty
+        or lse_dataframe.index.has_duplicates
+    ):
+        logger.error(
+            "No hay histórico LSE válido para cubrir sesiones SIX ausentes | %s",
+            asset,
+        )
+        return None, None
+
+    patched = dataframe.copy()
+    repair_dates = []
+    maximum_close_deviation = 0.0
+
+    for missing_date in missing_dates:
+        timestamp = pd.Timestamp(missing_date, tz="UTC")
+        if timestamp not in lse_dataframe.index:
+            logger.error(
+                "La cotización LSE no contiene la sesión SIX ausente | %s | %s",
+                asset,
+                missing_date,
+            )
+            return None, None
+
+        lse_row = lse_dataframe.loc[timestamp]
+        if isinstance(lse_row, pd.DataFrame) or _invalid_ohlc_mask(
+            lse_dataframe.loc[[timestamp]]
+        ).iloc[0]:
+            logger.error(
+                "Vela LSE defectuosa para reparar sesión SIX | %s | %s",
+                asset,
+                missing_date,
+            )
+            return None, None
+
+        window_start = timestamp - pd.Timedelta(days=14)
+        window_end = timestamp + pd.Timedelta(days=14)
+        overlap = patched.index.intersection(lse_dataframe.index)
+        overlap = overlap[
+            (overlap >= window_start) & (overlap <= window_end)
+        ]
+        if len(overlap) < 5:
+            logger.error(
+                "Solapamiento insuficiente para verificar paridad LSE/SIX | %s | %s | filas=%s",
+                asset,
+                missing_date,
+                len(overlap),
+            )
+            return None, None
+
+        six_close = pd.to_numeric(
+            patched.loc[overlap, "Close"], errors="coerce"
+        )
+        lse_close = pd.to_numeric(
+            lse_dataframe.loc[overlap, "Close"], errors="coerce"
+        )
+        valid = (
+            np.isfinite(six_close.to_numpy(dtype=float))
+            & np.isfinite(lse_close.to_numpy(dtype=float))
+            & (six_close.to_numpy(dtype=float) > 0)
+            & (lse_close.to_numpy(dtype=float) > 0)
+        )
+        if int(valid.sum()) < 5:
+            logger.error(
+                "Cierres solapados insuficientes para verificar paridad LSE/SIX | %s | %s",
+                asset,
+                missing_date,
+            )
+            return None, None
+
+        deviations = (
+            np.abs(
+                six_close.to_numpy(dtype=float)[valid]
+                / lse_close.to_numpy(dtype=float)[valid]
+                - 1.0
+            )
+            * 100.0
+        )
+        local_maximum_deviation = float(np.max(deviations))
+        if local_maximum_deviation > MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+            logger.error(
+                "Paridad de cierres LSE/SIX superior al límite | %s | %s | max=%.4f%%",
+                asset,
+                missing_date,
+                local_maximum_deviation,
+            )
+            return None, None
+
+        for column in ("Open", "High", "Low", "Close"):
+            patched.at[timestamp, column] = float(lse_row[column])
+        # Do not mix LSE volume into a SIX series. Zero is explicitly marked
+        # as unavailable for this one repaired session in the manifest note.
+        patched.at[timestamp, "Volume"] = 0.0
+        repair_dates.append(missing_date.isoformat())
+        maximum_close_deviation = max(
+            maximum_close_deviation,
+            local_maximum_deviation,
+        )
+
+    metadata = {
+        "missing_session_repair_count": len(repair_dates),
+        "missing_session_repair_dates": repair_dates,
+        "missing_session_repair_source_ticker": lse_ticker,
+        "missing_session_repair_max_close_deviation_pct": round(
+            maximum_close_deviation, 6
+        ),
+        "market_data_note": (
+            "SIX USD listing primary; missing OHLC session(s) filled from the "
+            "same-ISIN USD LSE listing after <=0.5% overlapping-close parity checks; "
+            "research proxy only, not eToro execution prices"
+        ),
+        "volume_provenance_note": (
+            "SIX listing volume only; LSE volume was not mixed; repaired-session "
+            "volume is unavailable and set to zero"
+        ),
+    }
+    logger.warning(
+        "YAHOO SIX GAP REPAIR | %s | repaired=%s | source=%s | max_close_deviation=%.4f%%",
+        asset,
+        len(repair_dates),
+        lse_ticker,
+        maximum_close_deviation,
+    )
+    return patched, metadata
+
+
 def _drop_invalid_ohlc_rows(dataframe, asset, interval):
     """
     Extended daily backtests may discard Yahoo rows with missing OHLC.
@@ -2286,7 +2491,16 @@ def _extended_daily_yahoo_start(now):
 
 
 def _download_yahoo(asset, config, interval):
+    research_daily_capture = (
+        interval == "1d"
+        and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
     ticker = config.get("yahoo")
+    if research_daily_capture and asset in LONDON_ASSETS:
+        # Research-only proxy: same USD share class listed on SIX, confirmed
+        # on the official iShares product pages. Never used by live/intraday paths.
+        ticker = YAHOO_EXTENDED_DAILY_REPAIR_TICKERS.get(asset, ticker)
 
     if not ticker:
         logger.error("No hay ticker de Yahoo para %s", asset)
@@ -2405,6 +2619,19 @@ def _download_yahoo(asset, config, interval):
             )
             return None
 
+        if research_daily_capture and asset in LONDON_ASSETS:
+            yahoo_exchange = str(
+                meta.get("fullExchangeName") or meta.get("exchangeName") or ""
+            )
+            if not ticker.endswith(".SW") or "swiss" not in yahoo_exchange.lower():
+                logger.error(
+                    "LISTING SIX NO VERIFICADA | %s | ticker=%s | exchange=%s",
+                    asset,
+                    ticker,
+                    yahoo_exchange or "sin verificar",
+                )
+                return None
+
         timestamps = result.get("timestamp", [])
         indicators = result.get("indicators", {})
         quotes = indicators.get("quote", [])
@@ -2518,6 +2745,51 @@ def _download_yahoo(asset, config, interval):
             )
             return None
 
+        if research_daily_capture:
+            lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "1825"))
+            research_cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=lookback_days)
+            df = df.loc[df.index >= research_cutoff].copy()
+            if asset in LONDON_ASSETS:
+                df.attrs["data_source_ticker"] = ticker
+                df.attrs["market_calendar_override"] = "XSWX"
+                df.attrs["market_data_note"] = (
+                    "SIX USD cross-listing of the same iShares share class; "
+                    "research proxy only, not LSE execution prices or LSE volume"
+                )
+                df.attrs["volume_provenance_note"] = (
+                    "SIX listing volume; not interchangeable with LSE volume"
+                )
+                expected_six_calendar = exchange_calendars.get_calendar("XSWX")
+                six_sessions = expected_six_calendar.sessions_in_range(
+                    pd.Timestamp(df.index.min().date()),
+                    pd.Timestamp(df.index.max().date()),
+                )
+                existing_six_dates = {
+                    timestamp.date() for timestamp in df.index
+                }
+                missing_six_dates = [
+                    session.date()
+                    for session in six_sessions
+                    if session.date() not in existing_six_dates
+                ]
+                if missing_six_dates:
+                    lse_ticker = config.get("yahoo")
+                    lse_dataframe = _download_yahoo_daily_history(
+                        lse_ticker,
+                        start,
+                        now,
+                    )
+                    df, gap_repair_metadata = _fill_missing_six_sessions_from_lse(
+                        df,
+                        lse_dataframe,
+                        asset,
+                        lse_ticker,
+                    )
+                    if df is None:
+                        return None
+                    if gap_repair_metadata:
+                        df.attrs.update(gap_repair_metadata)
+
         if len(df) < 220:
             logger.warning(
                 "Histórico insuficiente en Yahoo para %s %s",
@@ -2595,18 +2867,76 @@ def _download_yahoo(asset, config, interval):
 # DESCARGA PRINCIPAL
 # ---------------------------------------------------------------------
 
-def _has_independent_twelvedata_split_adjustment_evidence(config):
-    """Require a sourced, timestamped audit record before trusting daily split adjustment."""
+def _ohlc_reconciliation_sha256(dataframe):
+    """Hash canonical UTC-indexed OHLC values for an exact audited-series match."""
+    if not isinstance(dataframe, pd.DataFrame):
+        return None
+    required = ["Open", "High", "Low", "Close"]
+    if any(column not in dataframe.columns for column in required) or dataframe.empty:
+        return None
+    try:
+        ohlc = dataframe.loc[:, required].astype("float64").copy()
+        ohlc.index = pd.DatetimeIndex(pd.to_datetime(ohlc.index, utc=True))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        ohlc.index.has_duplicates
+        or not ohlc.index.is_monotonic_increasing
+        or not np.isfinite(ohlc.to_numpy()).all()
+    ):
+        return None
+    hashed_rows = pd.util.hash_pandas_object(ohlc, index=True).values.tobytes()
+    return hashlib.sha256(hashed_rows).hexdigest()
+
+
+def _has_independent_twelvedata_split_adjustment_evidence(config, dataframe):
+    """Accept only full-series evidence whose OHLC hash matches this exact dataframe."""
     if not isinstance(config, dict):
         return False
     evidence = config.get("twelvedata_daily_adjustment_verification")
     if not isinstance(evidence, dict):
         return False
-    if evidence.get("status") != "INDEPENDENTLY_VERIFIED":
+    if evidence.get("status") != "FULL_SERIES_RECONCILED":
         return False
+    if evidence.get("verification_scope") != "FULL_SERIES_OHLC_RECONCILIATION":
+        return False
+
     source = evidence.get("source")
-    if not isinstance(source, str) or not source.strip().startswith("https://"):
+    comparison_source = evidence.get("independent_comparison_source")
+    if (
+        not isinstance(source, str)
+        or not source.strip().startswith("https://")
+        or not isinstance(comparison_source, str)
+        or not comparison_source.strip().startswith("https://")
+        or comparison_source.strip() == source.strip()
+    ):
         return False
+
+    digest = evidence.get("reconciled_ohlc_sha256")
+    actual_digest = _ohlc_reconciliation_sha256(dataframe)
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(char not in "0123456789abcdefABCDEF" for char in digest)
+        or actual_digest is None
+        or digest.lower() != actual_digest
+    ):
+        return False
+
+    rows = evidence.get("reconciled_rows")
+    expected_rows = evidence.get("expected_rows")
+    if (
+        isinstance(rows, bool)
+        or not isinstance(rows, int)
+        or rows <= 0
+        or isinstance(expected_rows, bool)
+        or not isinstance(expected_rows, int)
+        or expected_rows <= 0
+        or rows != expected_rows
+        or rows != len(dataframe)
+    ):
+        return False
+
     verified_at = evidence.get("verified_at")
     try:
         timestamp = pd.Timestamp(verified_at)
@@ -2617,10 +2947,10 @@ def _has_independent_twelvedata_split_adjustment_evidence(config):
     return timestamp <= pd.Timestamp.now(tz="UTC")
 
 
-def is_twelvedata_daily_adjustment_verified(asset):
-    """Public readiness check used by the production scanner."""
+def is_twelvedata_daily_adjustment_verified(asset, dataframe=None):
+    """Readiness check tied to the exact OHLC dataframe being evaluated."""
     return _has_independent_twelvedata_split_adjustment_evidence(
-        _asset_config(asset)
+        _asset_config(asset), dataframe
     )
 
 
@@ -2653,7 +2983,7 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     if provider == "twelvedata" and interval == "1d":
         # This flag may only be enabled for an asset after independent
         # corporate-action reconciliation has been completed and recorded.
-        independently_verified = is_twelvedata_daily_adjustment_verified(asset)
+        independently_verified = is_twelvedata_daily_adjustment_verified(asset, dataframe)
         dataframe.attrs["price_adjustment_verified"] = independently_verified
         dataframe.attrs["price_adjustment_verification_status"] = (
             "INDEPENDENTLY_VERIFIED"
