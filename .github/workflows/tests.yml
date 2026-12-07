@@ -41,6 +41,11 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Validar runner de investigación offline
+        run: |
+          python -m py_compile research/equity_signal_census.py
+          python research/equity_signal_census.py --help
+
       - name: Comprobar arranque de Bot.py
         run: |
           python - <<'PY'
