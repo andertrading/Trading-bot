@@ -838,6 +838,21 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["estimated_cost_reserve_usd"], 2.0)
         self.assertAlmostEqual(snapshot["available_capital_usd"], 898.0)
 
+    def test_verified_open_trade_accepts_explicit_zero_estimated_costs(self):
+        self.state["trades"]["zero-cost-verified"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 0.0,
+            "cash_reserved_usd": 100.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 100.0)
+        self.assertAlmostEqual(snapshot["estimated_cost_reserve_usd"], 0.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 900.0)
+
     def test_legacy_verified_open_trade_without_cost_reserve_fails_closed(self):
         self.state["trades"]["legacy-verified"] = {
             "status": "OPEN",
