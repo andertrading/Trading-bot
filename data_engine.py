@@ -2947,7 +2947,7 @@ def _has_independent_twelvedata_split_adjustment_evidence(config, dataframe):
     return timestamp <= pd.Timestamp.now(tz="UTC")
 
 
-def is_twelvedata_daily_adjustment_verified(asset, dataframe):
+def is_twelvedata_daily_adjustment_verified(asset, dataframe=None):
     """Readiness check tied to the exact OHLC dataframe being evaluated."""
     return _has_independent_twelvedata_split_adjustment_evidence(
         _asset_config(asset), dataframe
