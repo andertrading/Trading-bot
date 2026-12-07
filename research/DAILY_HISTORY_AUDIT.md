@@ -109,7 +109,13 @@ The current .github/workflows/backtest_v3.yml is a manual workflow that sets BAC
 
 The captured five-year CSVs have not yet been converted into the runner's historicos_backtest_v3 replay snapshot format, and no strategy backtest has been run against these artifacts. Any future run must be isolated, use only the immutable captured artifacts, BACKTEST_DATA_MODE=replay, no provider API keys, a 1,825-day lookback, and the four clean US equities only; TTWO's non-session row must not enter the sample. Results would remain preliminary research and gross/known-fee diagnostics, not evidence of executable net profitability.
 
-### Explicit blockers before any five-year trade backtest
+
+### Alert-frequency implication (no alert behavior changed)
+
+Under the proposed RR tolerance, the 887 historical candidate labels fall on 559 distinct trading dates: 294 dates have one asset candidate, 209 have two, 49 have three, and 7 have all four. Consecutive candidate runs reach 14 sessions for AAPL, 13 for MSFT, 19 for NVDA, and 20 for TSLA (median run length: 2 sessions for each asset).
+
+The existing scheduler deduplicates scans of the same asset/timeframe/candle via a stable signal ID, but it can create a new signal on each subsequent daily candle; the entry window expires after two future sessions. Sustained candidate runs can therefore produce repeated daily alerts. Before enabling Telegram alerts, the desired cross-candle policy (for example, one active signal per asset/timeframe or a cooldown) should be decided and tested. This PR does not change alert behavior. Operational alerts remain disabled by default and `STRATEGY_VALIDATED=False`.
+\n### Explicit blockers before any five-year trade backtest
 
 | Gate | Current evidence | What remains required |
 |---|---|---|
