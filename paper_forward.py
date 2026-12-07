@@ -69,6 +69,33 @@ def _validate_state(state: dict) -> None:
     for field in ("initial_capital_usd", "equity_usd", "peak_equity_usd"):
         _number(state.get(field), field)
 
+    allowed_statuses = {
+        "WAITING",
+        "OPEN",
+        "CLOSED",
+        "NO_FILL_AMBIGUOUS_ENTRY_STOP",
+        "NO_FILL_AMBIGUOUS_ENTRY_TARGET",
+        "NO_FILL_STOP_TOUCHED",
+        "NO_FILL_GAP_PAST_TARGET",
+        "NOT_FILLED_EXPIRED_OR_INVALID",
+        "REJECTED_INVALID_RISK_POLICY",
+        "REJECTED_COSTS_UNVERIFIED",
+        "REJECTED_PORTFOLIO_RISK",
+        "REJECTED_NO_LEVERAGE_CASH",
+    }
+    for signal_id, trade in state["trades"].items():
+        if not isinstance(signal_id, str) or not signal_id.strip():
+            raise ValueError("paper trade identifiers must be non-empty strings")
+        if not isinstance(trade, dict):
+            raise ValueError(f"{signal_id} paper trade record is invalid")
+        if trade.get("status") not in allowed_statuses:
+            raise ValueError(f"{signal_id} paper trade status is invalid")
+
+    for signal_id, processed_at in state["processed_bars"].items():
+        if not isinstance(signal_id, str) or not signal_id.strip():
+            raise ValueError("processed bar identifiers must be non-empty strings")
+        _timestamp(processed_at, f"{signal_id}.processed_bar")
+
 
 def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
     """Sum open risk and optionally require full stop-loss evidence for new entries."""
