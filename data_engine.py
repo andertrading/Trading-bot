@@ -1763,15 +1763,24 @@ def _download_twelvedata(
         return df
 
     except requests.RequestException as error:
-        status_code = (
-            error.response.status_code
-            if getattr(error, "response", None) is not None
-            else "no_http_response"
-        )
+        response = getattr(error, "response", None)
+        status_code = response.status_code if response is not None else "no_http_response"
+        provider_message = None
+        if response is not None:
+            try:
+                error_payload = response.json()
+                if isinstance(error_payload, dict):
+                    provider_message = (
+                        error_payload.get("message")
+                        or error_payload.get("code")
+                    )
+            except (ValueError, requests.exceptions.JSONDecodeError):
+                provider_message = None
         logger.error(
-            "Twelve Data request failed | %s | status=%s | error_type=%s",
+            "Twelve Data request failed | %s | status=%s | provider_message=%s | error_type=%s",
             asset,
             status_code,
+            str(provider_message)[:240] if provider_message else "not_provided",
             type(error).__name__,
         )
         return None
