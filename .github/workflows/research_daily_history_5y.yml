@@ -1,5 +1,5 @@
 name: Research - Five-Year Daily History Capture
-run-name: Research - ETF validation retry
+run-name: Research - ETF validation retry (CSPX only)
 
 on:
   push:
@@ -24,10 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
       BACKTEST_DAILY_LOOKBACK_DAYS: "1825"
-      CAPTURE_ASSETS: "CSPX,CNDX"
+      CAPTURE_ASSETS: "CSPX"
       RESEARCH_CAPTURE_DAILY_ONLY: "true"
     steps:
       - name: Checkout research branch
