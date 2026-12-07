@@ -12,7 +12,7 @@ Scope: research-only; 11 retained assets. CNDX is excluded from this study.
 
 ## CSV integrity checks
 
-All 11 CSV files were independently inspected from the immutable workflow artifacts. Every file passed:
+All 11 CSV files were independently inspected from the immutable workflow artifacts. The SHA-256 digest of every CSV matches the digest recorded in its original artifact manifest. Every file passed:
 - unique timestamps (no duplicate dates);
 - finite, positive OHLC values;
 - coherent OHLC candles (High >= Open/Close/Low and Low <= Open/Close);
