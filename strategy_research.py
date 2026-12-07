@@ -321,7 +321,7 @@ def daily_swing_donchian_breakout(data, asset, timeframe, index=-1):
 
 
 def _has_trusted_volume_provenance(data):
-    """Fail closed unless raw volume values match persisted source metadata.
+    """Fail closed unless raw volume values match persisted metadata and frame.
 
     This guard is intentionally limited to the volume-confirmed research
     hypotheses; non-volume strategies do not inherit this requirement.
