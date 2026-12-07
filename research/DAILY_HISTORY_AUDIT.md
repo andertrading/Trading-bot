@@ -18,19 +18,25 @@ All 11 CSV files were independently inspected from the immutable workflow artifa
 - coherent OHLC candles (High >= Open/Close/Low and Low <= Open/Close);
 - no missing OHLC values.
 
+Exchange-calendar comparison found no missing expected sessions in the five equity series or CSPX. The five crypto series have a continuous daily date sequence.
+
 | Asset | Rows | First date | Last date | Positive volume | Zero volume | Volume usable for configured listing |
 |---|---:|---|---|---:|---:|---|
 | AAPL | 1,252 | 2021-12-09 | 2026-12-04 | 1,252 | 0 | Yes, subject to provider provenance |
 | MSFT | 1,252 | 2021-12-09 | 2026-12-04 | 1,252 | 0 | Yes, subject to provider provenance |
 | NVDA | 1,252 | 2021-12-09 | 2026-12-04 | 1,252 | 0 | Yes, subject to provider provenance |
 | TSLA | 1,252 | 2021-12-09 | 2026-12-04 | 1,252 | 0 | Yes, subject to provider provenance |
-| TTWO | 1,253 | 2021-12-09 | 2026-12-04 | 1,253 | 0 | Yes, subject to provider provenance |
+| TTWO | 1,253 raw; 1,252 exchange sessions | 2021-12-09 | 2026-12-04 | 1,253 | 0 | Yes, subject to provider provenance; one non-session row must be excluded |
 | BTC | 1,824 | 2021-12-09 | 2026-12-06 | 0 | 1,824 | No — provider does not supply crypto volume |
 | ETH | 1,824 | 2021-12-09 | 2026-12-06 | 0 | 1,824 | No — provider does not supply crypto volume |
 | SOL | 1,824 | 2021-12-09 | 2026-12-06 | 0 | 1,824 | No — provider does not supply crypto volume |
 | XLM | 1,824 | 2021-12-09 | 2026-12-06 | 0 | 1,824 | No — provider does not supply crypto volume |
 | XRP | 1,824 | 2021-12-09 | 2026-12-06 | 0 | 1,824 | No — provider does not supply crypto volume |
 | CSPX | 1,255 | 2021-12-09 | 2026-12-07 | 1,246 | 9 | No — SIX listing volume is not interchangeable with configured LSE listing volume |
+
+### TTWO non-session anomaly
+
+The TTWO CSV contains a bar dated **2025-12-25**, when the Nasdaq calendar was closed. It has been flagged as a non-session observation and must be excluded from any downstream analysis. The immutable source CSV is not modified; this report records the issue rather than silently deleting or rewriting source data.
 
 ## Corporate-action and adjustment caveat
 
