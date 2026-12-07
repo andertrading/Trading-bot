@@ -74,6 +74,10 @@ jobs:
           )
           assert report["total_candidates_with_volume_bonus"] == 672
           assert report["total_candidates_without_volume_bonus"] == 610
+          assert report["total_candidates_with_rr_float_tolerance"] == 887
+          assert report["total_candidates_without_volume_with_rr_float_tolerance"] == 803
+          assert [item["minimum_gap_completed_daily_bars"] for item in report["alert_cooldown_scenarios"]] == [1, 2, 3, 5]
+          assert all(item["candidate_bars"] == 887 for item in report["alert_cooldown_scenarios"])
           rr_rejections = sum(
               item["rejection_reason_counts"].get(
                   "Relación riesgo/beneficio insuficiente", 0
@@ -83,8 +87,8 @@ jobs:
           assert rr_rejections == 215, rr_rejections
           print(
               "OK: artefacto original reproducido; "
-              "672 candidatos actuales, 610 sin bonus de volumen, "
-              "215 rechazos por tolerancia RR."
+              "672 candidatos base, 887 con tolerancia RR, "
+              "803 sin bonus de volumen y 215 rechazos base por RR."
           )
           PY
           python - <<'PY'
