@@ -107,4 +107,16 @@ The current .github/workflows/backtest_v3.yml is a manual workflow that sets BAC
 
 The captured five-year CSVs have not yet been converted into the runner's historicos_backtest_v3 replay snapshot format, and no strategy backtest has been run against these artifacts. Any future run must be isolated, use only the immutable captured artifacts, BACKTEST_DATA_MODE=replay, no provider API keys, a 1,825-day lookback, and the four clean US equities only; TTWO's non-session row must not enter the sample. Results would remain preliminary research and gross/known-fee diagnostics, not evidence of executable net profitability.
 
+### Explicit blockers before any five-year trade backtest
+
+| Gate | Current evidence | What remains required |
+|---|---|---|
+| Price adjustment | All four original stock manifests still say `REQUESTED_NOT_INDEPENDENTLY_VERIFIED`; TSLA/NVDA split-boundary spot checks are supportive but not a full-series audit | Independent adjustment evidence that satisfies the existing loader contract; do not rewrite the immutable capture manifests |
+| Dividends | Daily source policy is split-adjusted OHLC with no dividend adjustment | A documented dividend cash-flow/adjustment treatment so P&L is not distorted by ex-dividend dates |
+| Execution costs | Existing eToro evidence is open-side hypothetical pricing; complete exit-side fees, bid/ask spread, FX and any applicable financing are not verified | Full round-trip costs for the exact instrument and execution type, without querying personal account data |
+| Replay reproducibility | Original artifact CSVs are not yet in `historicos_backtest_v3` snapshot format; the normal workflow downloads fresh provider data | Isolated replay-only snapshot conversion with original SHA-256 provenance, no API keys, and 1,825-day lookback |
+| Strategy gate | RR precision inconsistency is tracked separately in draft PR #279 | Review and approve the isolated numerical fix before interpreting revised candidate frequency |
+
+Until these blockers are cleared, the four equities are suitable only for descriptive signal-frequency research. No net profitability claim or live alert authorization follows from the census.
+
 **No asset is granted backtest eligibility by this capture or audit.** These checks establish file integrity and document provenance limitations; they do not establish strategy validity, executable prices, full round-trip fees/spreads, or net profitability. Do not relax any validation gates based on this report.
