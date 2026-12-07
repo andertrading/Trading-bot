@@ -1,4 +1,5 @@
 name: Research - Five-Year Daily History Capture
+run-name: Research - ETF validation retry
 
 on:
   push:
