@@ -112,7 +112,14 @@ def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
                 "paper trade notional does not match quantity multiplied by entry fill price"
             )
 
-    if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+    cost_mode = trade.get("cost_mode")
+    has_cost_estimate = trade.get("estimated_stop_costs_usd") is not None
+    if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+        raise ValueError("paper trade cost mode is invalid")
+    if cost_mode != "VERIFIED_REGISTRY" and has_cost_estimate:
+        raise ValueError("estimated stop costs require VERIFIED_REGISTRY cost mode")
+
+    if cost_mode == "VERIFIED_REGISTRY":
         if "estimated_stop_costs_usd" not in trade:
             raise ValueError("verified open trade is missing its estimated cost reserve")
         raw_estimated_costs = trade["estimated_stop_costs_usd"]
