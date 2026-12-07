@@ -96,7 +96,31 @@ class EquitySignalCensusTests(unittest.TestCase):
                 summary, candidates = census_module.census(extracted)
 
             self.assertEqual(summary["total_candidates_with_volume_bonus"], 4)
+            self.assertEqual(summary["total_candidates_with_rr_float_tolerance"], 4)
             self.assertEqual(len(candidates), 4)
+            self.assertEqual(
+                [item["minimum_gap_completed_daily_bars"] for item in summary["alert_cooldown_scenarios"]],
+                [1, 2, 3, 5],
+            )
+
+    def test_cooldown_simulation_limits_repeated_candidate_alerts(self):
+        rows = [
+            {"asset": "AAPL", "bar_index": index}
+            for index in (10, 11, 12, 13, 16, 17)
+        ] + [
+            {"asset": "MSFT", "bar_index": index}
+            for index in (20, 22, 23)
+        ]
+        result = census_module.cooldown_census(rows, minimum_gap_bars=3)
+        self.assertEqual(result["candidate_bars"], 9)
+        self.assertEqual(result["hypothetical_alerts"], 4)
+        self.assertEqual(result["suppressed_candidates"], 5)
+        self.assertEqual(result["assets"]["AAPL"]["hypothetical_alerts"], 2)
+        self.assertEqual(result["assets"]["MSFT"]["hypothetical_alerts"], 2)
+        self.assertEqual(
+            result["status"],
+            "DESCRIPTIVE_POLICY_SIMULATION_NOT_ALERT_AUTHORIZATION",
+        )
 
     def test_census_is_read_only_and_counts_only_candidate_labels(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -124,6 +148,8 @@ class EquitySignalCensusTests(unittest.TestCase):
             self.assertEqual(summary["status"], "DIAGNOSTIC_ONLY_NOT_BACKTEST")
             self.assertEqual(summary["total_candidates_with_volume_bonus"], 4)
             self.assertEqual(summary["total_candidates_without_volume_bonus"], 4)
+            self.assertEqual(summary["total_candidates_with_rr_float_tolerance"], 4)
+            self.assertEqual(summary["total_candidates_without_volume_with_rr_float_tolerance"], 4)
             self.assertEqual(len(candidates), 4)
             self.assertTrue(
                 all(
