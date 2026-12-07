@@ -87,6 +87,23 @@ jobs:
               "215 rechazos por tolerancia RR."
           )
           PY
+          python - <<'PY'
+          from asset_economic_registry import classify_registry_asset, load_registry
+
+          registry = load_registry()
+          expected = {
+              "round_trip_fee_evidence_missing",
+              "spread_treatment_unverified",
+              "historical_spread_model_not_validated",
+              "execution_price_basis_evidence_missing",
+          }
+          for asset in ("AAPL", "MSFT", "NVDA", "TSLA"):
+              result = classify_registry_asset(asset, registry)
+              assert result["status"] == "COSTS_UNVERIFIED", (asset, result)
+              assert set(result["blockers"]) == expected, (asset, result)
+              assert result["account_portfolio_data_accessed"] is False
+          print("OK: las cuatro acciones siguen bloqueadas por costes y sin datos personales de cartera.")
+          PY
 
       - name: Comprobar arranque de Bot.py
         run: |
