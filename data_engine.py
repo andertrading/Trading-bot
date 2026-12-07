@@ -2867,17 +2867,49 @@ def _download_yahoo(asset, config, interval):
 # ---------------------------------------------------------------------
 
 def _has_independent_twelvedata_split_adjustment_evidence(config):
-    """Require a sourced, timestamped audit record before trusting daily split adjustment."""
+    """Accept only a timestamped, hash-bound full-series OHLC reconciliation."""
     if not isinstance(config, dict):
         return False
     evidence = config.get("twelvedata_daily_adjustment_verification")
     if not isinstance(evidence, dict):
         return False
-    if evidence.get("status") != "INDEPENDENTLY_VERIFIED":
+    if evidence.get("status") != "FULL_SERIES_RECONCILED":
         return False
+    if evidence.get("verification_scope") != "FULL_SERIES_OHLC_RECONCILIATION":
+        return False
+
     source = evidence.get("source")
-    if not isinstance(source, str) or not source.strip().startswith("https://"):
+    comparison_source = evidence.get("independent_comparison_source")
+    if (
+        not isinstance(source, str)
+        or not source.strip().startswith("https://")
+        or not isinstance(comparison_source, str)
+        or not comparison_source.strip().startswith("https://")
+        or comparison_source.strip() == source.strip()
+    ):
         return False
+
+    digest = evidence.get("source_dataset_sha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(char not in "0123456789abcdefABCDEF" for char in digest)
+    ):
+        return False
+
+    rows = evidence.get("reconciled_rows")
+    expected_rows = evidence.get("expected_rows")
+    if (
+        isinstance(rows, bool)
+        or not isinstance(rows, int)
+        or rows <= 0
+        or isinstance(expected_rows, bool)
+        or not isinstance(expected_rows, int)
+        or expected_rows <= 0
+        or rows != expected_rows
+    ):
+        return False
+
     verified_at = evidence.get("verified_at")
     try:
         timestamp = pd.Timestamp(verified_at)
