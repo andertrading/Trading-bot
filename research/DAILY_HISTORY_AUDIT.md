@@ -18,7 +18,7 @@ All 11 CSV files were independently inspected from the immutable workflow artifa
 - coherent OHLC candles (High >= Open/Close/Low and Low <= Open/Close);
 - no missing OHLC values.
 
-Exchange-calendar comparison was run locally with `exchange_calendars 4.13.1`: XNAS sessions for AAPL/MSFT/NVDA/TSLA/TTWO and XSWX sessions for CSPX. It found no missing expected sessions in the five equity series or CSPX. The five crypto series have a continuous daily date sequence.
+Exchange-calendar comparison was run locally with `exchange_calendars 4.13.1`: XNAS sessions for AAPL/MSFT/NVDA/TSLA/TTWO and XSWX sessions for CSPX. It found no missing expected sessions in the five equity series or CSPX. The five crypto series have a continuous daily date sequence. The bot's US-equity configuration uses XNYS; for this entire 2021-12-09 to 2026-12-04 window, XNYS and XNAS have exactly the same 1,252 sessions and identical session open/close times, including early closes.
 
 | Asset | Rows | First date | Last date | Positive volume | Zero volume | Volume usable for configured listing |
 |---|---:|---|---|---:|---:|---|
