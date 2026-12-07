@@ -26,7 +26,11 @@ import numpy as np
 import pandas as pd
 
 from indicators import add_indicators
+import strategies as strategy_module
 from strategies import evaluate_signal_at
+
+
+RR_FLOAT_TOLERANCE = 1e-6
 
 
 ASSETS = ("AAPL", "MSFT", "NVDA", "TSLA")
@@ -153,6 +157,49 @@ def load_source(zip_path: Path):
     return manifest, frames
 
 
+def evaluate_with_rr_tolerance(data, asset, index):
+    """Apply the proposed PR #279 float tolerance without editing strategy source."""
+    original = strategy_module.MIN_RISK_REWARD
+    strategy_module.MIN_RISK_REWARD = original - RR_FLOAT_TOLERANCE
+    try:
+        return evaluate_signal_at(data, asset, TIMEFRAME, index=index)
+    finally:
+        strategy_module.MIN_RISK_REWARD = original
+
+
+def cooldown_census(candidate_rows, minimum_gap_bars):
+    """Descriptive alert throttling; minimum completed daily bars between alerts."""
+    by_asset = defaultdict(list)
+    for row in candidate_rows:
+        by_asset[row["asset"]].append(int(row["bar_index"]))
+    assets = {}
+    total_candidates = 0
+    total_alerts = 0
+    for asset in ASSETS:
+        indices = sorted(by_asset.get(asset, []))
+        accepted = []
+        last_alert_bar = None
+        for bar_index in indices:
+            if last_alert_bar is None or bar_index - last_alert_bar >= minimum_gap_bars:
+                accepted.append(bar_index)
+                last_alert_bar = bar_index
+        assets[asset] = {
+            "candidate_bars": len(indices),
+            "hypothetical_alerts": len(accepted),
+            "suppressed_candidates": len(indices) - len(accepted),
+        }
+        total_candidates += len(indices)
+        total_alerts += len(accepted)
+    return {
+        "minimum_gap_completed_daily_bars": minimum_gap_bars,
+        "candidate_bars": total_candidates,
+        "hypothetical_alerts": total_alerts,
+        "suppressed_candidates": total_candidates - total_alerts,
+        "assets": assets,
+        "status": "DESCRIPTIVE_POLICY_SIMULATION_NOT_ALERT_AUTHORIZATION",
+    }
+
+
 def census(zip_path: Path):
     manifest, frames = load_source(zip_path)
     minimum_bars, periods = read_backtest_constants()
@@ -160,6 +207,7 @@ def census(zip_path: Path):
     summaries = []
     candidate_rows = []
     yearly = defaultdict(Counter)
+    yearly_with_tolerance = defaultdict(Counter)
 
     for asset, (raw, metadata) in frames.items():
         data = add_indicators(raw)
@@ -170,6 +218,8 @@ def census(zip_path: Path):
         evaluated = last_index - first_index + 1
         with_volume = 0
         without_volume = 0
+        with_volume_tolerance = 0
+        without_volume_tolerance = 0
         score_counts = Counter()
         rejection_counts = Counter()
         original_attrs = dict(data.attrs)
@@ -182,26 +232,35 @@ def census(zip_path: Path):
                 score_counts[score] += 1
                 timestamp = data.index[index]
                 yearly[asset][str(timestamp.year)] += 1
+            elif signal.get("reason"):
+                rejection_counts[str(signal["reason"])] += 1
+
+            tolerance_signal = evaluate_with_rr_tolerance(data, asset, index)
+            if tolerance_signal.get("action") == "BUY CANDIDATE":
+                with_volume_tolerance += 1
+                timestamp = data.index[index]
+                yearly_with_tolerance[asset][str(timestamp.year)] += 1
                 candidate_rows.append(
                     {
                         "asset": asset,
                         "timestamp_utc": timestamp.isoformat(),
-                        "score": score,
-                        "reasons": "; ".join(signal.get("reasons", [])),
+                        "bar_index": index,
+                        "score": int(tolerance_signal["score"]),
+                        "reasons": "; ".join(tolerance_signal.get("reasons", [])),
                         "close": float(data["Close"].iloc[index]),
                         "source_sha256": metadata["sha256"],
+                        "rr_tolerance": RR_FLOAT_TOLERANCE,
                         "status": STATUS,
                     }
                 )
-            elif signal.get("reason"):
-                rejection_counts[str(signal["reason"])] += 1
 
             data.attrs["volume_quality"] = "not_available"
-            signal_without_volume = evaluate_signal_at(
-                data, asset, TIMEFRAME, index=index
-            )
+            signal_without_volume = evaluate_signal_at(data, asset, TIMEFRAME, index=index)
             if signal_without_volume.get("action") == "BUY CANDIDATE":
                 without_volume += 1
+            tolerance_without_volume = evaluate_with_rr_tolerance(data, asset, index)
+            if tolerance_without_volume.get("action") == "BUY CANDIDATE":
+                without_volume_tolerance += 1
             data.attrs.update(original_attrs)
 
         summaries.append(
@@ -212,6 +271,8 @@ def census(zip_path: Path):
                 "candidates_with_volume_bonus": with_volume,
                 "candidates_without_volume_bonus": without_volume,
                 "candidates_due_to_volume_bonus": with_volume - without_volume,
+                "candidates_with_rr_float_tolerance": with_volume_tolerance,
+                "candidates_without_volume_with_rr_float_tolerance": without_volume_tolerance,
                 "candidate_rate_pct": round(with_volume / evaluated * 100, 2),
                 "first_candidate_utc": next(
                     (row["timestamp_utc"] for row in candidate_rows if row["asset"] == asset),
@@ -237,7 +298,8 @@ def census(zip_path: Path):
         "capture_type": manifest["capture_type"],
         "assets": list(ASSETS),
         "timeframe": TIMEFRAME,
-        "strategy_version": "repository-current strategies.evaluate_signal_at",
+        "strategy_version": "repository-current evaluator; separate diagnostic replay with PR #279 proposed RR float tolerance",
+        "rr_float_tolerance": RR_FLOAT_TOLERANCE,
         "minimum_bars": minimum_bars,
         "forward_horizon_bars_excluded_at_end": max_bars,
         "evaluated_bar_rule": "indices MIN_BARS-1 through len(data)-max_bars-1 inclusive",
@@ -247,9 +309,19 @@ def census(zip_path: Path):
         "total_candidates_without_volume_bonus": sum(
             item["candidates_without_volume_bonus"] for item in summaries
         ),
+        "total_candidates_with_rr_float_tolerance": sum(
+            item["candidates_with_rr_float_tolerance"] for item in summaries
+        ),
+        "total_candidates_without_volume_with_rr_float_tolerance": sum(
+            item["candidates_without_volume_with_rr_float_tolerance"] for item in summaries
+        ),
+        "alert_cooldown_scenarios": [cooldown_census(candidate_rows, gap) for gap in (1, 2, 3, 5)],
         "asset_summaries": summaries,
         "yearly_candidate_counts": {
             asset: dict(sorted(counts.items())) for asset, counts in yearly.items()
+        },
+        "yearly_candidate_counts_with_rr_float_tolerance": {
+            asset: dict(sorted(counts.items())) for asset, counts in yearly_with_tolerance.items()
         },
         "explicit_limitations": [
             "No trade entries/exits, forward returns, P&L, win rate, drawdown, or profitability were calculated.",
