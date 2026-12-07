@@ -10,6 +10,8 @@ Scope: research-only; 11 retained assets. CNDX is excluded from this study.
 - CSPX: GitHub Actions run `47919169172` (CSPX-only Yahoo capture).
 - No new Twelve Data request was made for this audit. The CSPX-only workflow has no Twelve Data API-key environment variable.
 
+- Operational note: a later push to this research branch automatically matched the workflow's existing `data_engine.py` path filter and ran CSPX-only workflow run `47934252151`. It used Yahoo, captured 1,255 rows, and explicitly reported `adjustment_verified=false`. The workflow had no Twelve Data API-key environment variable, so this did not consume Twelve Data credits. This incidental artifact is excluded from the retained 11-asset study and is not approved for backtesting. No workflow was manually dispatched.
+
 ## CSV integrity checks
 
 All 11 CSV files were independently inspected from the immutable workflow artifacts. The SHA-256 digest of every CSV matches the digest recorded in its original artifact manifest. Every file passed:
