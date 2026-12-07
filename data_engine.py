@@ -1762,10 +1762,17 @@ def _download_twelvedata(
 
         return df
 
-    except requests.RequestException:
+    except requests.RequestException as error:
+        status_code = (
+            error.response.status_code
+            if getattr(error, "response", None) is not None
+            else "no_http_response"
+        )
         logger.error(
-            "Error de conexión Twelve Data para %s",
+            "Twelve Data request failed | %s | status=%s | error_type=%s",
             asset,
+            status_code,
+            type(error).__name__,
         )
         return None
 
