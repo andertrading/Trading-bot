@@ -26,7 +26,7 @@ jobs:
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
       BACKTEST_DAILY_LOOKBACK_DAYS: "1825"
-      CAPTURE_ASSETS: "TSLA,NVDA,AAPL,MSFT,TTWO"
+      CAPTURE_ASSETS: "CSPX,CNDX,ETH"
       RESEARCH_CAPTURE_DAILY_ONLY: "true"
     steps:
       - name: Checkout research branch
@@ -65,7 +65,7 @@ jobs:
               "## Five-year daily history capture",
               "",
               f"- Status: **{data.get('capture_status')}**",
-              f"- Assets captured: **{data.get('assets_captured')}/12**",
+              f"- Assets captured: **{data.get('assets_captured')}/{len(data.get('assets_expected', []))}**",
               f"- Missing assets: **{', '.join(data.get('assets_missing', [])) or 'none'}**",
               f"- Errors: **{len(data.get('errors', []))}**",
               "",
