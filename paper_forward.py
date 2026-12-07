@@ -131,7 +131,25 @@ def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
         if stop >= entry:
             raise ValueError(f"{signal_id} open stop must be below its entry")
 
-        gross_stop_risk = (entry - stop) * quantity
+        cost_mode = trade.get("cost_mode")
+        if cost_mode == "VERIFIED_REGISTRY":
+            conversion_rate = _number(
+                trade.get("risk_conversion_rate_to_usd"),
+                f"{signal_id}.risk_conversion_rate_to_usd",
+            )
+        else:
+            conversion_rate = 1.0
+            if trade.get("risk_conversion_rate_to_usd") is not None:
+                recorded_rate = _number(
+                    trade["risk_conversion_rate_to_usd"],
+                    f"{signal_id}.risk_conversion_rate_to_usd",
+                )
+                if not math.isclose(recorded_rate, 1.0, rel_tol=0.0, abs_tol=1e-8):
+                    raise ValueError(
+                        f"{signal_id} gross-diagnostic risk must use USD-normalized prices"
+                    )
+
+        gross_stop_risk = (entry - stop) * quantity * conversion_rate
         if not math.isfinite(gross_stop_risk) or gross_stop_risk <= 0:
             raise ValueError(f"{signal_id} calculated gross stop risk is invalid")
 
@@ -145,6 +163,8 @@ def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
             )
 
         if cost_mode == "VERIFIED_REGISTRY":
+            if "gross_stop_risk_usd" not in trade:
+                raise ValueError(f"{signal_id} verified open risk is missing gross stop-risk evidence")
             raw_cost_reserve = trade.get("estimated_stop_costs_usd")
             if isinstance(raw_cost_reserve, bool):
                 raise ValueError(f"{signal_id} estimated stop costs are invalid")
@@ -671,6 +691,10 @@ def process_signal_bar(
                                     "gross_stop_risk_usd": (
                                         float(cost_sizing["gross_stop_risk_usd"])
                                         if cost_sizing else risk_budget
+                                    ),
+                                    "risk_conversion_rate_to_usd": (
+                                        float(cost_sizing["quote_to_usd"])
+                                        if cost_sizing else 1.0
                                     ),
                                     "risk_fraction": risk_fraction,
                                     "risk_capital_base_usd": capital_base,
@@ -1202,6 +1226,7 @@ def calculate_verified_cost_aware_quantity(
     result.update({
         "valid": True, "complete": True, "quantity": quantity,
         "risk_budget_usd": budget, "gross_stop_risk_usd": gross_stop_risk,
+        "quote_to_usd": rate,
         "estimated_round_trip_costs_usd": estimated_costs,
         "reserved_stop_risk_usd": reserved, "notional_usd": notional_usd,
         "fixed_costs_usd": fixed_cost_usd,
