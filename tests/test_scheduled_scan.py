@@ -306,6 +306,7 @@ class ScheduledScanTests(unittest.TestCase):
         store = MemoryStore("url", "token")
         no_trade_scan = copy.deepcopy(self.scan)
         no_trade_scan["results"][0]["action"] = "NO TRADE"
+        no_trade_scan["results"][0]["data_timestamp"] = self.now.isoformat()
         with patch.object(
             scheduled_scan, "UpstashSignalStateStore", return_value=store
         ), patch.object(
