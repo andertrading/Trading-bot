@@ -468,6 +468,20 @@ def run_scheduled_scan(timeframe: str) -> dict:
     created = 0
     sent = 0
     stale_candidates_skipped = 0
+    pending_entry_candidates_skipped = 0
+    # One live entry window per asset/timeframe. Reload after lifecycle
+    # processing so entries that expired or were invalidated in this scan
+    # release their slot immediately. Terminal signals remain stored and
+    # monitored independently; only PENDING entries reserve a slot.
+    persisted_state = store.load()
+    pending_entry_keys = {
+        (
+            str(signal.get("asset", "")).upper(),
+            str(signal.get("timeframe", "")).lower(),
+        )
+        for signal in persisted_state.get("signals", {}).values()
+        if signal.get("status") == "PENDING"
+    }
     for candidate in results:
         if (
             candidate.get("action") != "BUY CANDIDATE"
@@ -492,6 +506,19 @@ def run_scheduled_scan(timeframe: str) -> dict:
             )
             continue
 
+        entry_key = (
+            str(candidate.get("asset", "")).upper(),
+            timeframe.lower(),
+        )
+        if entry_key in pending_entry_keys:
+            pending_entry_candidates_skipped += 1
+            logger.info(
+                "PENDING ENTRY SLOT ALREADY RESERVED | %s | %s",
+                entry_key[0],
+                timeframe,
+            )
+            continue
+
         signal = build_signal_record(
             candidate,
             now,
@@ -501,6 +528,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
         if not store.upsert(signal):
             continue
 
+        pending_entry_keys.add(entry_key)
         created += 1
         if alerts_enabled and _send_signal_report(scan_result, candidate, signal):
             signal["alert_sent"] = True
@@ -518,6 +546,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
         "alerts_retried": retried_alerts,
         "lifecycle_notifications_retried": lifecycle_notifications_retried,
         "stale_candidates_skipped": stale_candidates_skipped,
+        "pending_entry_candidates_skipped": pending_entry_candidates_skipped,
         "paper_bars_processed": paper_bars_processed,
         "verified_paper_bars_processed": verified_paper_bars_processed,
         "paper_forward": paper_summary(paper_state),
