@@ -2534,6 +2534,16 @@ def _download_yahoo(asset, config, interval):
             )
             return None
 
+        research_daily_capture = (
+            interval == "1d"
+            and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+        if research_daily_capture:
+            lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "1825"))
+            research_cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=lookback_days)
+            df = df.loc[df.index >= research_cutoff].copy()
+
         if len(df) < 220:
             logger.warning(
                 "Histórico insuficiente en Yahoo para %s %s",
