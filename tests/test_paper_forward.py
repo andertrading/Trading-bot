@@ -849,6 +849,36 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing its estimated cost reserve"):
             paper_portfolio_snapshot(self.state)
 
+    def test_verified_open_trade_cannot_understate_cash_cost_reserve(self):
+        self.state["trades"]["understated-verified-reserve"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(
+            ValueError,
+            "cash reserve is below notional plus estimated costs",
+        ):
+            paper_portfolio_snapshot(self.state)
+
+    def test_verified_open_trade_accepts_cash_reserve_above_required_costs(self):
+        self.state["trades"]["verified-reserve-with-buffer"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 103.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 103.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 897.0)
+
 
 
     def test_summary_rejects_verified_net_r_multiple_mismatch(self):
