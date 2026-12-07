@@ -119,6 +119,8 @@ The captured five-year CSVs have not yet been converted into the runner's histor
 
 Until these blockers are cleared, the four equities are suitable only for descriptive signal-frequency research. No net profitability claim or live alert authorization follows from the census.
 The current economic registry also contains one-time bid/ask snapshots from 2026-11-23 (AAPL 5.74 bps, MSFT 5.74 bps, NVDA 4.30 bps, TSLA 7.14 bps). Every one is tagged `CURRENT_SNAPSHOT_ONLY`, with no validated historical spread treatment. The registry's entry/exit fee fields and historical-to-eToro execution-price mapping are unconfirmed; the $100 what-if records are explicitly `HYPOTHETICAL_OPEN_ONLY` and do not confirm round-trip costs. These snapshot values must not be extrapolated across five years.
+The current registry's fail-closed classifier therefore leaves AAPL, MSFT, NVDA and TSLA at `COSTS_UNVERIFIED`, with the same four blockers for each: `round_trip_fee_evidence_missing`, `spread_treatment_unverified`, `historical_spread_model_not_validated`, and `execution_price_basis_evidence_missing`. Instrument identity, REAL execution type, minimum order rules, and USD/no-FX requirement are recorded; they do not clear the four cost blockers.
+
 
 
 **No asset is granted backtest eligibility by this capture or audit.** These checks establish file integrity and document provenance limitations; they do not establish strategy validity, executable prices, full round-trip fees/spreads, or net profitability. Do not relax any validation gates based on this report.
