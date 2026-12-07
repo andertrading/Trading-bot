@@ -153,7 +153,6 @@ def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
         if not math.isfinite(gross_stop_risk) or gross_stop_risk <= 0:
             raise ValueError(f"{signal_id} calculated gross stop risk is invalid")
 
-        cost_mode = trade.get("cost_mode")
         has_cost_estimate = trade.get("estimated_stop_costs_usd") is not None
         if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
             raise ValueError(f"{signal_id} paper trade cost mode is invalid")
