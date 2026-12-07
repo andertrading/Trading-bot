@@ -24,11 +24,20 @@ if str(ROOT) not in sys.path:
 from config import ASSETS
 from data_engine import PROVIDER_MAP, download_data
 
-ASSET_ORDER = (
+ALL_ASSETS = (
     "CSPX", "CNDX",
     "TSLA", "NVDA", "AAPL", "MSFT", "TTWO",
     "BTC", "ETH", "SOL", "XLM", "XRP",
 )
+requested_assets = {
+    item.strip().upper()
+    for item in os.getenv("CAPTURE_ASSETS", "").split(",")
+    if item.strip()
+}
+unknown_assets = requested_assets.difference(ALL_ASSETS)
+if unknown_assets:
+    raise ValueError("CAPTURE_ASSETS contains unknown assets: " + ", ".join(sorted(unknown_assets)))
+ASSET_ORDER = tuple(asset for asset in ALL_ASSETS if not requested_assets or asset in requested_assets)
 LOOKBACK_DAYS = 1825
 OUTPUT_DIR = Path("research_artifacts/daily_history_5y")
 REQUIRED_OHLC = ("Open", "High", "Low", "Close")
