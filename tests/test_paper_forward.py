@@ -323,6 +323,26 @@ class PaperForwardTests(unittest.TestCase):
         )
         self.assertAlmostEqual(self.state["open_risk_usd"], 2.5)
 
+    def test_understated_open_risk_reservation_blocks_new_entries(self):
+        fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+        process_signal_bar(self.state, signal("first-open"), fill_bar)
+        self.state["trades"]["first-open"]["risk_reserved_usd"] = 0.10
+
+        with self.assertRaisesRegex(ValueError, "below its calculated stop-loss exposure"):
+            process_signal_bar(self.state, signal("second-entry"), fill_bar)
+
+    def test_open_legacy_trade_without_stop_risk_evidence_blocks_new_entries(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+
+        with self.assertRaisesRegex(ValueError, "missing entry, stop, quantity, or risk-budget evidence"):
+            process_signal_bar(self.state, signal("new-entry"), fill_bar)
+
     def test_invalid_open_risk_in_paper_state_blocks_new_entries(self):
         invalid_risk_values = (-1.0, 0.0, float("nan"), float("inf"), True, None)
         fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
