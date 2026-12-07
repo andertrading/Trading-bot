@@ -1032,5 +1032,51 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         self.assertFalse(summary["net_performance_validated"])
 
 
+
+    def test_verified_cost_close_converts_quote_pnl_to_usd(self):
+        item = signal("verified-cost-fx-stop")
+        item["asset"] = "AAPL"
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+        trade = self.state["trades"]["verified-cost-fx-stop"]
+        self.assertEqual(trade["status"], "OPEN")
+        trade["risk_conversion_rate_to_usd"] = 0.9
+        trade["gross_stop_risk_usd"] = (
+            (trade["entry_fill_price"] - trade["stop"])
+            * trade["quantity"]
+            * 0.9
+        )
+        trade["risk_reserved_usd"] = (
+            trade["gross_stop_risk_usd"] + trade["estimated_stop_costs_usd"]
+        )
+
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:30:00+00:00", 95, 96, 94, 95),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertAlmostEqual(
+            trade["gross_pnl_usd"],
+            -trade["gross_stop_risk_usd"],
+        )
+        self.assertAlmostEqual(
+            trade["net_pnl_usd"],
+            trade["gross_pnl_usd"] - trade["costs_usd"],
+        )
+        self.assertAlmostEqual(
+            self.state["equity_usd"],
+            1000.0 + trade["net_pnl_usd"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
