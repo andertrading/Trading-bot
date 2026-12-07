@@ -520,6 +520,39 @@ class PaperForwardTests(unittest.TestCase):
                 expected_initial_capital_usd=1000,
             )
 
+    def test_equity_drawdown_ignores_corrupted_persisted_equity_history(self):
+        state = new_paper_state()
+        state["trades"] = {
+            "loss": {
+                "status": "CLOSED",
+                "gross_pnl_usd": -100.0,
+                "result_r": -1.0,
+                "risk_budget_usd": 100.0,
+                "cost_mode": "GROSS_DIAGNOSTIC",
+                "exit_timestamp": "2026-11-22T10:30:00+00:00",
+            },
+            "recovery": {
+                "status": "CLOSED",
+                "gross_pnl_usd": 50.0,
+                "result_r": 0.5,
+                "risk_budget_usd": 100.0,
+                "cost_mode": "GROSS_DIAGNOSTIC",
+                "exit_timestamp": "2026-11-22T11:30:00+00:00",
+            },
+        }
+        state["realized_gross_pnl_usd"] = -50.0
+        state["equity_usd"] = 950.0
+        state["equity_history"] = [
+            {"timestamp": None, "equity_usd": 1000.0},
+            {"timestamp": "2026-11-22T10:30:00+00:00", "equity_usd": 1500.0},
+            {"timestamp": "2026-11-22T11:30:00+00:00", "equity_usd": 1400.0},
+        ]
+
+        summary = paper_summary(state)
+
+        self.assertAlmostEqual(summary["max_drawdown_pct_equity"], 10.0)
+        self.assertAlmostEqual(summary["max_drawdown_pct_equity_close_to_close"], 10.0)
+
     def test_drawdown_is_independent_of_order_for_same_timestamp_closes(self):
         timestamp = "2026-11-22T10:30:00+00:00"
         outcomes = [
