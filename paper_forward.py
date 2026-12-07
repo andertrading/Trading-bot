@@ -70,8 +70,8 @@ def _validate_state(state: dict) -> None:
         _number(state.get(field), field)
 
 
-def _open_risk(state: dict) -> float:
-    """Reconcile open risk reservations to each trade's stop-loss exposure."""
+def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
+    """Sum open risk and optionally require full stop-loss evidence for new entries."""
     total = 0.0
     for signal_id, trade in state["trades"].items():
         if not isinstance(trade, dict):
@@ -84,10 +84,18 @@ def _open_risk(state: dict) -> float:
             f"{signal_id}.risk_reserved_usd",
         )
         required_fields = ("entry_fill_price", "stop", "quantity", "risk_budget_usd")
-        if any(field not in trade for field in required_fields):
-            raise ValueError(
-                f"{signal_id} open risk is missing entry, stop, quantity, or risk-budget evidence"
-            )
+        has_any_risk_evidence = any(field in trade for field in required_fields)
+        if not all(field in trade for field in required_fields):
+            if require_reconciled or has_any_risk_evidence:
+                raise ValueError(
+                    f"{signal_id} open risk is missing entry, stop, quantity, or risk-budget evidence"
+                )
+            # Legacy records remain reportable, but are never accepted as a
+            # basis for sizing another entry until their risk can be reconciled.
+            total += risk_usd
+            if not math.isfinite(total):
+                raise ValueError("paper portfolio open risk total is invalid")
+            continue
 
         entry = _number(trade["entry_fill_price"], f"{signal_id}.entry_fill_price")
         stop = _number(trade["stop"], f"{signal_id}.stop")
@@ -552,7 +560,7 @@ def process_signal_bar(
                             float(state["initial_capital_usd"]),
                         )
                         risk_budget = capital_base * risk_fraction
-                        reserved = _open_risk(state)
+                        reserved = _open_risk(state, require_reconciled=True)
                         cost_sizing = None
                         if require_verified_costs:
                             cost_sizing = calculate_verified_cost_aware_quantity(
