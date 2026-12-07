@@ -2311,10 +2311,11 @@ def _fill_missing_six_sessions_from_lse(
         logger.exception("No se pudo validar el calendario SIX para %s", asset)
         return None, None
 
+    existing_dates = {timestamp.date() for timestamp in dataframe.index}
     missing_dates = [
         session.date()
         for session in sessions
-        if session not in dataframe.index
+        if session.date() not in existing_dates
     ]
     if not missing_dates:
         return dataframe.copy(), None
@@ -2762,10 +2763,13 @@ def _download_yahoo(asset, config, interval):
                     pd.Timestamp(df.index.min().date()),
                     pd.Timestamp(df.index.max().date()),
                 )
+                existing_six_dates = {
+                    timestamp.date() for timestamp in df.index
+                }
                 missing_six_dates = [
                     session.date()
                     for session in six_sessions
-                    if session not in df.index
+                    if session.date() not in existing_six_dates
                 ]
                 if missing_six_dates:
                     lse_ticker = config.get("yahoo")
