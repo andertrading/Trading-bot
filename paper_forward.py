@@ -218,6 +218,7 @@ def paper_portfolio_snapshot(
     Open positions must carry both reserved risk and notional evidence.
     """
     _validate_state(state)
+    _open_risk(state, require_reconciled=True)
     if any(not isinstance(trade, dict) for trade in state["trades"].values()):
         raise ValueError("paper trade record is invalid")
     closed_trades = [
