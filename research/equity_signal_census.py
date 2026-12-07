@@ -264,10 +264,10 @@ def census(zip_path: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("artifact_zip", type=Path)
+    parser.add_argument("artifact_path", type=Path, help="ZIP original o directorio extraído del artefacto")
     parser.add_argument("--output-dir", type=Path, default=Path("research_output"))
     args = parser.parse_args()
-    summary, candidates = census(args.artifact_zip)
+    summary, candidates = census(args.artifact_path)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "equity_signal_census.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
