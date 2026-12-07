@@ -112,6 +112,13 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://investor.apple.com/faq/",
+            "verified_at": "2026-12-07T20:48:32.299854+00:00",
+            "verification_basis": "Apple's official split history lists its latest split on 2020-08-28, before the captured window began on 2021-12-09; no split adjustment is required within this window.",
+            "last_split_date": "2020-08-28",
+        },
     },
     "MSFT": {
         "name": "Microsoft",
@@ -122,6 +129,13 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://www.microsoft.com/en-us/investor/FAQ",
+            "verified_at": "2026-12-07T20:48:32.299854+00:00",
+            "verification_basis": "Microsoft's official split history lists its latest split on 2003-02-18, before the captured window began on 2021-12-09; no split adjustment is required within this window.",
+            "last_split_date": "2003-02-18",
+        },
     },
     "TTWO": {
         "name": "Take-Two Interactive",
