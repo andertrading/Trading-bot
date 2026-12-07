@@ -122,7 +122,7 @@ The offline census now simulates a minimum gap between alerts for the same asset
 - 3-bar gap: 384 alerts; 503 suppressed (AAPL 104, MSFT 86, NVDA 129, TSLA 65).
 - 5-bar gap: 267 alerts; 620 suppressed (AAPL 74, MSFT 59, NVDA 90, TSLA 44).
 
-A 3-bar minimum gap is a reasonable *research candidate* because the existing entry window lasts two future daily bars; it would prevent another alert until that window has had time to expire. This is only a frequency simulation: it does not prove that the earlier signal was filled, resolved, profitable, or economically valid. No cooldown has been implemented in production, and no alert behavior was changed. Operational alerts remain disabled by default and `STRATEGY_VALIDATED=False`.
+A 3-bar minimum gap is a reasonable *research candidate* because the existing entry window lasts two future daily bars; it would prevent another alert until that window has had time to expire. However, the current lifecycle keeps daily signals under price-level monitoring for up to 90 days after entry expiry. A 3-bar alert cooldown would therefore not prevent overlapping monitoring records, and it may suppress a new candidate even if an earlier signal has already resolved. The simulation does not model those outcomes: it does not prove that an earlier signal was filled, resolved, profitable, or economically valid. A separate policy is needed for overlap of active monitoring records. No cooldown has been implemented in production, and no alert behavior was changed. Operational alerts remain disabled by default and `STRATEGY_VALIDATED=False`.
 
 ### Explicit blockers before any five-year trade backtest
 
