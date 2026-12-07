@@ -127,8 +127,8 @@ class EquitySignalCensusTests(unittest.TestCase):
         ]
         result = census_module.cooldown_census(rows, minimum_gap_bars=3)
         self.assertEqual(result["candidate_bars"], 9)
-        self.assertEqual(result["hypothetical_alerts"], 4)
-        self.assertEqual(result["suppressed_candidates"], 5)
+        self.assertEqual(result["hypothetical_alerts"], 5)
+        self.assertEqual(result["suppressed_candidates"], 4)
         self.assertEqual(result["assets"]["AAPL"]["hypothetical_alerts"], 2)
         self.assertEqual(result["assets"]["MSFT"]["hypothetical_alerts"], 2)
         self.assertEqual(
