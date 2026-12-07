@@ -38,6 +38,26 @@ Exchange-calendar comparison was run locally with `exchange_calendars 4.13.1`: X
 
 The TTWO CSV contains a bar dated **2025-12-25**, when the Nasdaq calendar was closed. It has been flagged as a non-session observation and must be excluded from any downstream analysis. The immutable source CSV is not modified; this report records the issue rather than silently deleting or rewriting source data.
 
+### Large daily price moves requiring a second-source check
+
+A second offline scan calculated close-to-previous-close returns for the five US equity CSVs. The candles remain OHLC-coherent, but observations with an absolute daily close return above 15% were flagged for independent price-source reconciliation before any backtest:
+
+| Asset | Date | Close-to-close return |
+|---|---|---:|
+| AAPL | 2025-04-09 | +15.33% |
+| MSFT | 2026-07-30 | +15.51% |
+| NVDA | 2023-05-25 | +24.37% |
+| NVDA | 2024-02-22 | +16.40% |
+| NVDA | 2025-01-27 | -16.97% |
+| NVDA | 2025-04-09 | +18.72% |
+| NVDA | 2026-11-23 | +31.48% |
+| TSLA | 2025-03-10 | -15.43% |
+| TSLA | 2024-04-29 | +15.31% |
+| TSLA | 2024-10-24 | +21.92% |
+| TSLA | 2025-04-09 | +22.69% |
+
+These are **review flags, not automatic error findings**. Large moves can be genuine market events; OHLC coherence alone cannot authenticate them. In particular, NVDA's +31.48% observation on 2026-11-23 must be checked against an independent free source before it is used. No rows were changed or deleted. No further provider capture was initiated.
+
 ## Corporate-action and adjustment caveat
 
 A subsequent source review added split-history evidence for the five US equities to the research configuration (TSLA, NVDA, AAPL, MSFT, TTWO). The original stock capture artifacts predate that configuration update; their immutable manifests therefore still report `REQUESTED_NOT_INDEPENDENTLY_VERIFIED`. Do not rewrite those historical manifests or treat them as if they were recaptured. The split-history review covers split adjustment only, not dividend adjustment.
