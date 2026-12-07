@@ -1152,7 +1152,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
-        result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
+        result = engine._attach_market_data_metadata(frame, "BTC", "1d")
         self.assertEqual(result.attrs["data_provider"], "twelvedata")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
@@ -1165,15 +1165,15 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         config = {
-            **engine.ASSETS["TTWO"],
+            **engine.ASSETS["BTC"],
             "twelvedata_daily_adjustment_verification": {
                 "status": "INDEPENDENTLY_VERIFIED",
                 "source": "https://example.org/split-adjustment-audit.json",
                 "verified_at": "2026-11-22T00:00:00Z",
             },
         }
-        with patch.dict(engine.ASSETS, {"TTWO": config}):
-            result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(frame, "BTC", "1d")
         self.assertTrue(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
@@ -1193,10 +1193,10 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         config = {
-            **engine.ASSETS["TTWO"],
+            **engine.ASSETS["BTC"],
             "twelvedata_daily_adjustment_independently_verified": True,
         }
-        with patch.dict(engine.ASSETS, {"TTWO": config}):
+        with patch.dict(engine.ASSETS, {"BTC": config}):
             result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
@@ -1213,6 +1213,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "NVDA": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
             "AAPL": "https://investor.apple.com/faq/",
             "MSFT": "https://www.microsoft.com/en-us/investor/FAQ",
+            "TTWO": "https://www.financecharts.com/stocks/TTWO/stock-splits",
         }
         for asset, source in expected_sources.items():
             with self.subTest(asset=asset):
