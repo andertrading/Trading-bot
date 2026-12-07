@@ -1,0 +1,114 @@
+import hashlib
+import importlib
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+
+
+census_module = importlib.import_module("research.equity_signal_census")
+
+
+class EquitySignalCensusTests(unittest.TestCase):
+    def _build_artifact(self, path):
+        assets = ("AAPL", "MSFT", "NVDA", "TSLA")
+        snapshots = []
+        csv_files = {}
+        dates = pd.date_range("2024-01-01", periods=280, freq="B", tz="UTC")
+
+        for asset in assets:
+            frame = pd.DataFrame(
+                {
+                    "datetime": dates,
+                    "Open": [100.0 + index / 10 for index in range(len(dates))],
+                    "High": [101.0 + index / 10 for index in range(len(dates))],
+                    "Low": [99.0 + index / 10 for index in range(len(dates))],
+                    "Close": [100.0 + index / 10 for index in range(len(dates))],
+                    "Volume": [1000 for _ in range(len(dates))],
+                }
+            )
+            csv_bytes = frame.to_csv(index=False).encode("utf-8")
+            csv_name = f"{asset}__1d.csv"
+            csv_files[csv_name] = csv_bytes
+            snapshots.append(
+                {
+                    "asset": asset,
+                    "configured_symbol": asset,
+                    "currency": "USD",
+                    "provider": "twelvedata",
+                    "timeframe": "1d",
+                    "approved_for_backtest": False,
+                    "price_adjustment_verified": False,
+                    "price_adjustment_verification_status": (
+                        "REQUESTED_NOT_INDEPENDENTLY_VERIFIED"
+                    ),
+                    "csv_file": csv_name,
+                    "sha256": hashlib.sha256(csv_bytes).hexdigest(),
+                    "row_count": len(frame),
+                    "volume_positive_count": len(frame),
+                    "volume_zero_count": 0,
+                    "volume_values_finite": True,
+                }
+            )
+
+        manifest = {
+            "capture_type": "research_only_daily_history",
+            "capture_status": "COMPLETE",
+            "backtest_eligibility": "NOT_GRANTED_BY_CAPTURE",
+            "no_orders_or_trading": True,
+            "no_personal_broker_data": True,
+            "snapshots": snapshots,
+        }
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "manifest.json",
+                json.dumps(manifest).encode("utf-8"),
+            )
+            for name, value in csv_files.items():
+                archive.writestr(name, value)
+
+    def test_census_is_read_only_and_counts_only_candidate_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / "fixture.zip"
+            self._build_artifact(artifact)
+            before = hashlib.sha256(artifact.read_bytes()).hexdigest()
+
+            def fake_signal(data, asset, timeframe, index=-1):
+                if index == 219:
+                    return {
+                        "action": "BUY CANDIDATE",
+                        "score": 70,
+                        "reasons": ["fixture"],
+                    }
+                return {"action": "NO TRADE"}
+
+            with (
+                patch.object(census_module, "add_indicators", side_effect=lambda frame: frame.copy()),
+                patch.object(census_module, "evaluate_signal_at", side_effect=fake_signal),
+            ):
+                summary, candidates = census_module.census(artifact)
+
+            after = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            self.assertEqual(before, after)
+            self.assertEqual(summary["status"], "DIAGNOSTIC_ONLY_NOT_BACKTEST")
+            self.assertEqual(summary["total_candidates_with_volume_bonus"], 4)
+            self.assertEqual(summary["total_candidates_without_volume_bonus"], 4)
+            self.assertEqual(len(candidates), 4)
+            self.assertEqual(
+                {item["asset"] for item in candidates},
+                {"AAPL", "MSFT", "NVDA", "TSLA"},
+            )
+            self.assertTrue(
+                all(item["status"] == "DIAGNOSTIC_ONLY_NOT_BACKTEST" for item in candidates)
+            )
+            self.assertTrue(
+                all("pnl" not in item and "return" not in item for item in candidates)
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
