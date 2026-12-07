@@ -103,6 +103,20 @@ class EquitySignalCensusTests(unittest.TestCase):
                 [1, 2, 3, 5],
             )
 
+    def test_rr_tolerance_is_scoped_to_diagnostic_evaluation(self):
+        original = census_module.strategy_module.MIN_RISK_REWARD
+        observed = []
+
+        def fake_signal(data, asset, timeframe, index=-1):
+            observed.append(census_module.strategy_module.MIN_RISK_REWARD)
+            return {"action": "NO TRADE", "reason": "fixture"}
+
+        with patch.object(census_module, "evaluate_signal_at", side_effect=fake_signal):
+            census_module.evaluate_with_rr_tolerance(pd.DataFrame(), "AAPL", 10)
+
+        self.assertEqual(observed, [original - census_module.RR_FLOAT_TOLERANCE])
+        self.assertEqual(census_module.strategy_module.MIN_RISK_REWARD, original)
+
     def test_cooldown_simulation_limits_repeated_candidate_alerts(self):
         rows = [
             {"asset": "AAPL", "bar_index": index}
