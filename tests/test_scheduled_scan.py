@@ -276,6 +276,62 @@ class ScheduledScanTests(unittest.TestCase):
             "REJECTED_INVALID_RISK_POLICY",
         )
 
+    def test_failed_initial_alert_retries_while_same_entry_is_still_valid(self):
+        store = MemoryStore("url", "token")
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "TELEGRAM_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "_send_signal_report", side_effect=[False, True]
+        ) as send_report:
+            first = scheduled_scan.run_scheduled_scan("15m")
+            second = scheduled_scan.run_scheduled_scan("15m")
+
+        signal = next(iter(store.state["signals"].values()))
+        self.assertEqual(first["signals_created"], 1)
+        self.assertEqual(first["alerts_sent"], 0)
+        self.assertEqual(second["signals_created"], 0)
+        self.assertEqual(second["alerts_retried"], 1)
+        self.assertTrue(signal["alert_sent"])
+        self.assertEqual(send_report.call_count, 2)
+
+    def test_failed_initial_alert_is_not_retried_after_entry_conditions_invalidate(self):
+        store = MemoryStore("url", "token")
+        no_trade_scan = copy.deepcopy(self.scan)
+        no_trade_scan["results"][0]["action"] = "NO TRADE"
+        no_trade_scan["results"][0]["data_timestamp"] = self.now.isoformat()
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan",
+            side_effect=[self.scan, no_trade_scan]
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "TELEGRAM_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "_send_signal_report", return_value=False
+        ) as send_report:
+            first = scheduled_scan.run_scheduled_scan("15m")
+            second = scheduled_scan.run_scheduled_scan("15m")
+
+        signal = next(iter(store.state["signals"].values()))
+        self.assertEqual(first["signals_created"], 1)
+        self.assertEqual(first["alerts_sent"], 0)
+        self.assertEqual(second["lifecycle_transitions"], 1)
+        self.assertEqual(signal["status"], "INVALIDATED")
+        self.assertFalse(signal["alert_sent"])
+        self.assertEqual(send_report.call_count, 1)
+
     def test_same_candle_does_not_create_duplicate_signal(self):
         store = MemoryStore("url", "token")
         with patch.object(
@@ -908,6 +964,130 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertIsNone(
             store.state["signals"]["retry-metric"]["pending_notification_event"]
         )
+
+
+    def _stored_pending_signal(self, *, asset="BTC", timeframe="15m",
+                               expires_at=None, entry=100.0, stop=99.0, target=102.0):
+        return {
+            "schema_version": 1,
+            "signal_id": f"existing-{asset}-{timeframe}",
+            "asset": asset,
+            "timeframe": timeframe,
+            "status": "PENDING",
+            "monitor_status": "ACTIVE",
+            "generated_at": (self.now - timedelta(minutes=30)).isoformat(),
+            "data_timestamp": (self.now - timedelta(minutes=30)).isoformat(),
+            "expires_at": (
+                expires_at or (self.now + timedelta(hours=1)).isoformat()
+            ),
+            "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+            "direction": "LONG",
+            "entry_reference": entry,
+            "stop": stop,
+            "target": target,
+            "provisional_risk_pct": 0.0025,
+            "alert_sent": False,
+            "position_status": "UNKNOWN",
+        }
+
+    def test_new_candle_is_skipped_while_same_asset_timeframe_has_pending_entry(self):
+        store = MemoryStore("url", "token")
+        store.upsert(self._stored_pending_signal())
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["signals_created"], 0)
+        self.assertEqual(result["pending_entry_candidates_skipped"], 1)
+        self.assertEqual(len(store.state["signals"]), 1)
+        self.assertEqual(
+            next(iter(store.state["signals"].values()))["status"], "PENDING"
+        )
+
+    def test_expired_pending_entry_releases_slot_for_new_candidate_in_same_scan(self):
+        store = MemoryStore("url", "token")
+        store.upsert(self._stored_pending_signal(
+            expires_at=(self.now - timedelta(minutes=1)).isoformat()
+        ))
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        old = store.state["signals"]["existing-BTC-15m"]
+        self.assertEqual(old["status"], "EXPIRED")
+        self.assertEqual(result["signals_created"], 1)
+        self.assertEqual(result["pending_entry_candidates_skipped"], 0)
+        self.assertEqual(len(store.state["signals"]), 2)
+
+    def test_invalidated_entry_zone_releases_slot_for_new_candidate_in_same_scan(self):
+        store = MemoryStore("url", "token")
+        store.upsert(self._stored_pending_signal(target=120.0))
+        candidate = make_candidate(self.now)
+        candidate.update({
+            "entry_reference": 119.5,
+            "stop": 119.0,
+            "target": 120.5,
+            "last_open": 119.2,
+            "last_high": 119.7,
+            "last_low": 119.0,
+            "last_price": 119.5,
+        })
+        scan = copy.deepcopy(self.scan)
+        scan["results"] = [candidate]
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        old = store.state["signals"]["existing-BTC-15m"]
+        self.assertEqual(old["status"], "INVALIDATED")
+        self.assertEqual(result["signals_created"], 1)
+        self.assertEqual(result["pending_entry_candidates_skipped"], 0)
+        self.assertEqual(len(store.state["signals"]), 2)
+
+    def test_pending_entry_slot_is_independent_between_assets(self):
+        store = MemoryStore("url", "token")
+        store.upsert(self._stored_pending_signal(asset="BTC"))
+        candidate = make_candidate(self.now)
+        candidate["asset"] = "ETH"
+        scan = copy.deepcopy(self.scan)
+        scan["results"] = [candidate]
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["signals_created"], 1)
+        self.assertEqual(result["pending_entry_candidates_skipped"], 0)
+        self.assertEqual(len(store.state["signals"]), 2)
+
+    def test_pending_entry_slot_is_independent_between_timeframes(self):
+        store = MemoryStore("url", "token")
+        store.upsert(self._stored_pending_signal(asset="BTC", timeframe="15m"))
+        candidate = make_approved_daily_candidate(self.now)
+        scan = copy.deepcopy(self.scan)
+        scan["timeframes"] = ["1d"]
+        scan["results"] = [candidate]
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("1d")
+
+        self.assertEqual(result["signals_created"], 1)
+        self.assertEqual(result["pending_entry_candidates_skipped"], 0)
+        self.assertEqual(len(store.state["signals"]), 2)
 
 
 if __name__ == "__main__":
