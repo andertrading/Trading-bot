@@ -18,7 +18,7 @@ All 11 CSV files were independently inspected from the immutable workflow artifa
 - coherent OHLC candles (High >= Open/Close/Low and Low <= Open/Close);
 - no missing OHLC values.
 
-Exchange-calendar comparison found no missing expected sessions in the five equity series or CSPX. The five crypto series have a continuous daily date sequence.
+Exchange-calendar comparison was run locally with `exchange_calendars 4.13.1`: XNAS sessions for AAPL/MSFT/NVDA/TSLA/TTWO and XSWX sessions for CSPX. It found no missing expected sessions in the five equity series or CSPX. The five crypto series have a continuous daily date sequence.
 
 | Asset | Rows | First date | Last date | Positive volume | Zero volume | Volume usable for configured listing |
 |---|---:|---|---|---:|---:|---|
