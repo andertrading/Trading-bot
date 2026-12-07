@@ -853,6 +853,19 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["estimated_cost_reserve_usd"], 0.0)
         self.assertAlmostEqual(snapshot["available_capital_usd"], 900.0)
 
+    def test_non_verified_open_trade_cannot_carry_verified_cost_estimate(self):
+        self.state["trades"]["mismatched-cost-mode"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "GROSS_DIAGNOSTIC",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(ValueError, "require VERIFIED_REGISTRY cost mode"):
+            paper_portfolio_snapshot(self.state)
+
     def test_legacy_verified_open_trade_without_cost_reserve_fails_closed(self):
         self.state["trades"]["legacy-verified"] = {
             "status": "OPEN",
