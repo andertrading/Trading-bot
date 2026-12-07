@@ -239,15 +239,15 @@ class TestEODHDDispatch(unittest.TestCase):
             index=pd.DatetimeIndex(["2026-11-20"], tz="UTC"),
         )
         intraday = engine._attach_market_data_metadata(sample, "AAPL", "15m")
-        daily_stock = engine._attach_market_data_metadata(sample, "TTWO", "1d")
+        daily_unverified = engine._attach_market_data_metadata(sample, "BTC", "1d")
         daily_etf = engine._attach_market_data_metadata(sample, "CSPX", "1d")
 
         self.assertEqual(intraday.attrs["price_adjustment_policy"], "raw_unadjusted_intraday")
-        self.assertEqual(daily_stock.attrs["price_adjustment_policy"], "split_adjusted_ohlc_no_dividend_adjustment")
+        self.assertEqual(daily_unverified.attrs["price_adjustment_policy"], "split_adjusted_ohlc_no_dividend_adjustment")
         self.assertEqual(daily_etf.attrs["price_adjustment_policy"], "split_adjusted_ohlc_no_dividend_adjustment")
         self.assertEqual(daily_etf.attrs["data_provider"], "eodhd")
         self.assertTrue(intraday.attrs["price_adjustment_verified"])
-        self.assertFalse(daily_stock.attrs["price_adjustment_verified"])
+        self.assertFalse(daily_unverified.attrs["price_adjustment_verified"])
         self.assertEqual(
             daily_stock.attrs["price_adjustment_verification_status"],
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
