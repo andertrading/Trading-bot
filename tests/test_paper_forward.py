@@ -1080,5 +1080,27 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         self.assertAlmostEqual(summary["realized_gross_pnl_usd"], trade["gross_pnl_usd"])
 
 
+
+    def test_summary_rejects_gross_pnl_that_does_not_match_recorded_fills(self):
+        item = signal("gross-fill-mismatch")
+        entry_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+        process_signal_bar(self.state, item, entry_bar)
+        exit_bar = bar("2026-11-22T10:30:00+00:00", 110, 111, 100, 110)
+        process_signal_bar(self.state, item, exit_bar)
+
+        trade = self.state["trades"]["gross-fill-mismatch"]
+        self.assertEqual(trade["status"], "CLOSED")
+        trade["gross_pnl_usd"] += 1.0
+        trade["result_r"] = trade["gross_pnl_usd"] / trade["risk_budget_usd"]
+        self.state["realized_gross_pnl_usd"] += 1.0
+        self.state["equity_usd"] += 1.0
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "gross PnL does not reconcile to entry and exit fills",
+        ):
+            paper_summary(self.state)
+
+
 if __name__ == "__main__":
     unittest.main()
