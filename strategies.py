@@ -12,7 +12,7 @@ TARGET_ATR = 3.0
 MIN_SCORE = 70
 MAX_ATR_PERCENT = 5.0
 MIN_RISK_REWARD = 2.0
-# Keep aligned with backtest_v3.RR_TOLERANCE to absorb binary-float noise.
+# Keep aligned with backtest_v3 and signal_lifecycle RR tolerances.
 RR_TOLERANCE = 1e-6
 
 
