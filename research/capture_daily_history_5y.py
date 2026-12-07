@@ -176,20 +176,42 @@ def main() -> int:
             volume_valid = bool(np.isfinite(volume.to_numpy(dtype=float)).all()) if len(volume) else False
             zero_volume = int((volume == 0).sum()) if len(volume) else None
             positive_volume = int((volume > 0).sum()) if len(volume) else None
+            adjustment_status = attrs.get(
+                "price_adjustment_verification_status", "NOT_REPORTED"
+            )
+            independently_adjustment_verified = (
+                adjustment_status == "INDEPENDENTLY_VERIFIED"
+                and bool(attrs.get("price_adjustment_verification_source"))
+                and bool(attrs.get("price_adjustment_verified_at"))
+            )
+            configured_symbol = (
+                config.get("yahoo") if expected_provider == "yahoo"
+                else config.get("twelvedata_symbol", asset)
+            )
+            source_ticker = attrs.get("data_source_ticker", configured_symbol)
+            if asset in {"BTC", "ETH", "SOL", "XLM", "XRP"} and expected_provider == "twelvedata":
+                volume_data_status = "NOT_PROVIDED_FOR_DIGITAL_CURRENCY"
+            elif source_ticker != configured_symbol:
+                volume_data_status = "ALTERNATE_LISTING_NOT_COMPARABLE_TO_CONFIGURED_LISTING"
+            elif positive_volume and positive_volume > 0:
+                volume_data_status = "AVAILABLE_FOR_CONFIGURED_LISTING"
+            elif zero_volume == len(frame):
+                volume_data_status = "ALL_ZERO_OR_UNAVAILABLE"
+            else:
+                volume_data_status = "MISSING_OR_INVALID"
+            volume_usable_for_configured_listing = (
+                volume_data_status == "AVAILABLE_FOR_CONFIGURED_LISTING"
+                and volume_valid
+                and (attrs.get("volume_invalid_count_before_normalization", 0) == 0)
+            )
 
             snapshot = {
                 "asset": asset,
                 "timeframe": "1d",
                 "provider": attrs.get("data_provider"),
                 "expected_provider": expected_provider,
-                "configured_symbol": (
-                    config.get("yahoo") if expected_provider == "yahoo"
-                    else config.get("twelvedata_symbol", asset)
-                ),
-                "source_ticker": attrs.get(
-                    "data_source_ticker",
-                    config.get("yahoo") if expected_provider == "yahoo" else config.get("twelvedata_symbol", asset),
-                ),
+                "configured_symbol": configured_symbol,
+                "source_ticker": source_ticker,
                 "market_calendar": attrs.get("market_calendar_override", config.get("market_calendar")),
                 "market_data_note": attrs.get("market_data_note"),
                 "volume_provenance_note": attrs.get("volume_provenance_note"),
@@ -202,14 +224,23 @@ def main() -> int:
                 "csv_file": csv_name,
                 "sha256": csv_hash,
                 "price_adjustment_policy": attrs.get("price_adjustment_policy"),
-                "price_adjustment_verified": attrs.get("price_adjustment_verified") is True,
-                "price_adjustment_verification_status": attrs.get("price_adjustment_verification_status"),
+                "price_adjustment_verified": independently_adjustment_verified,
+                "price_adjustment_policy_accepted": adjustment_status == "PROVIDER_POLICY_ACCEPTED",
+                "price_adjustment_verification_status": adjustment_status,
                 "price_adjustment_verification_source": attrs.get("price_adjustment_verification_source"),
                 "price_adjustment_verified_at": attrs.get("price_adjustment_verified_at"),
-                "volume_column_present": "Volume" in frame.columns,
-                "volume_values_finite": volume_valid,
+                "volume_column_present_at_source": attrs.get(
+                    "volume_column_present", "Volume" in frame.columns
+                ),
+                "volume_quality": attrs.get("volume_quality"),
+                "volume_values_finite_after_normalization": volume_valid,
                 "volume_zero_count": zero_volume,
                 "volume_positive_count": positive_volume,
+                "volume_invalid_count_before_normalization": attrs.get(
+                    "volume_invalid_count_before_normalization"
+                ),
+                "volume_data_status": volume_data_status,
+                "volume_usable_for_configured_listing": volume_usable_for_configured_listing,
                 "research_only": True,
                 "approved_for_backtest": False,
             }
