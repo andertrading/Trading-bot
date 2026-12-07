@@ -18,7 +18,7 @@ class EquitySignalCensusTests(unittest.TestCase):
         assets = ("AAPL", "MSFT", "NVDA", "TSLA")
         snapshots = []
         csv_files = {}
-        dates = pd.date_range("2024-01-01", periods=280, freq="B", tz="UTC")
+        dates = pd.date_range("2024-01-01", periods=281, freq="B", tz="UTC")
 
         for asset in assets:
             frame = pd.DataFrame(
@@ -84,7 +84,7 @@ class EquitySignalCensusTests(unittest.TestCase):
                         "score": 70,
                         "reasons": ["fixture"],
                     }
-                return {"action": "NO TRADE"}
+                return {"action": "NO TRADE", "reason": "RR fixture rejection"}
 
             with (
                 patch.object(census_module, "add_indicators", side_effect=lambda frame: frame.copy()),
@@ -98,6 +98,12 @@ class EquitySignalCensusTests(unittest.TestCase):
             self.assertEqual(summary["total_candidates_with_volume_bonus"], 4)
             self.assertEqual(summary["total_candidates_without_volume_bonus"], 4)
             self.assertEqual(len(candidates), 4)
+            self.assertTrue(
+                all(
+                    item["rejection_reason_counts"] == {"RR fixture rejection": 1}
+                    for item in summary["asset_summaries"]
+                )
+            )
             self.assertEqual(
                 {item["asset"] for item in candidates},
                 {"AAPL", "MSFT", "NVDA", "TSLA"},
