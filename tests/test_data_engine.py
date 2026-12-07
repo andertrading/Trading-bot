@@ -1204,13 +1204,15 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
-    def test_reconciled_tsla_and_nvda_split_adjustments_have_sourced_evidence(self):
+    def test_reconciled_stock_split_adjustments_have_sourced_evidence(self):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         expected_sources = {
             "TSLA": "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
             "NVDA": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
+            "AAPL": "https://investor.apple.com/faq/",
+            "MSFT": "https://www.microsoft.com/en-us/investor/FAQ",
         }
         for asset, source in expected_sources.items():
             with self.subTest(asset=asset):
