@@ -9,6 +9,7 @@ market-data-provider calls and never modifies the source ZIP.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import zipfile
@@ -23,7 +24,6 @@ if str(REPOSITORY_ROOT) not in sys.path:
 import numpy as np
 import pandas as pd
 
-from backtest_v3 import MIN_BARS, PERIODS
 from indicators import add_indicators
 from strategies import evaluate_signal_at
 
@@ -35,6 +35,26 @@ STATUS = "DIAGNOSTIC_ONLY_NOT_BACKTEST"
 
 def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
+
+
+def read_backtest_constants():
+    """Read literal runner settings without importing provider/data-engine modules."""
+    source = (REPOSITORY_ROOT / "backtest_v3.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    values = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in {"MIN_BARS", "PERIODS"}:
+                values[target.id] = ast.literal_eval(node.value)
+    minimum_bars = values.get("MIN_BARS")
+    periods = values.get("PERIODS")
+    if type(minimum_bars) is not int or not isinstance(periods, dict):
+        raise ValueError("No se pudieron leer MIN_BARS/PERIODS de backtest_v3.py")
+    if TIMEFRAME not in periods or type(periods[TIMEFRAME].get("max_bars")) is not int:
+        raise ValueError(f"No existe max_bars válido para {TIMEFRAME}")
+    return minimum_bars, periods
 
 
 def load_source(zip_path: Path):
@@ -119,16 +139,17 @@ def load_source(zip_path: Path):
 
 def census(zip_path: Path):
     manifest, frames = load_source(zip_path)
-    max_bars = PERIODS[TIMEFRAME]["max_bars"]
+    minimum_bars, periods = read_backtest_constants()
+    max_bars = periods[TIMEFRAME]["max_bars"]
     summaries = []
     candidate_rows = []
     yearly = defaultdict(Counter)
 
     for asset, (raw, metadata) in frames.items():
         data = add_indicators(raw)
-        if data is None or len(data) < MIN_BARS + max_bars:
+        if data is None or len(data) < minimum_bars + max_bars:
             raise ValueError(f"{asset}: histórico insuficiente para el horizonte configurado")
-        first_index = MIN_BARS - 1
+        first_index = minimum_bars - 1
         last_index = len(data) - max_bars - 1
         evaluated = last_index - first_index + 1
         with_volume = 0
@@ -197,7 +218,7 @@ def census(zip_path: Path):
         "assets": list(ASSETS),
         "timeframe": TIMEFRAME,
         "strategy_version": "repository-current strategies.evaluate_signal_at",
-        "minimum_bars": MIN_BARS,
+        "minimum_bars": minimum_bars,
         "forward_horizon_bars_excluded_at_end": max_bars,
         "evaluated_bar_rule": "indices MIN_BARS-1 through len(data)-max_bars-1 inclusive",
         "total_candidates_with_volume_bonus": sum(
