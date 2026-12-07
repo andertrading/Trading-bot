@@ -694,6 +694,55 @@ class PaperForwardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "paper equity does not reconcile"):
             paper_summary(self.state)
 
+    def test_equity_drawdown_is_rebuilt_from_closed_ledger_not_cached_history(self):
+        timestamp_loss = "2026-11-22T10:30:00+00:00"
+        timestamp_gain = "2026-11-22T11:00:00+00:00"
+        state = new_paper_state()
+        state["trades"] = {
+            "loss": {
+                "status": "CLOSED",
+                "gross_pnl_usd": -50.0,
+                "result_r": -1.0,
+                "risk_budget_usd": 50.0,
+                "cost_mode": "GROSS_DIAGNOSTIC",
+                "exit_timestamp": timestamp_loss,
+            },
+            "gain": {
+                "status": "CLOSED",
+                "gross_pnl_usd": 60.0,
+                "result_r": 1.2,
+                "risk_budget_usd": 50.0,
+                "cost_mode": "GROSS_DIAGNOSTIC",
+                "exit_timestamp": timestamp_gain,
+            },
+        }
+        state["realized_gross_pnl_usd"] = 10.0
+        state["equity_usd"] = 1010.0
+        state["equity_history"] = [
+            {"timestamp": None, "equity_usd": 1000.0},
+            {"timestamp": timestamp_loss, "equity_usd": 1000.0},
+            {"timestamp": timestamp_gain, "equity_usd": 1010.0},
+        ]
+
+        summary = paper_summary(state)
+        self.assertAlmostEqual(summary["max_drawdown_pct_equity"], 5.0)
+
+        # A stale or forged cache must not erase the ledger's 5% drawdown.
+        state["equity_history"] = [
+            {"timestamp": None, "equity_usd": 1000.0},
+            {"timestamp": timestamp_loss, "equity_usd": 1000.0},
+            {"timestamp": timestamp_gain, "equity_usd": 1010.0},
+        ]
+        self.assertAlmostEqual(
+            paper_summary(state)["max_drawdown_pct_equity"], 5.0
+        )
+
+        # The authoritative metric remains available if the cache is missing.
+        state.pop("equity_history")
+        self.assertAlmostEqual(
+            paper_summary(state)["max_drawdown_pct_equity"], 5.0
+        )
+
     def test_summary_reports_gross_only_and_never_claims_net_validation(self):
         process_signal_bar(self.state, signal(), bar(
             "2026-11-22T10:15:00+00:00", 99, 101, 98, 100
