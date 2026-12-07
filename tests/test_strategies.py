@@ -358,6 +358,22 @@ class TestStrategies(unittest.TestCase):
         )
         self.assertAlmostEqual(result["risk_reward"], 2.0)
 
+    def test_rr_below_threshold_beyond_tolerance_is_rejected(self):
+        data = make_valid_data()
+
+        with patch("strategies.TARGET_ATR", 2.99):
+            result = evaluate_signal_at(
+                "AAPL",
+                data,
+                "1d",
+            )
+
+        self.assertEqual(result["action"], "NO TRADE")
+        self.assertIn(
+            "Relación riesgo/beneficio insuficiente",
+            result["reason"],
+        )
+
     def test_stop_and_target_are_correct(self):
         result = evaluate_signal_at(
             "AAPL",
