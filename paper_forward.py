@@ -112,14 +112,24 @@ def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
                 "paper trade notional does not match quantity multiplied by entry fill price"
             )
 
-    if "cash_reserved_usd" in trade:
-        reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
-    elif trade.get("cost_mode") == "VERIFIED_REGISTRY":
+    if trade.get("cost_mode") == "VERIFIED_REGISTRY":
         if "estimated_stop_costs_usd" not in trade:
             raise ValueError("verified open trade is missing its estimated cost reserve")
-        reserved = notional_usd + _number(
+        estimated_costs = _number(
             trade["estimated_stop_costs_usd"], "estimated_stop_costs_usd"
         )
+        minimum_verified_reserve = notional_usd + estimated_costs
+        if "cash_reserved_usd" in trade:
+            reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
+            tolerance = max(1e-8, abs(minimum_verified_reserve) * 1e-8)
+            if reserved + tolerance < minimum_verified_reserve:
+                raise ValueError(
+                    "verified paper trade cash reserve is below notional plus estimated costs"
+                )
+        else:
+            reserved = minimum_verified_reserve
+    elif "cash_reserved_usd" in trade:
+        reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
     else:
         reserved = notional_usd
     if reserved + 1e-9 < notional_usd:
