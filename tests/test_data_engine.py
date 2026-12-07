@@ -1152,7 +1152,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
-        result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
         self.assertEqual(result.attrs["data_provider"], "twelvedata")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
@@ -1165,15 +1165,15 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         config = {
-            **engine.ASSETS["TSLA"],
+            **engine.ASSETS["TTWO"],
             "twelvedata_daily_adjustment_verification": {
                 "status": "INDEPENDENTLY_VERIFIED",
                 "source": "https://example.org/split-adjustment-audit.json",
                 "verified_at": "2026-11-22T00:00:00Z",
             },
         }
-        with patch.dict(engine.ASSETS, {"TSLA": config}):
-            result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        with patch.dict(engine.ASSETS, {"TTWO": config}):
+            result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
         self.assertTrue(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
@@ -1193,11 +1193,11 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
         config = {
-            **engine.ASSETS["TSLA"],
+            **engine.ASSETS["TTWO"],
             "twelvedata_daily_adjustment_independently_verified": True,
         }
-        with patch.dict(engine.ASSETS, {"TSLA": config}):
-            result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        with patch.dict(engine.ASSETS, {"TTWO": config}):
+            result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
