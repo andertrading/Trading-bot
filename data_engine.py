@@ -2294,6 +2294,158 @@ def _download_yahoo_daily_history(ticker, start, end):
     return dataframe[["Open", "High", "Low", "Close", "Volume"]]
 
 
+def _fill_missing_six_sessions_from_lse(
+    dataframe, lse_dataframe, asset, lse_ticker
+):
+    """Fill missing SIX sessions from the same-ISIN USD LSE listing only after close-parity checks."""
+    if dataframe is None or dataframe.empty:
+        return None, None
+
+    try:
+        calendar = exchange_calendars.get_calendar("XSWX")
+        sessions = calendar.sessions_in_range(
+            pd.Timestamp(dataframe.index.min().date()),
+            pd.Timestamp(dataframe.index.max().date()),
+        )
+    except Exception:
+        logger.exception("No se pudo validar el calendario SIX para %s", asset)
+        return None, None
+
+    missing_dates = [
+        session.date()
+        for session in sessions
+        if session not in dataframe.index
+    ]
+    if not missing_dates:
+        return dataframe.copy(), None
+
+    if (
+        lse_dataframe is None
+        or lse_dataframe.empty
+        or lse_dataframe.index.has_duplicates
+    ):
+        logger.error(
+            "No hay histórico LSE válido para cubrir sesiones SIX ausentes | %s",
+            asset,
+        )
+        return None, None
+
+    patched = dataframe.copy()
+    repair_dates = []
+    maximum_close_deviation = 0.0
+
+    for missing_date in missing_dates:
+        timestamp = pd.Timestamp(missing_date, tz="UTC")
+        if timestamp not in lse_dataframe.index:
+            logger.error(
+                "La cotización LSE no contiene la sesión SIX ausente | %s | %s",
+                asset,
+                missing_date,
+            )
+            return None, None
+
+        lse_row = lse_dataframe.loc[timestamp]
+        if isinstance(lse_row, pd.DataFrame) or _invalid_ohlc_mask(
+            lse_dataframe.loc[[timestamp]]
+        ).iloc[0]:
+            logger.error(
+                "Vela LSE defectuosa para reparar sesión SIX | %s | %s",
+                asset,
+                missing_date,
+            )
+            return None, None
+
+        window_start = timestamp - pd.Timedelta(days=14)
+        window_end = timestamp + pd.Timedelta(days=14)
+        overlap = patched.index.intersection(lse_dataframe.index)
+        overlap = overlap[
+            (overlap >= window_start) & (overlap <= window_end)
+        ]
+        if len(overlap) < 5:
+            logger.error(
+                "Solapamiento insuficiente para verificar paridad LSE/SIX | %s | %s | filas=%s",
+                asset,
+                missing_date,
+                len(overlap),
+            )
+            return None, None
+
+        six_close = pd.to_numeric(
+            patched.loc[overlap, "Close"], errors="coerce"
+        )
+        lse_close = pd.to_numeric(
+            lse_dataframe.loc[overlap, "Close"], errors="coerce"
+        )
+        valid = (
+            np.isfinite(six_close.to_numpy(dtype=float))
+            & np.isfinite(lse_close.to_numpy(dtype=float))
+            & (six_close.to_numpy(dtype=float) > 0)
+            & (lse_close.to_numpy(dtype=float) > 0)
+        )
+        if int(valid.sum()) < 5:
+            logger.error(
+                "Cierres solapados insuficientes para verificar paridad LSE/SIX | %s | %s",
+                asset,
+                missing_date,
+            )
+            return None, None
+
+        deviations = (
+            np.abs(
+                six_close.to_numpy(dtype=float)[valid]
+                / lse_close.to_numpy(dtype=float)[valid]
+                - 1.0
+            )
+            * 100.0
+        )
+        local_maximum_deviation = float(np.max(deviations))
+        if local_maximum_deviation > MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+            logger.error(
+                "Paridad de cierres LSE/SIX superior al límite | %s | %s | max=%.4f%%",
+                asset,
+                missing_date,
+                local_maximum_deviation,
+            )
+            return None, None
+
+        for column in ("Open", "High", "Low", "Close"):
+            patched.at[timestamp, column] = float(lse_row[column])
+        # Do not mix LSE volume into a SIX series. Zero is explicitly marked
+        # as unavailable for this one repaired session in the manifest note.
+        patched.at[timestamp, "Volume"] = 0.0
+        repair_dates.append(missing_date.isoformat())
+        maximum_close_deviation = max(
+            maximum_close_deviation,
+            local_maximum_deviation,
+        )
+
+    metadata = {
+        "missing_session_repair_count": len(repair_dates),
+        "missing_session_repair_dates": repair_dates,
+        "missing_session_repair_source_ticker": lse_ticker,
+        "missing_session_repair_max_close_deviation_pct": round(
+            maximum_close_deviation, 6
+        ),
+        "market_data_note": (
+            "SIX USD listing primary; missing OHLC session(s) filled from the "
+            "same-ISIN USD LSE listing after <=0.5% overlapping-close parity checks; "
+            "research proxy only, not eToro execution prices"
+        ),
+        "volume_provenance_note": (
+            "SIX listing volume only; LSE volume was not mixed; repaired-session "
+            "volume is unavailable and set to zero"
+        ),
+    }
+    logger.warning(
+        "YAHOO SIX GAP REPAIR | %s | repaired=%s | source=%s | max_close_deviation=%.4f%%",
+        asset,
+        len(repair_dates),
+        lse_ticker,
+        maximum_close_deviation,
+    )
+    return patched, metadata
+
+
 def _drop_invalid_ohlc_rows(dataframe, asset, interval):
     """
     Extended daily backtests may discard Yahoo rows with missing OHLC.
@@ -2605,6 +2757,33 @@ def _download_yahoo(asset, config, interval):
                 df.attrs["volume_provenance_note"] = (
                     "SIX listing volume; not interchangeable with LSE volume"
                 )
+                expected_six_calendar = exchange_calendars.get_calendar("XSWX")
+                six_sessions = expected_six_calendar.sessions_in_range(
+                    pd.Timestamp(df.index.min().date()),
+                    pd.Timestamp(df.index.max().date()),
+                )
+                missing_six_dates = [
+                    session.date()
+                    for session in six_sessions
+                    if session not in df.index
+                ]
+                if missing_six_dates:
+                    lse_ticker = config.get("yahoo")
+                    lse_dataframe = _download_yahoo_daily_history(
+                        lse_ticker,
+                        start,
+                        now,
+                    )
+                    df, gap_repair_metadata = _fill_missing_six_sessions_from_lse(
+                        df,
+                        lse_dataframe,
+                        asset,
+                        lse_ticker,
+                    )
+                    if df is None:
+                        return None
+                    if gap_repair_metadata:
+                        df.attrs.update(gap_repair_metadata)
 
         if len(df) < 220:
             logger.warning(
