@@ -1,4 +1,5 @@
 
+import hashlib
 import logging
 import os
 import threading
@@ -2866,8 +2867,30 @@ def _download_yahoo(asset, config, interval):
 # DESCARGA PRINCIPAL
 # ---------------------------------------------------------------------
 
-def _has_independent_twelvedata_split_adjustment_evidence(config):
-    """Accept only a timestamped, hash-bound full-series OHLC reconciliation."""
+def _ohlc_reconciliation_sha256(dataframe):
+    """Hash canonical UTC-indexed OHLC values for an exact audited-series match."""
+    if not isinstance(dataframe, pd.DataFrame):
+        return None
+    required = ["Open", "High", "Low", "Close"]
+    if any(column not in dataframe.columns for column in required) or dataframe.empty:
+        return None
+    try:
+        ohlc = dataframe.loc[:, required].astype("float64").copy()
+        ohlc.index = pd.DatetimeIndex(pd.to_datetime(ohlc.index, utc=True))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        ohlc.index.has_duplicates
+        or not ohlc.index.is_monotonic_increasing
+        or not np.isfinite(ohlc.to_numpy()).all()
+    ):
+        return None
+    hashed_rows = pd.util.hash_pandas_object(ohlc, index=True).values.tobytes()
+    return hashlib.sha256(hashed_rows).hexdigest()
+
+
+def _has_independent_twelvedata_split_adjustment_evidence(config, dataframe):
+    """Accept only full-series evidence whose OHLC hash matches this exact dataframe."""
     if not isinstance(config, dict):
         return False
     evidence = config.get("twelvedata_daily_adjustment_verification")
@@ -2889,11 +2912,14 @@ def _has_independent_twelvedata_split_adjustment_evidence(config):
     ):
         return False
 
-    digest = evidence.get("source_dataset_sha256")
+    digest = evidence.get("reconciled_ohlc_sha256")
+    actual_digest = _ohlc_reconciliation_sha256(dataframe)
     if (
         not isinstance(digest, str)
         or len(digest) != 64
         or any(char not in "0123456789abcdefABCDEF" for char in digest)
+        or actual_digest is None
+        or digest.lower() != actual_digest
     ):
         return False
 
@@ -2907,6 +2933,7 @@ def _has_independent_twelvedata_split_adjustment_evidence(config):
         or not isinstance(expected_rows, int)
         or expected_rows <= 0
         or rows != expected_rows
+        or rows != len(dataframe)
     ):
         return False
 
@@ -2920,10 +2947,10 @@ def _has_independent_twelvedata_split_adjustment_evidence(config):
     return timestamp <= pd.Timestamp.now(tz="UTC")
 
 
-def is_twelvedata_daily_adjustment_verified(asset):
-    """Public readiness check used by the production scanner."""
+def is_twelvedata_daily_adjustment_verified(asset, dataframe):
+    """Readiness check tied to the exact OHLC dataframe being evaluated."""
     return _has_independent_twelvedata_split_adjustment_evidence(
-        _asset_config(asset)
+        _asset_config(asset), dataframe
     )
 
 
@@ -2956,7 +2983,7 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     if provider == "twelvedata" and interval == "1d":
         # This flag may only be enabled for an asset after independent
         # corporate-action reconciliation has been completed and recorded.
-        independently_verified = is_twelvedata_daily_adjustment_verified(asset)
+        independently_verified = is_twelvedata_daily_adjustment_verified(asset, dataframe)
         dataframe.attrs["price_adjustment_verified"] = independently_verified
         dataframe.attrs["price_adjustment_verification_status"] = (
             "INDEPENDENTLY_VERIFIED"
