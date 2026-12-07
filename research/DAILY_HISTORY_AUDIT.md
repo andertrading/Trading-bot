@@ -68,6 +68,10 @@ CSPX is from the SIX USD listing of the same iShares share class as the configur
 
 Crypto OHLC prices were captured, but all crypto volume values are zero because the selected Twelve Data digital-currency endpoint does not provide trading volume. Crypto volume-based strategy tests are therefore not supported by these files. Crypto price-adjustment status remains unverified.
 
-## Eligibility decision
+## Backtest execution safety and eligibility
+
+The current .github/workflows/backtest_v3.yml is a manual workflow that sets BACKTEST_DATA_MODE=download and injects the Twelve Data and EODHD API secrets. **Do not use that workflow for this research sample**: it would request fresh provider data rather than replay the immutable five-year artifacts. The backtest runner's default daily lookback is 730 days, so a future five-year replay would also need an explicit 1,825-day setting.
+
+The captured five-year CSVs have not yet been converted into the runner's historicos_backtest_v3 replay snapshot format, and no strategy backtest has been run against these artifacts. Any future run must be isolated, use only the immutable captured artifacts, BACKTEST_DATA_MODE=replay, no provider API keys, a 1,825-day lookback, and the four clean US equities only; TTWO's non-session row must not enter the sample. Results would remain preliminary research and gross/known-fee diagnostics, not evidence of executable net profitability.
 
 **No asset is granted backtest eligibility by this capture or audit.** These checks establish file integrity and document provenance limitations; they do not establish strategy validity, executable prices, full round-trip fees/spreads, or net profitability. Do not relax any validation gates based on this report.
