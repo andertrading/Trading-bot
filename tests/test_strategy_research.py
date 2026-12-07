@@ -15,8 +15,26 @@ from strategy_research import (
     daily_swing_trend_pullback,
     daily_swing_ema_reclaim,
     daily_swing_donchian_breakout,
+    daily_swing_volume_confirmed_breakout,
+    mtf_daily_volume_confirmed_breakout,
     _asset_class_universes,
 )
+
+
+
+
+
+def _with_trusted_volume(data):
+    data = data.copy()
+    data["Volume"] = 100.0
+    data.attrs.update({
+        "volume_quality": "available",
+        "volume_column_present": True,
+        "volume_zero_count_before_normalization": 0,
+        "volume_positive_count_before_normalization": len(data),
+        "volume_invalid_count_before_normalization": 0,
+    })
+    return data
 
 
 class TestAssetClassUniverseIsolation(unittest.TestCase):
@@ -199,6 +217,201 @@ class TestDailySwingDonchianBreakout(unittest.TestCase):
         short = self._history().iloc[:20]
         self.assertEqual(
             daily_swing_donchian_breakout(short, "AAPL", "1d", index=19)["action"],
+            "NO TRADE",
+        )
+
+
+class TestVolumeConfirmedBreakouts(unittest.TestCase):
+
+    def test_daily_volume_breakout_requires_trend_breakout_and_volume(self):
+        rows = [
+            {
+                "Close": 103.0, "EMA50": 102.0, "EMA200": 100.0,
+                "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 105.0,
+                "RELATIVE_VOLUME": 1.8,
+            }
+            for _ in range(20)
+        ]
+        rows.append({
+            "Close": 110.0, "EMA50": 104.0, "EMA200": 100.0,
+            "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 105.0,
+            "RELATIVE_VOLUME": 1.8,
+        })
+        data = _with_trusted_volume(pd.DataFrame(rows))
+        result = daily_swing_volume_confirmed_breakout(
+            data, "AAPL", "1d", index=20
+        )
+        self.assertEqual(result["action"], "BUY CANDIDATE")
+        self.assertFalse(result["tradable"])
+        self.assertFalse(result["validated"])
+
+        data.loc[20, "RELATIVE_VOLUME"] = 1.49
+        blocked = daily_swing_volume_confirmed_breakout(
+            data, "AAPL", "1d", index=20
+        )
+        self.assertEqual(blocked["action"], "NO TRADE")
+
+    def test_daily_volume_breakout_rejects_wrong_timeframe_and_weak_trend(self):
+        rows = [
+            {
+                "Close": 103.0, "EMA50": 102.0, "EMA200": 100.0,
+                "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 105.0,
+                "RELATIVE_VOLUME": 1.8,
+            }
+            for _ in range(20)
+        ]
+        rows.append({
+            "Close": 110.0, "EMA50": 99.0, "EMA200": 100.0,
+            "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 105.0,
+            "RELATIVE_VOLUME": 1.8,
+        })
+        data = pd.DataFrame(rows)
+        self.assertEqual(
+            daily_swing_volume_confirmed_breakout(
+                data, "AAPL", "15m", index=20
+            )["action"],
+            "NO TRADE",
+        )
+        self.assertEqual(
+            daily_swing_volume_confirmed_breakout(
+                data, "AAPL", "1d", index=20
+            )["action"],
+            "NO TRADE",
+        )
+
+    def test_mtf_volume_breakout_requires_daily_context_and_volume(self):
+        data = _with_trusted_volume(pd.DataFrame([{
+            "DAILY_TREND_UP": True,
+            "DAILY_PRICE_ABOVE_EMA200": True,
+            "Close": 110.0, "EMA20": 108.0, "EMA50": 105.0,
+            "RSI": 60.0, "MACD": 2.0, "MACD_SIGNAL": 1.0,
+            "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 107.0,
+            "RELATIVE_VOLUME": 1.8,
+        }]))
+        result = mtf_daily_volume_confirmed_breakout(
+            data, "AAPL", "15m", index=0
+        )
+        self.assertEqual(result["action"], "BUY CANDIDATE")
+        self.assertFalse(result["tradable"])
+        self.assertFalse(result["validated"])
+
+        data.loc[0, "DAILY_PRICE_ABOVE_EMA200"] = False
+        blocked = mtf_daily_volume_confirmed_breakout(
+            data, "AAPL", "15m", index=0
+        )
+        self.assertEqual(blocked["action"], "NO TRADE")
+
+        data.loc[0, "DAILY_PRICE_ABOVE_EMA200"] = True
+        data.loc[0, "RELATIVE_VOLUME"] = 1.0
+        blocked = mtf_daily_volume_confirmed_breakout(
+            data, "AAPL", "15m", index=0
+        )
+        self.assertEqual(blocked["action"], "NO TRADE")
+
+    def test_both_volume_breakouts_fail_closed_on_untrusted_source_metadata(self):
+        daily_rows = [{
+            "Close": 103.0, "EMA50": 102.0, "EMA200": 100.0,
+            "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 105.0,
+            "RELATIVE_VOLUME": 1.8,
+        } for _ in range(20)]
+        daily_rows.append({
+            "Close": 110.0, "EMA50": 104.0, "EMA200": 100.0,
+            "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 105.0,
+            "RELATIVE_VOLUME": 1.8,
+        })
+        mtf_row = {
+            "DAILY_TREND_UP": True,
+            "DAILY_PRICE_ABOVE_EMA200": True,
+            "Close": 110.0, "EMA20": 108.0, "EMA50": 105.0,
+            "RSI": 60.0, "MACD": 2.0, "MACD_SIGNAL": 1.0,
+            "ATR": 2.0, "ATR_PERCENT": 2.0, "HIGH20": 107.0,
+            "RELATIVE_VOLUME": 1.8,
+        }
+
+        valid_daily = _with_trusted_volume(pd.DataFrame(daily_rows))
+        valid_mtf = _with_trusted_volume(pd.DataFrame([mtf_row]))
+
+        invalid_cases = []
+        missing = valid_daily.copy()
+        missing.attrs = {
+            "volume_quality": "missing_column",
+            "volume_column_present": False,
+            "volume_zero_count_before_normalization": 0,
+            "volume_positive_count_before_normalization": 0,
+            "volume_invalid_count_before_normalization": len(missing),
+        }
+        invalid_cases.append(missing)
+
+        all_zero = valid_daily.copy()
+        all_zero["Volume"] = 0.0
+        all_zero.attrs.update({
+            "volume_quality": "all_zero",
+            "volume_zero_count_before_normalization": len(all_zero),
+            "volume_positive_count_before_normalization": 0,
+        })
+        invalid_cases.append(all_zero)
+
+        invalid_values = valid_daily.copy()
+        invalid_values.loc[invalid_values.index[-1], "Volume"] = float("nan")
+        invalid_values.attrs.update({
+            "volume_quality": "invalid_or_missing_values",
+            "volume_invalid_count_before_normalization": 1,
+            "volume_positive_count_before_normalization": len(invalid_values) - 1,
+        })
+        invalid_cases.append(invalid_values)
+
+        not_recorded = valid_daily.copy()
+        not_recorded.attrs["volume_quality"] = "not_recorded"
+        invalid_cases.append(not_recorded)
+
+        inconsistent = valid_daily.copy()
+        inconsistent.attrs["volume_zero_count_before_normalization"] = 1
+        inconsistent.attrs["volume_positive_count_before_normalization"] = len(inconsistent) - 1
+        invalid_cases.append(inconsistent)
+
+        for invalid_data in invalid_cases:
+            with self.subTest(metadata=invalid_data.attrs):
+                self.assertEqual(
+                    daily_swing_volume_confirmed_breakout(
+                        invalid_data, "BTC", "1d", index=20
+                    )["action"],
+                    "NO TRADE",
+                )
+                mtf_invalid = valid_mtf.copy()
+                mtf_invalid.attrs = dict(invalid_data.attrs)
+                if "Volume" not in invalid_data.columns:
+                    mtf_invalid = mtf_invalid.drop(columns=["Volume"])
+                else:
+                    mtf_invalid["Volume"] = invalid_data["Volume"].iloc[:1].to_numpy()
+                self.assertEqual(
+                    mtf_daily_volume_confirmed_breakout(
+                        mtf_invalid, "BTC", "15m", index=0
+                    )["action"],
+                    "NO TRADE",
+                )
+
+        self.assertEqual(
+            daily_swing_volume_confirmed_breakout(
+                valid_daily, "BTC", "1d", index=20
+            )["action"],
+            "BUY CANDIDATE",
+        )
+        self.assertEqual(
+            mtf_daily_volume_confirmed_breakout(
+                valid_mtf, "BTC", "15m", index=0
+            )["action"],
+            "BUY CANDIDATE",
+        )
+
+    def test_mtf_volume_breakout_rejects_daily_timeframe(self):
+        data = pd.DataFrame([{
+            "DAILY_TREND_UP": True,
+            "DAILY_PRICE_ABOVE_EMA200": True,
+        }])
+        self.assertEqual(
+            mtf_daily_volume_confirmed_breakout(
+                data, "AAPL", "1d", index=0
+            )["action"],
             "NO TRADE",
         )
 
