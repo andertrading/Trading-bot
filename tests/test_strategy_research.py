@@ -382,9 +382,27 @@ class TestVolumeConfirmedBreakouts(unittest.TestCase):
                 self.assertEqual(daily_result["action"], "NO TRADE")
 
                 mtf = _mtf_volume_candidate_frame()
-                mtf["Volume"] = [volumes[-1]]
+                mtf_volume = float(volumes[-1])
+                mtf["Volume"] = [mtf_volume]
+                mtf_metadata = dict(metadata)
+                if metadata.get("volume_quality") == "all_zero":
+                    mtf_metadata["volume_zero_count_before_normalization"] = 1
+                    mtf_metadata["volume_positive_count_before_normalization"] = 0
+                elif (
+                    metadata.get("volume_quality") == "invalid_or_missing_values"
+                    or (
+                        metadata.get("volume_positive_count_before_normalization") is not None
+                        and metadata.get("volume_positive_count_before_normalization")
+                        + metadata.get("volume_zero_count_before_normalization", 0) != 21
+                    )
+                ):
+                    mtf_metadata["volume_zero_count_before_normalization"] = 0
+                    mtf_metadata["volume_positive_count_before_normalization"] = 0
+                elif metadata.get("volume_positive_count_before_normalization") is not None:
+                    mtf_metadata["volume_zero_count_before_normalization"] = int(mtf_volume == 0)
+                    mtf_metadata["volume_positive_count_before_normalization"] = int(mtf_volume > 0)
                 mtf.attrs.clear()
-                mtf.attrs.update(metadata)
+                mtf.attrs.update(mtf_metadata)
                 mtf_result = mtf_daily_volume_confirmed_breakout(
                     mtf, "AAPL", "15m", index=0
                 )
