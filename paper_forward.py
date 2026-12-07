@@ -685,7 +685,7 @@ def process_signal_bar(
                     )
 
     state["processed_bars"][signal_id] = timestamp.isoformat()
-    state["open_risk_usd"] = _open_risk(state)
+    state["open_risk_usd"] = _open_risk(state, require_reconciled=True)
     return state
 
 
@@ -1069,7 +1069,7 @@ def paper_summary(state: dict) -> dict:
             "Drawdown uses realized closed-trade equity only; unrealized "
             "P&L on open trades is excluded."
         ),
-        "open_risk_usd": _open_risk(state),
+        "open_risk_usd": _open_risk(state, require_reconciled=True),
         "realized_costs_usd": float(state.get("realized_costs_usd", 0.0)),
         "realized_net_pnl_usd": float(state.get("realized_net_pnl_usd", 0.0)),
         "costs_included": net_complete,
