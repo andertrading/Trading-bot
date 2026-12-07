@@ -1103,5 +1103,99 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
             paper_summary(self.state)
 
 
+
+    def test_verified_cash_reserve_cannot_understate_notional_plus_costs(self):
+        self.state["trades"]["understated-cash"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(
+            ValueError,
+            "cash reserve is below notional plus estimated costs",
+        ):
+            paper_portfolio_snapshot(self.state)
+
+    def test_verified_cash_reserve_accepts_a_buffer_above_required_costs(self):
+        self.state["trades"]["cash-buffer"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 103.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 103.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 897.0)
+
+    def test_verified_cash_reserve_accepts_explicit_zero_costs(self):
+        self.state["trades"]["zero-cost"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 0.0,
+            "cash_reserved_usd": 100.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 100.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 900.0)
+
+    def test_non_verified_trade_cannot_carry_verified_cost_estimate(self):
+        self.state["trades"]["mismatched-cost-mode"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "GROSS_DIAGNOSTIC",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(
+            ValueError,
+            "estimated stop costs require VERIFIED_REGISTRY cost mode",
+        ):
+            paper_portfolio_snapshot(self.state)
+
+    def test_verified_cash_notional_reconciles_using_quote_to_usd_fx(self):
+        self.state["trades"]["fx-cash"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "entry_fill_price": 100.0,
+            "quantity": 2.0,
+            "risk_conversion_rate_to_usd": 0.9,
+            "notional_usd": 180.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 182.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 182.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 818.0)
+
+    def test_verified_cash_notional_requires_fx_evidence(self):
+        self.state["trades"]["fx-cash-missing"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "entry_fill_price": 100.0,
+            "quantity": 2.0,
+            "notional_usd": 180.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 182.0,
+        }
+        with self.assertRaisesRegex(ValueError, "risk_conversion_rate_to_usd"):
+            paper_portfolio_snapshot(self.state)
+
+
 if __name__ == "__main__":
     unittest.main()
