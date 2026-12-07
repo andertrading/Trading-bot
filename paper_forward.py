@@ -108,7 +108,16 @@ def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
         if not math.isfinite(gross_stop_risk) or gross_stop_risk <= 0:
             raise ValueError(f"{signal_id} calculated gross stop risk is invalid")
 
-        if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+        cost_mode = trade.get("cost_mode")
+        has_cost_estimate = trade.get("estimated_stop_costs_usd") is not None
+        if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+            raise ValueError(f"{signal_id} paper trade cost mode is invalid")
+        if cost_mode != "VERIFIED_REGISTRY" and has_cost_estimate:
+            raise ValueError(
+                f"{signal_id} estimated stop costs require VERIFIED_REGISTRY cost mode"
+            )
+
+        if cost_mode == "VERIFIED_REGISTRY":
             raw_cost_reserve = trade.get("estimated_stop_costs_usd")
             if isinstance(raw_cost_reserve, bool):
                 raise ValueError(f"{signal_id} estimated stop costs are invalid")
