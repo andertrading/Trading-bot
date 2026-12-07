@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from contextlib import contextmanager
 import hashlib
 import json
 import zipfile
@@ -57,8 +58,21 @@ def read_backtest_constants():
     return minimum_bars, periods
 
 
+@contextmanager
+def open_artifact(path: Path):
+    if path.is_dir():
+        class DirectoryReader:
+            def read(self, name):
+                return (path / name).read_bytes()
+
+        yield DirectoryReader()
+    else:
+        with zipfile.ZipFile(path) as archive:
+            yield archive
+
+
 def load_source(zip_path: Path):
-    with zipfile.ZipFile(zip_path) as archive:
+    with open_artifact(zip_path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         if manifest.get("capture_type") != "research_only_daily_history":
             raise ValueError("El ZIP no es un artefacto de captura de investigación")
