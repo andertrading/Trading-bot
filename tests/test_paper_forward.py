@@ -323,6 +323,38 @@ class PaperForwardTests(unittest.TestCase):
         )
         self.assertAlmostEqual(self.state["open_risk_usd"], 2.5)
 
+    def test_verified_open_risk_reconciles_quote_to_usd_conversion(self):
+        state = new_paper_state()
+        state["trades"]["fx-verified"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 10.0,
+            "risk_budget_usd": 10.0,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 2.0,
+            "gross_stop_risk_usd": 9.0,
+            "risk_conversion_rate_to_usd": 0.9,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 1.0,
+        }
+        self.assertAlmostEqual(_open_risk(state, require_reconciled=True), 10.0)
+
+    def test_verified_open_risk_requires_explicit_quote_to_usd_conversion(self):
+        state = new_paper_state()
+        state["trades"]["fx-missing"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 10.0,
+            "risk_budget_usd": 10.0,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 2.0,
+            "gross_stop_risk_usd": 9.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 1.0,
+        }
+        with self.assertRaisesRegex(ValueError, "risk_conversion_rate_to_usd"):
+            _open_risk(state, require_reconciled=True)
+
     def test_understated_open_risk_reservation_blocks_new_entries(self):
         fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
         process_signal_bar(self.state, signal("first-open"), fill_bar)
