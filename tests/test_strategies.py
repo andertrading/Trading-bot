@@ -328,6 +328,8 @@ class TestStrategies(unittest.TestCase):
     def test_rr_float_rounding_at_exact_two_is_accepted(self):
         data = make_valid_data()
         last = data.index[-1]
+        # Real AAPL daily observation from 2025-10-30 in the immutable research capture.
+        # Its mathematically 2.0 RR evaluates to 1.9999999999999925 in binary float.
         price = 271.39999
         atr = 5.003186374897484
 
