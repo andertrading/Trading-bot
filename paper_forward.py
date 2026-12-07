@@ -71,17 +71,69 @@ def _validate_state(state: dict) -> None:
 
 
 def _open_risk(state: dict) -> float:
-    """Sum only strictly validated positive risk reservations."""
+    """Reconcile open risk reservations to each trade's stop-loss exposure."""
     total = 0.0
     for signal_id, trade in state["trades"].items():
         if not isinstance(trade, dict):
             raise ValueError(f"{signal_id} paper trade record is invalid")
         if trade.get("status") != "OPEN":
             continue
+
         risk_usd = _number(
             trade.get("risk_reserved_usd"),
             f"{signal_id}.risk_reserved_usd",
         )
+        required_fields = ("entry_fill_price", "stop", "quantity", "risk_budget_usd")
+        if any(field not in trade for field in required_fields):
+            raise ValueError(
+                f"{signal_id} open risk is missing entry, stop, quantity, or risk-budget evidence"
+            )
+
+        entry = _number(trade["entry_fill_price"], f"{signal_id}.entry_fill_price")
+        stop = _number(trade["stop"], f"{signal_id}.stop")
+        quantity = _number(trade["quantity"], f"{signal_id}.quantity")
+        risk_budget = _number(trade["risk_budget_usd"], f"{signal_id}.risk_budget_usd")
+        if stop >= entry:
+            raise ValueError(f"{signal_id} open stop must be below its entry")
+
+        gross_stop_risk = (entry - stop) * quantity
+        if not math.isfinite(gross_stop_risk) or gross_stop_risk <= 0:
+            raise ValueError(f"{signal_id} calculated gross stop risk is invalid")
+
+        if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+            raw_cost_reserve = trade.get("estimated_stop_costs_usd")
+            if isinstance(raw_cost_reserve, bool):
+                raise ValueError(f"{signal_id} estimated stop costs are invalid")
+            try:
+                cost_reserve = float(raw_cost_reserve)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{signal_id} estimated stop costs are invalid") from exc
+            if not math.isfinite(cost_reserve) or cost_reserve < 0:
+                raise ValueError(f"{signal_id} estimated stop costs are invalid")
+            expected_risk_reserve = gross_stop_risk + cost_reserve
+            if "gross_stop_risk_usd" in trade:
+                recorded_gross = _number(
+                    trade["gross_stop_risk_usd"],
+                    f"{signal_id}.gross_stop_risk_usd",
+                )
+                tolerance = max(1e-8, gross_stop_risk * 1e-8)
+                if abs(recorded_gross - gross_stop_risk) > tolerance:
+                    raise ValueError(
+                        f"{signal_id} gross stop risk does not match entry, stop, and quantity"
+                    )
+        else:
+            expected_risk_reserve = gross_stop_risk
+
+        tolerance = max(1e-8, expected_risk_reserve * 1e-8)
+        if risk_usd + tolerance < expected_risk_reserve:
+            raise ValueError(
+                f"{signal_id} risk reservation is below its calculated stop-loss exposure"
+            )
+        if risk_usd > risk_budget + tolerance:
+            raise ValueError(
+                f"{signal_id} risk reservation exceeds its recorded risk budget"
+            )
+
         total += risk_usd
         if not math.isfinite(total):
             raise ValueError("paper portfolio open risk total is invalid")
