@@ -1542,10 +1542,18 @@ def _download_twelvedata(
     }
     # Ask Twelve Data for the configured listing rather than relying on
     # symbol-only resolution when the exchange/MIC are known.
-    if config.get("twelvedata_exchange"):
-        params["exchange"] = config["twelvedata_exchange"]
-    if config.get("twelvedata_mic_code"):
-        params["mic_code"] = config["twelvedata_mic_code"]
+    research_daily_capture = (
+        interval == "1d"
+        and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+        in {"1", "true", "yes", "on"}
+    )
+    # Resolve canonical symbols without query-side exchange filters in the
+    # isolated research capture; returned exchange/MIC remain strictly checked.
+    if not research_daily_capture:
+        if config.get("twelvedata_exchange"):
+            params["exchange"] = config["twelvedata_exchange"]
+        if config.get("twelvedata_mic_code"):
+            params["mic_code"] = config["twelvedata_mic_code"]
 
     if start_date is None and end_date is None:
         params["outputsize"] = 5000
@@ -1723,6 +1731,16 @@ def _download_twelvedata(
             interval,
             asset,
         )
+
+        research_daily_capture = (
+            interval == "1d"
+            and os.getenv("RESEARCH_CAPTURE_DAILY_ONLY", "false").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
+        if research_daily_capture and df is not None:
+            lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "1825"))
+            research_cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=lookback_days)
+            df = df.loc[df.index >= research_cutoff].copy()
 
         if df is None or len(df) < 220:
             logger.warning(
