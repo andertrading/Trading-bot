@@ -157,6 +157,7 @@ def census(zip_path: Path):
         with_volume = 0
         without_volume = 0
         score_counts = Counter()
+        rejection_counts = Counter()
         original_attrs = dict(data.attrs)
 
         for index in range(first_index, last_index + 1):
@@ -178,6 +179,8 @@ def census(zip_path: Path):
                         "status": STATUS,
                     }
                 )
+            elif signal.get("reason"):
+                rejection_counts[str(signal["reason"])] += 1
 
             data.attrs["volume_quality"] = "not_available"
             signal_without_volume = evaluate_signal_at(
@@ -205,6 +208,7 @@ def census(zip_path: Path):
                     None,
                 ),
                 "score_counts": dict(sorted(score_counts.items())),
+                "rejection_reason_counts": dict(sorted(rejection_counts.items())),
                 "price_adjustment_verification_status": metadata.get(
                     "price_adjustment_verification_status"
                 ),
