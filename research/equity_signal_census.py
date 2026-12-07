@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Offline census of strategy candidates in immutable five-year stock artifacts.
+
+This is NOT a backtest: it never looks forward, creates trades, computes exits,
+or calculates P&L/win rates. It only counts where the current strategy evaluator
+would label a completed historical bar as BUY CANDIDATE. It makes no network or
+market-data-provider calls and never modifies the source ZIP.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import zipfile
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import pandas as pd
+
+from backtest_v3 import MIN_BARS, PERIODS
+from indicators import add_indicators
+from strategies import evaluate_signal_at
+
+
+ASSETS = ("AAPL", "MSFT", "NVDA", "TSLA")
+TIMEFRAME = "1d"
+STATUS = "DIAGNOSTIC_ONLY_NOT_BACKTEST"
+
+
+def sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def load_source(zip_path: Path):
+    with zipfile.ZipFile(zip_path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        if manifest.get("capture_type") != "research_only_daily_history":
+            raise ValueError("El ZIP no es un artefacto de captura de investigación")
+        if manifest.get("capture_status") != "COMPLETE":
+            raise ValueError("La captura no está marcada como COMPLETE")
+        if manifest.get("backtest_eligibility") != "NOT_GRANTED_BY_CAPTURE":
+            raise ValueError("El estado de elegibilidad del artefacto no coincide")
+        if manifest.get("no_orders_or_trading") is not True:
+            raise ValueError("El manifiesto no confirma ausencia de órdenes/trading")
+        if manifest.get("no_personal_broker_data") is not True:
+            raise ValueError("El manifiesto no confirma ausencia de datos personales")
+        entries = {
+            item.get("asset"): item
+            for item in manifest.get("snapshots", [])
+            if isinstance(item, dict)
+        }
+        frames = {}
+        for asset in ASSETS:
+            metadata = entries.get(asset)
+            if metadata is None:
+                raise ValueError(f"Falta {asset} en el manifiesto")
+            if metadata.get("provider") != "twelvedata":
+                raise ValueError(f"{asset}: proveedor inesperado")
+            if metadata.get("timeframe") != TIMEFRAME:
+                raise ValueError(f"{asset}: temporalidad inesperada")
+            if metadata.get("approved_for_backtest") is not False:
+                raise ValueError(f"{asset}: el artefacto no debe aprobar backtesting")
+            if metadata.get("price_adjustment_verified") is not False:
+                raise ValueError(f"{asset}: el estado de ajuste ya no es el esperado")
+            csv_bytes = archive.read(metadata["csv_file"])
+            if sha256_bytes(csv_bytes) != metadata.get("sha256"):
+                raise ValueError(f"{asset}: SHA-256 no coincide con el manifiesto")
+            from io import BytesIO
+
+            frame = pd.read_csv(BytesIO(csv_bytes), parse_dates=["datetime"])
+            frame = frame.set_index("datetime")
+            frame.index = pd.DatetimeIndex(pd.to_datetime(frame.index, utc=True))
+            if len(frame) != metadata.get("row_count"):
+                raise ValueError(f"{asset}: número de filas no coincide")
+            if frame.index.has_duplicates or not frame.index.is_monotonic_increasing:
+                raise ValueError(f"{asset}: índice duplicado o desordenado")
+            required = ("Open", "High", "Low", "Close", "Volume")
+            if any(column not in frame.columns for column in required):
+                raise ValueError(f"{asset}: faltan columnas OHLCV")
+            if not frame[list(required)].apply(pd.to_numeric, errors="coerce").notna().all().all():
+                raise ValueError(f"{asset}: hay valores OHLCV ausentes/no numéricos")
+            if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
+                raise ValueError(f"{asset}: hay precios no positivos")
+            if (
+                (frame.High < frame.Low)
+                | (frame.High < frame.Open)
+                | (frame.High < frame.Close)
+                | (frame.Low > frame.Open)
+                | (frame.Low > frame.Close)
+            ).any():
+                raise ValueError(f"{asset}: hay velas OHLC incoherentes")
+            positive = int((frame.Volume > 0).sum())
+            zero = int((frame.Volume == 0).sum())
+            if (
+                positive != metadata.get("volume_positive_count")
+                or zero != metadata.get("volume_zero_count")
+                or metadata.get("volume_values_finite") is not True
+                or positive + zero != len(frame)
+            ):
+                raise ValueError(f"{asset}: procedencia/recuento de volumen no coincide")
+            frame.attrs.update(
+                volume_quality="contains_zero_bars" if zero else "available",
+                volume_column_present=True,
+                volume_invalid_count_before_normalization=0,
+                volume_positive_count_before_normalization=positive,
+                volume_zero_count_before_normalization=zero,
+            )
+            frames[asset] = (frame, metadata)
+    return manifest, frames
+
+
+def census(zip_path: Path):
+    manifest, frames = load_source(zip_path)
+    max_bars = PERIODS[TIMEFRAME]["max_bars"]
+    summaries = []
+    candidate_rows = []
+    yearly = defaultdict(Counter)
+
+    for asset, (raw, metadata) in frames.items():
+        data = add_indicators(raw)
+        if data is None or len(data) < MIN_BARS + max_bars:
+            raise ValueError(f"{asset}: histórico insuficiente para el horizonte configurado")
+        first_index = MIN_BARS - 1
+        last_index = len(data) - max_bars - 1
+        evaluated = last_index - first_index + 1
+        with_volume = 0
+        without_volume = 0
+        score_counts = Counter()
+        original_attrs = dict(data.attrs)
+
+        for index in range(first_index, last_index + 1):
+            signal = evaluate_signal_at(data, asset, TIMEFRAME, index=index)
+            if signal.get("action") == "BUY CANDIDATE":
+                with_volume += 1
+                score = int(signal["score"])
+                score_counts[score] += 1
+                timestamp = data.index[index]
+                yearly[asset][str(timestamp.year)] += 1
+                candidate_rows.append(
+                    {
+                        "asset": asset,
+                        "timestamp_utc": timestamp.isoformat(),
+                        "score": score,
+                        "reasons": "; ".join(signal.get("reasons", [])),
+                        "close": float(data["Close"].iloc[index]),
+                        "source_sha256": metadata["sha256"],
+                        "status": STATUS,
+                    }
+                )
+
+            data.attrs["volume_quality"] = "not_available"
+            signal_without_volume = evaluate_signal_at(
+                data, asset, TIMEFRAME, index=index
+            )
+            if signal_without_volume.get("action") == "BUY CANDIDATE":
+                without_volume += 1
+            data.attrs.update(original_attrs)
+
+        summaries.append(
+            {
+                "asset": asset,
+                "rows": len(raw),
+                "evaluated_bars": evaluated,
+                "candidates_with_volume_bonus": with_volume,
+                "candidates_without_volume_bonus": without_volume,
+                "candidates_due_to_volume_bonus": with_volume - without_volume,
+                "candidate_rate_pct": round(with_volume / evaluated * 100, 2),
+                "first_candidate_utc": next(
+                    (row["timestamp_utc"] for row in candidate_rows if row["asset"] == asset),
+                    None,
+                ),
+                "last_candidate_utc": next(
+                    (row["timestamp_utc"] for row in reversed(candidate_rows) if row["asset"] == asset),
+                    None,
+                ),
+                "score_counts": dict(sorted(score_counts.items())),
+                "price_adjustment_verification_status": metadata.get(
+                    "price_adjustment_verification_status"
+                ),
+                "backtest_eligibility": "NOT_GRANTED",
+                "status": STATUS,
+            }
+        )
+
+    summary = {
+        "status": STATUS,
+        "capture_artifact": zip_path.name,
+        "capture_type": manifest["capture_type"],
+        "assets": list(ASSETS),
+        "timeframe": TIMEFRAME,
+        "strategy_version": "repository-current strategies.evaluate_signal_at",
+        "minimum_bars": MIN_BARS,
+        "forward_horizon_bars_excluded_at_end": max_bars,
+        "evaluated_bar_rule": "indices MIN_BARS-1 through len(data)-max_bars-1 inclusive",
+        "total_candidates_with_volume_bonus": sum(
+            item["candidates_with_volume_bonus"] for item in summaries
+        ),
+        "total_candidates_without_volume_bonus": sum(
+            item["candidates_without_volume_bonus"] for item in summaries
+        ),
+        "asset_summaries": summaries,
+        "yearly_candidate_counts": {
+            asset: dict(sorted(counts.items())) for asset, counts in yearly.items()
+        },
+        "explicit_limitations": [
+            "No trade entries/exits, forward returns, P&L, win rate, drawdown, or profitability were calculated.",
+            "Signal counts are descriptive only and do not grant backtest eligibility.",
+            "Original daily price adjustment remains unverified in the immutable capture manifests.",
+            "No network access or market-data-provider calls are made.",
+            "The original artifact ZIP is read-only and never modified.",
+        ],
+    }
+    return summary, candidate_rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifact_zip", type=Path)
+    parser.add_argument("--output-dir", type=Path, default=Path("research_output"))
+    args = parser.parse_args()
+    summary, candidates = census(args.artifact_zip)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    (args.output_dir / "equity_signal_census.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    pd.DataFrame(candidates).to_csv(
+        args.output_dir / "equity_signal_candidates.csv", index=False
+    )
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
