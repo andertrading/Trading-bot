@@ -129,7 +129,7 @@ def trend_continuation(data, asset, timeframe, index=-1):
 
 def mtf_daily_trend_pullback(data, asset, timeframe, index=-1):
     """M15 pullback only when the last completed daily trend is bullish."""
-    if timeframe != "15m":
+    if timeframe != "15m" or not _has_trusted_volume_provenance(data):
         return {"action": "NO TRADE"}
     row = data.iloc[index]
     if row.get("DAILY_TREND_UP") is not True and row.get("DAILY_TREND_UP") != 1:
@@ -279,6 +279,8 @@ def daily_swing_donchian_breakout(data, asset, timeframe, index=-1):
     resolved_index = index if index >= 0 else len(data) + index
     if resolved_index < 20 or resolved_index >= len(data):
         return {"action": "NO TRADE"}
+    if not _has_trusted_volume_provenance(data):
+        return {"action": "NO TRADE"}
 
     row = data.iloc[resolved_index]
     previous_window = data.iloc[resolved_index - 20:resolved_index]
@@ -317,6 +319,47 @@ def daily_swing_donchian_breakout(data, asset, timeframe, index=-1):
             "Cierre supera el máximo de las 20 sesiones anteriores",
             "Ruptura confirmada por cierre; entrada en la siguiente barra",
         ],
+    )
+
+
+def _has_trusted_volume_provenance(data):
+    """Fail closed unless raw volume values match persisted metadata and frame.
+
+    This guard is intentionally limited to the volume-confirmed research
+    hypotheses; non-volume strategies do not inherit this requirement.
+    """
+    if not isinstance(data, pd.DataFrame) or data.empty or "Volume" not in data.columns:
+        return False
+
+    metadata = getattr(data, "attrs", {}) or {}
+    quality = metadata.get("volume_quality")
+    column_present = metadata.get("volume_column_present")
+    zero_count = metadata.get("volume_zero_count_before_normalization")
+    positive_count = metadata.get("volume_positive_count_before_normalization")
+    invalid_count = metadata.get("volume_invalid_count_before_normalization")
+
+    if quality not in {"available", "contains_zero_bars"} or column_present is not True:
+        return False
+    counts = (zero_count, positive_count, invalid_count)
+    if any(type(value) is not int or value < 0 for value in counts):
+        return False
+    if invalid_count != 0 or positive_count <= 0:
+        return False
+    if zero_count + positive_count != len(data):
+        return False
+    if (quality == "available") != (zero_count == 0):
+        return False
+
+    volume = pd.to_numeric(data["Volume"], errors="coerce")
+    if volume.isna().any() or (volume < 0).any():
+        return False
+    if not volume.map(math.isfinite).all():
+        return False
+    actual_zero_count = int((volume == 0).sum())
+    actual_positive_count = int((volume > 0).sum())
+    return (
+        actual_zero_count == zero_count
+        and actual_positive_count == positive_count
     )
 
 
