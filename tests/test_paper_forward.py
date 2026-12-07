@@ -1076,6 +1076,8 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
             self.state["equity_usd"],
             1000.0 + trade["net_pnl_usd"],
         )
+        summary = paper_summary(self.state)
+        self.assertAlmostEqual(summary["realized_gross_pnl_usd"], trade["gross_pnl_usd"])
 
 
 if __name__ == "__main__":
