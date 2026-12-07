@@ -65,7 +65,7 @@ ASSETS = {
         "currency": "USD",
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
-        "twelvedata_mic_code": "XNAS",
+        "twelvedata_mic_code": "XNGS",
     },
     "NVDA": {
         "name": "Nvidia",
@@ -75,7 +75,7 @@ ASSETS = {
         "currency": "USD",
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
-        "twelvedata_mic_code": "XNAS",
+        "twelvedata_mic_code": "XNGS",
     },
     "AAPL": {
         "name": "Apple",
@@ -85,7 +85,7 @@ ASSETS = {
         "currency": "USD",
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
-        "twelvedata_mic_code": "XNAS",
+        "twelvedata_mic_code": "XNGS",
     },
     "MSFT": {
         "name": "Microsoft",
@@ -95,7 +95,7 @@ ASSETS = {
         "currency": "USD",
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
-        "twelvedata_mic_code": "XNAS",
+        "twelvedata_mic_code": "XNGS",
     },
     "TTWO": {
         "name": "Take-Two Interactive",
@@ -105,7 +105,7 @@ ASSETS = {
         "currency": "USD",
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
-        "twelvedata_mic_code": "XNAS",
+        "twelvedata_mic_code": "XNGS",
     },
     "BTC": {
         "name": "Bitcoin",
