@@ -1160,7 +1160,40 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
-    def test_twelvedata_daily_can_be_marked_verified_only_by_explicit_asset_evidence(self):
+    def test_twelvedata_daily_requires_hash_bound_full_series_reconciliation(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        config = {
+            **engine.ASSETS["BTC"],
+            "twelvedata_daily_adjustment_verification": {
+                "status": "FULL_SERIES_RECONCILED",
+                "verification_scope": "FULL_SERIES_OHLC_RECONCILIATION",
+                "source": "https://example.org/corporate-actions",
+                "independent_comparison_source": "https://example.net/independent-ohlc",
+                "source_dataset_sha256": "a" * 64,
+                "reconciled_rows": 5,
+                "expected_rows": 5,
+                "verified_at": "2026-11-22T00:00:00Z",
+            },
+        }
+        with patch.dict(engine.ASSETS, {"BTC": config}):
+            result = engine._attach_market_data_metadata(frame, "BTC", "1d")
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "INDEPENDENTLY_VERIFIED",
+        )
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_source"],
+            "https://example.org/corporate-actions",
+        )
+        self.assertEqual(
+            result.attrs["price_adjustment_verified_at"],
+            "2026-11-22T00:00:00Z",
+        )
+
+    def test_corporate_action_spot_check_does_not_verify_full_daily_series(self):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
@@ -1174,18 +1207,10 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         }
         with patch.dict(engine.ASSETS, {"BTC": config}):
             result = engine._attach_market_data_metadata(frame, "BTC", "1d")
-        self.assertTrue(result.attrs["price_adjustment_verified"])
+        self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
-            "INDEPENDENTLY_VERIFIED",
-        )
-        self.assertEqual(
-            result.attrs["price_adjustment_verification_source"],
-            "https://example.org/split-adjustment-audit.json",
-        )
-        self.assertEqual(
-            result.attrs["price_adjustment_verified_at"],
-            "2026-11-22T00:00:00Z",
+            "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
     def test_boolean_without_sourced_evidence_does_not_unlock_daily_data(self):
@@ -1204,7 +1229,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
-    def test_reconciled_stock_split_adjustments_have_sourced_evidence(self):
+    def test_stock_corporate_action_spot_checks_do_not_unlock_daily_series(self):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
@@ -1217,17 +1242,19 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         }
         for asset, source in expected_sources.items():
             with self.subTest(asset=asset):
+                evidence = engine.ASSETS[asset]["twelvedata_daily_adjustment_verification"]
+                self.assertEqual(evidence["status"], "CORPORATE_ACTION_SPOT_CHECK_ONLY")
+                self.assertTrue(evidence["source"].startswith("https://"))
                 result = engine._attach_market_data_metadata(
                     frame, asset, "1d"
                 )
-                self.assertTrue(result.attrs["price_adjustment_verified"])
+                self.assertFalse(result.attrs["price_adjustment_verified"])
                 self.assertEqual(
                     result.attrs["price_adjustment_verification_status"],
-                    "INDEPENDENTLY_VERIFIED",
+                    "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
                 )
-                self.assertEqual(
-                    result.attrs["price_adjustment_verification_source"],
-                    source,
+                self.assertIsNone(
+                    result.attrs["price_adjustment_verification_source"]
                 )
 
     def test_twelvedata_intraday_raw_mode_remains_documented(self):
