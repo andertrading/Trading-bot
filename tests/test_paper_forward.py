@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from asset_economic_registry import load_registry
 from paper_forward import (
+    _open_risk,
     calculate_verified_cost_aware_quantity,
     new_paper_state,
     paper_summary,
