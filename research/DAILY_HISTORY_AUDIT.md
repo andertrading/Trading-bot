@@ -38,25 +38,27 @@ Exchange-calendar comparison was run locally with `exchange_calendars 4.13.1`: X
 
 The TTWO CSV contains a bar dated **2025-12-25**, when the Nasdaq calendar was closed. It has been flagged as a non-session observation and must be excluded from any downstream analysis. The immutable source CSV is not modified; this report records the issue rather than silently deleting or rewriting source data.
 
-### Large daily price moves requiring a second-source check
+### Large daily price moves — independent reconciliation
 
-A second offline scan calculated close-to-previous-close returns for the five US equity CSVs. The candles remain OHLC-coherent, but observations with an absolute daily close return above 15% were flagged for independent price-source reconciliation before any backtest:
+A second offline scan calculated close-to-previous-close returns for the five US equity CSVs and flagged observations above 15% absolute return. The following flagged observations were subsequently cross-checked against independent, freely accessible historical price sources. The OHLC values and/or reported return agree with the captured series:
 
-| Asset | Date | Close-to-close return |
-|---|---|---:|
-| AAPL | 2025-04-09 | +15.33% |
-| MSFT | 2026-07-30 | +15.51% |
-| NVDA | 2023-05-25 | +24.37% |
-| NVDA | 2024-02-22 | +16.40% |
-| NVDA | 2025-01-27 | -16.97% |
-| NVDA | 2025-04-09 | +18.72% |
-| NVDA | 2026-11-23 | +31.48% |
-| TSLA | 2025-03-10 | -15.43% |
-| TSLA | 2024-04-29 | +15.31% |
-| TSLA | 2024-10-24 | +21.92% |
-| TSLA | 2025-04-09 | +22.69% |
+| Asset | Date | Close-to-close return | Independent cross-check |
+|---|---|---:|---|
+| AAPL | 2025-04-09 | +15.33% | Quantellect daily history; OHLC and volume match |
+| MSFT | 2026-07-30 | +15.51% | Yahoo Finance daily history; OHLC and volume match |
+| NVDA | 2023-05-25 | +24.37% | Yahoo Finance daily history; OHLC and volume match |
+| NVDA | 2024-02-22 | +16.40% | Yahoo Finance daily history; OHLC and volume match |
+| NVDA | 2025-01-27 | -16.97% | Quantellect daily history; OHLC and volume match |
+| NVDA | 2025-04-09 | +18.72% | Independent historical dataset; OHLC and volume match |
+| NVDA | 2026-11-23 | +31.48% | Yahoo Finance and StockAnalysis; OHLC and volume match |
+| TSLA | 2025-03-10 | -15.43% | StatMuse daily history; OHLC and volume match |
+| TSLA | 2024-04-29 | +15.31% | StatMuse daily history; OHLC and volume match |
+| TSLA | 2024-10-24 | +21.92% | StatMuse daily history; OHLC and volume match |
+| TSLA | 2025-04-09 | +22.69% | StatMuse daily history; close-to-close return matches |
 
-These are **review flags, not automatic error findings**. Large moves can be genuine market events; OHLC coherence alone cannot authenticate them. In particular, NVDA's +31.48% observation on 2026-11-23 must be checked against an independent free source before it is used. No rows were changed or deleted. No further provider capture was initiated.
+Sources: [AAPL Quantellect](https://quantellect.ai/us/stocks/nasdaq/aapl/price-history/2025-04), [MSFT Yahoo Finance](https://finance.yahoo.com/quote/MSFT/history/), [NVDA Yahoo Finance](https://finance.yahoo.com/quote/NVDA/history/), [NVDA Quantellect](https://quantellect.ai/us/stocks/nasdaq/nvda/price-history/2025-01), [NVDA StockAnalysis](https://stockanalysis.com/stocks/nvda/history/), [TSLA April 2024 StatMuse](https://www.statmuse.com/money/ask/tesla-stock-price-in-apr-2024), [TSLA October 2024 StatMuse](https://www.statmuse.com/money/ask/tesla-chart-october-2024), [TSLA March 2025 StatMuse](https://www.statmuse.com/money/ask/tesla-chart-march-2025), [TSLA April 2025 StatMuse](https://www.statmuse.com/money/ask/tesla-closing-price-on-april-9-2025).
+
+These extreme observations are **not considered data errors based on the cross-checks above**. No rows were changed or deleted. This reconciliation does not establish complete provider parity for every bar in the five-year series, and it does not grant backtest eligibility. No additional paid-provider capture was initiated.
 
 ## Corporate-action and adjustment caveat
 
