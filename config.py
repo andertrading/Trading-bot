@@ -146,6 +146,14 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://www.financecharts.com/stocks/TTWO/stock-splits",
+            "corroborating_source": "https://ir.take2games.com/static-files/73264ac1-0c48-4410-a234-e16b722f509f",
+            "verified_at": "2026-12-07T20:51:25.566946+00:00",
+            "verification_basis": "Independent split-history record lists only the 2005-04-12 3:2 split; issuer release confirms that split. No split falls within the 2021-12-09 to 2026-12-07 capture window.",
+            "last_split_date": "2005-04-12",
+        },
     },
     "BTC": {
         "name": "Bitcoin",
