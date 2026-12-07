@@ -1197,7 +1197,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "twelvedata_daily_adjustment_independently_verified": True,
         }
         with patch.dict(engine.ASSETS, {"BTC": config}):
-            result = engine._attach_market_data_metadata(frame, "TTWO", "1d")
+            result = engine._attach_market_data_metadata(frame, "BTC", "1d")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
