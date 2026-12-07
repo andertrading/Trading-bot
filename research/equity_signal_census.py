@@ -82,6 +82,8 @@ def load_source(zip_path: Path):
                 raise ValueError(f"Falta {asset} en el manifiesto")
             if metadata.get("provider") != "twelvedata":
                 raise ValueError(f"{asset}: proveedor inesperado")
+            if metadata.get("currency") != "USD" or metadata.get("configured_symbol") != asset:
+                raise ValueError(f"{asset}: símbolo configurado o divisa inesperados")
             if metadata.get("timeframe") != TIMEFRAME:
                 raise ValueError(f"{asset}: temporalidad inesperada")
             if metadata.get("approved_for_backtest") is not False:
