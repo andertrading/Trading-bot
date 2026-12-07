@@ -785,6 +785,43 @@ def _validate_realized_ledger(state: dict, closed_trades: list[dict]) -> None:
         gross = _finite_amount(
             trade.get("gross_pnl_usd"), "closed_trade.gross_pnl_usd"
         )
+        fill_fields = ("entry_fill_price", "exit_fill_price", "quantity")
+        has_fill_evidence = any(field in trade for field in fill_fields)
+        if has_fill_evidence:
+            if any(field not in trade for field in fill_fields):
+                raise ValueError("closed trade is missing entry, exit, or quantity fill evidence")
+            entry_fill = _number(
+                trade["entry_fill_price"], "closed_trade.entry_fill_price"
+            )
+            exit_fill = _number(
+                trade["exit_fill_price"], "closed_trade.exit_fill_price"
+            )
+            quantity = _number(trade["quantity"], "closed_trade.quantity")
+            conversion_rate = 1.0
+            if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+                raw_conversion_rate = trade.get("risk_conversion_rate_to_usd")
+                if raw_conversion_rate is None:
+                    from config import ASSETS
+
+                    quote_currency = str(
+                        ASSETS.get(str(trade.get("asset") or ""), {}).get("currency") or "USD"
+                    ).upper()
+                    if quote_currency != "USD":
+                        raise ValueError(
+                            "verified closed trade is missing its USD conversion-rate evidence"
+                        )
+                else:
+                    conversion_rate = _number(
+                        raw_conversion_rate,
+                        "closed_trade.risk_conversion_rate_to_usd",
+                    )
+            expected_gross = (exit_fill - entry_fill) * quantity * conversion_rate
+            if not math.isfinite(expected_gross) or not math.isclose(
+                gross, expected_gross, rel_tol=1e-8, abs_tol=1e-8
+            ):
+                raise ValueError(
+                    "closed trade gross PnL does not reconcile to entry and exit fills"
+                )
         gross_total += gross
         if not math.isfinite(gross_total):
             raise ValueError("closed paper gross PnL total is invalid")
