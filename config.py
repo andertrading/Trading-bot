@@ -66,6 +66,18 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
+            "verified_at": "2026-12-07T20:47:30.800495+00:00",
+            "split_ratio": "3:1",
+            "split_adjusted_trading_start": "2022-08-25",
+            "data_reconciliation": {
+                "2022-08-24_adjusted_close": 297.09668,
+                "2022-08-25_adjusted_close": 296.070007,
+                "scope": "OHLC split adjustment only; dividends not adjusted",
+            },
+        },
     },
     "NVDA": {
         "name": "Nvidia",
@@ -76,6 +88,20 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNGS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
+            "verified_at": "2026-12-07T20:47:30.800495+00:00",
+            "split_ratio": "10:1",
+            "effective_date": "2024-06-07",
+            "split_adjusted_trading_start": "2024-06-10",
+            "data_reconciliation": {
+                "2024-06-07_adjusted_close": 120.888,
+                "2024-06-10_adjusted_close": 121.79,
+                "2024-06-11_adjusted_close": 120.91,
+                "scope": "OHLC split adjustment only; dividends not adjusted",
+            },
+        },
     },
     "AAPL": {
         "name": "Apple",
