@@ -372,11 +372,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             ) != previous_verified_bar:
                 verified_paper_bars_processed += 1
 
-    store.update_paper_state(paper_state)
-    store.update_paper_state(
-        verified_paper_state,
-        ledger_key="paper_forward_verified",
-    )
+    store.update_paper_states(paper_state, verified_paper_state)
     transitions = 0
     retried_alerts = 0
 
