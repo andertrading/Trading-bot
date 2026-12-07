@@ -184,6 +184,17 @@ def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
     return total
 
 
+def _unreconciled_open_risk_count(state: dict) -> int:
+    """Count legacy open rows whose stored risk cannot be rebuilt from fills."""
+    required = ("entry_fill_price", "stop", "quantity", "risk_budget_usd")
+    return sum(
+        1
+        for trade in state["trades"].values()
+        if trade.get("status") == "OPEN"
+        and not all(field in trade for field in required)
+    )
+
+
 def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
     """Return a validated cash reserve, including legacy verified-cost trades."""
     has_entry_evidence = any(
@@ -245,7 +256,6 @@ def paper_portfolio_snapshot(
     Open positions must carry both reserved risk and notional evidence.
     """
     _validate_state(state)
-    _open_risk(state, require_reconciled=True)
     if any(not isinstance(trade, dict) for trade in state["trades"].values()):
         raise ValueError("paper trade record is invalid")
     closed_trades = [
@@ -713,7 +723,7 @@ def process_signal_bar(
                     )
 
     state["processed_bars"][signal_id] = timestamp.isoformat()
-    state["open_risk_usd"] = _open_risk(state, require_reconciled=True)
+    state["open_risk_usd"] = _open_risk(state)
     return state
 
 
@@ -1097,7 +1107,12 @@ def paper_summary(state: dict) -> dict:
             "Drawdown uses realized closed-trade equity only; unrealized "
             "P&L on open trades is excluded."
         ),
-        "open_risk_usd": _open_risk(state, require_reconciled=True),
+        "open_risk_usd": _open_risk(state),
+        "open_risk_validation_status": (
+            "VERIFIED" if _unreconciled_open_risk_count(state) == 0
+            else "UNVERIFIED_LEGACY_OPEN_RECORDS"
+        ),
+        "unreconciled_open_risk_positions": _unreconciled_open_risk_count(state),
         "realized_costs_usd": float(state.get("realized_costs_usd", 0.0)),
         "realized_net_pnl_usd": float(state.get("realized_net_pnl_usd", 0.0)),
         "costs_included": net_complete,
