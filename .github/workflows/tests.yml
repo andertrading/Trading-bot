@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - research/volume-confirmed-breakout-20261122
 
   pull_request:
     branches:
