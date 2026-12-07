@@ -115,9 +115,17 @@ def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
     if trade.get("cost_mode") == "VERIFIED_REGISTRY":
         if "estimated_stop_costs_usd" not in trade:
             raise ValueError("verified open trade is missing its estimated cost reserve")
-        estimated_costs = _number(
-            trade["estimated_stop_costs_usd"], "estimated_stop_costs_usd"
-        )
+        raw_estimated_costs = trade["estimated_stop_costs_usd"]
+        if isinstance(raw_estimated_costs, bool):
+            raise ValueError("estimated_stop_costs_usd must be a finite non-negative number")
+        try:
+            estimated_costs = float(raw_estimated_costs)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "estimated_stop_costs_usd must be a finite non-negative number"
+            ) from exc
+        if not math.isfinite(estimated_costs) or estimated_costs < 0:
+            raise ValueError("estimated_stop_costs_usd must be a finite non-negative number")
         minimum_verified_reserve = notional_usd + estimated_costs
         if "cash_reserved_usd" in trade:
             reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
