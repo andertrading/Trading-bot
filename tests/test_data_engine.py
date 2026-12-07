@@ -1232,7 +1232,7 @@ class TestTwelveDataInstrumentMetadata(unittest.TestCase):
     def test_accepts_equity_identity_with_expected_timezone_and_mic(self):
         meta = {
             "exchange": "NASDAQ",
-            "mic_code": "XNAS",
+            "mic_code": "XNGS",
             "type": "Common Stock",
             "exchange_timezone": "America/New_York",
         }
@@ -1303,7 +1303,7 @@ class TestTwelveDataInstrumentMetadata(unittest.TestCase):
     def test_rejects_wrong_equity_timezone(self):
         meta = {
             "exchange": "NASDAQ",
-            "mic_code": "XNAS",
+            "mic_code": "XNGS",
             "type": "Common Stock",
             "exchange_timezone": "Europe/London",
         }
@@ -1434,7 +1434,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                 "symbol": "TSLA",
                 "currency": "USD",
                 "exchange": "NASDAQ",
-                "mic_code": "XNAS",
+                "mic_code": "XNGS",
                 "type": "Common Stock",
                 "exchange_timezone": "America/New_York",
             },
@@ -1463,7 +1463,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
 
         self.assertIsNotNone(result)
         self.assertEqual(request.call_args.args[0]["exchange"], "NASDAQ")
-        self.assertEqual(request.call_args.args[0]["mic_code"], "XNAS")
+        self.assertEqual(request.call_args.args[0]["mic_code"], "XNGS")
 
     def test_daily_requests_explicit_split_adjustment_and_intraday_raw(self):
         class Response:
