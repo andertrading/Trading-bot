@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   tests:
@@ -53,6 +54,38 @@ jobs:
           assert "twelvedata_provider" not in sys.modules
           assert "eodhd_provider" not in sys.modules
           print("OK: offline census does not import provider/data-engine modules.")
+          PY
+
+      - name: Ejecutar census sobre artefacto histórico ya capturado
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'research/daily-history-five-year-capture-20261207'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 47912308814 --repo "$GITHUB_REPOSITORY" --name daily-history-5y-47912308814 --dir /tmp/stock_history_5y
+          python research/equity_signal_census.py /tmp/stock_history_5y --output-dir /tmp/equity_signal_census
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(
+              Path("/tmp/equity_signal_census/equity_signal_census.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+          assert report["total_candidates_with_volume_bonus"] == 672
+          assert report["total_candidates_without_volume_bonus"] == 610
+          rr_rejections = sum(
+              item["rejection_reason_counts"].get(
+                  "Relación riesgo/beneficio insuficiente", 0
+              )
+              for item in report["asset_summaries"]
+          )
+          assert rr_rejections == 215, rr_rejections
+          print(
+              "OK: artefacto original reproducido; "
+              "672 candidatos actuales, 610 sin bonus de volumen, "
+              "215 rechazos por tolerancia RR."
+          )
           PY
 
       - name: Comprobar arranque de Bot.py
