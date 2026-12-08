@@ -58,6 +58,18 @@ def _timestamp(value: Any, name: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _positive_integer(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a positive integer") from exc
+    if not math.isfinite(number) or number < 1 or not number.is_integer():
+        raise ValueError(f"{name} must be a positive integer")
+    return int(number)
+
+
 def new_paper_state(initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD) -> dict:
     capital = _number(initial_capital_usd, "initial_capital_usd")
     return {
@@ -682,6 +694,7 @@ def process_signal_bar(
             "currency",
             "score",
             "provisional_risk_pct",
+            "max_hold_bars",
         )
     })
 
@@ -689,6 +702,10 @@ def process_signal_bar(
         signal_time = _timestamp(signal.get("data_timestamp") or signal.get("generated_at"),
                                   "signal.data_timestamp")
         expiry = _timestamp(signal.get("expires_at"), "signal.expires_at")
+        signal_max_hold_bars = (
+            _positive_integer(signal["max_hold_bars"], "signal.max_hold_bars")
+            if signal.get("max_hold_bars") is not None else None
+        )
         if timestamp > signal_time and trade["status"] == "WAITING":
             entry, stop, target = _levels(signal)
             if timestamp < expiry and signal.get("status", "PENDING") == "PENDING":
@@ -928,6 +945,8 @@ def process_signal_bar(
                                         if cost_sizing else 1.0
                                     ),
                                     "risk_fraction": risk_fraction,
+                                    "bars_held": 1,
+                                    "max_hold_bars": signal_max_hold_bars,
                                     "remaining_risk_fraction": remaining_risk_fraction,
                                     "actual_execution_rr": actual_execution_rr,
                                     "minimum_execution_rr": minimum_rr,
@@ -977,6 +996,13 @@ def process_signal_bar(
                                         economic_registry=economic_registry,
                                         exit_bar=bar_evidence,
                                     )
+                                elif signal_max_hold_bars == 1:
+                                    _finish_trade(
+                                        state, trade, close, timestamp.isoformat(),
+                                        "MAX_HOLD",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
             elif timestamp >= expiry or signal.get("status") != "PENDING":
                 trade.update({"status": "NOT_FILLED_EXPIRED_OR_INVALID",
                               "completed_at": timestamp.isoformat()})
@@ -984,6 +1010,16 @@ def process_signal_bar(
         elif trade["status"] == "OPEN" and timestamp > _timestamp(
             trade["entry_timestamp"], "entry_timestamp"
         ):
+            max_hold_bars = (
+                _positive_integer(trade["max_hold_bars"], "trade.max_hold_bars")
+                if trade.get("max_hold_bars") is not None else None
+            )
+            bars_held = None
+            if max_hold_bars is not None:
+                bars_held = _positive_integer(
+                    trade.get("bars_held", 1), "trade.bars_held"
+                ) + 1
+                trade["bars_held"] = bars_held
             stop = float(trade["stop"])
             target = float(trade["target"])
             stop_hit = low <= stop
@@ -1009,7 +1045,13 @@ def process_signal_bar(
                     economic_registry=economic_registry,
                     exit_bar=bar_evidence,
                 )
-            else:
+            elif max_hold_bars is not None and bars_held >= max_hold_bars:
+                _finish_trade(
+                    state, trade, close, timestamp.isoformat(), "MAX_HOLD",
+                    economic_registry=economic_registry,
+                    exit_bar=bar_evidence,
+                )
+            elif max_hold_bars is None:
                 monitoring_expiry = signal.get("monitoring_expires_at")
                 if monitoring_expiry and timestamp >= _timestamp(
                     monitoring_expiry, "signal.monitoring_expires_at"
