@@ -202,6 +202,25 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertNotIn("paper_forward_1d", store.state)
         self.assertNotIn("paper_forward_15m", store.state)
 
+    def test_intraday_lab_never_emits_operational_alerts_even_when_daily_alerts_enabled(self):
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", MemoryStore
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "send_telegram_message"
+        ) as send_message:
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["signals_created"], 1)
+        self.assertFalse(result["alerts_enabled"])
+        self.assertEqual(result["alerts_sent"], 0)
+        send_message.assert_not_called()
+
     def test_new_candidate_is_persisted_without_sending_when_alerts_disabled(self):
         with patch.object(scheduled_scan, "UpstashSignalStateStore", MemoryStore), patch.object(
             scheduled_scan.Bot, "run_scan", return_value=self.scan
