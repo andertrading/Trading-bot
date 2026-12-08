@@ -906,7 +906,7 @@ def _minimum_research_bars(timeframe):
     """Require indicator warmup plus a complete forward-exit window."""
     if timeframe not in bt.PERIODS:
         raise ValueError(f"Unsupported research timeframe: {timeframe}")
-    return int(bt.MIN_BARS) + int(bt.PERIODS[timeframe]["max_bars"]) + 1
+    return int(bt.MIN_BARS) + int(bt.PERIODS[timeframe]["max_bars"])
 
 
 def _truncate_history_to_validation(data):
