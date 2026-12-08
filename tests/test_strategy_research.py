@@ -597,6 +597,8 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(low_stock["stock_fee_per_side_usd"], 1.0)
         self.assertEqual(high_stock["stock_fee_per_side_usd"], 2.0)
         self.assertEqual(hybrid["stock_fee_per_side_usd"], 1.0)
+        self.assertEqual(hybrid["venue"], "HYBRID_ETORO_BITVAVO_USDC")
+        self.assertEqual(hybrid_high["venue"], "HYBRID_ETORO_BITVAVO_USDC")
         self.assertEqual(hybrid_high["stock_fee_per_side_usd"], 2.0)
         self.assertIn("lower-fee", low_note)
         self.assertIn("upper-fee", high_note)
