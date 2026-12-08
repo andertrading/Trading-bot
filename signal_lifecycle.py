@@ -138,10 +138,10 @@ def build_signal_record(result: dict, generated_at: datetime | str,
         maximum=1.0,
     )
     timeframe = str(result.get("timeframe", ""))
-    max_hold_bars = _positive_integer(
-        result.get("max_hold_bars", 32 if timeframe == "15m" else 60),
-        "max_hold_bars",
-    )
+    raw_max_hold_bars = result.get("max_hold_bars")
+    if raw_max_hold_bars is None:
+        raw_max_hold_bars = 32 if timeframe == "15m" else 60
+    max_hold_bars = _positive_integer(raw_max_hold_bars, "max_hold_bars")
 
     signal_bar_fields = {
         "open": result.get("last_open"),
