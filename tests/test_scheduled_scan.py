@@ -918,5 +918,90 @@ class ScheduledScanTests(unittest.TestCase):
         )
 
 
+
+    def test_multiple_signals_replay_bars_chronologically_without_future_cash(self):
+        store = MemoryStore("url", "token")
+        signal_time = self.now - timedelta(minutes=45)
+        first_bar_time = self.now - timedelta(minutes=30)
+        second_bar_time = self.now - timedelta(minutes=15)
+        for signal_id, asset in (("a-first", "BTC"), ("b-second", "ETH")):
+            store.upsert({
+                "schema_version": 1,
+                "signal_id": signal_id,
+                "asset": asset,
+                "timeframe": "15m",
+                "status": "PENDING",
+                "monitor_status": "ACTIVE",
+                "generated_at": signal_time.isoformat(),
+                "data_timestamp": signal_time.isoformat(),
+                "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+                "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+                "direction": "LONG",
+                "entry_reference": 100.0,
+                "stop": 99.0,
+                "target": 102.0,
+                "provisional_risk_pct": 0.01,
+                "alert_sent": False,
+                "position_status": "UNKNOWN",
+            })
+
+        bars = [
+            {
+                "timestamp": first_bar_time.isoformat(),
+                "open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0,
+            },
+            {
+                "timestamp": second_bar_time.isoformat(),
+                "open": 100.0, "high": 102.5, "low": 99.5, "close": 102.0,
+            },
+        ]
+        results = []
+        for asset in ("BTC", "ETH"):
+            results.append({
+                "action": "NO TRADE",
+                "asset": asset,
+                "timeframe": "15m",
+                "data_valid": True,
+                "data_timestamp": second_bar_time.isoformat(),
+                "last_open": 100.0,
+                "last_high": 102.5,
+                "last_low": 99.5,
+                "last_price": 102.0,
+                "paper_bars": copy.deepcopy(bars),
+            })
+        scan = {
+            "timeframes": ["15m"],
+            "analyses_completed": 2,
+            "technical_candidates_found": 0,
+            "candidates_blocked": 0,
+            "validated_candidates": 0,
+            "no_trade_count": 2,
+            "results": results,
+        }
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        diagnostic = store.state["paper_forward"]["trades"]
+        self.assertEqual(diagnostic["a-first"]["status"], "CLOSED")
+        self.assertEqual(diagnostic["a-first"]["exit_reason"], "TARGET")
+        self.assertEqual(
+            diagnostic["b-second"]["status"],
+            "REJECTED_NO_LEVERAGE_CASH",
+        )
+        self.assertEqual(result["paper_bars_processed"], 4)
+        self.assertEqual(result["verified_paper_bars_processed"], 4)
+        self.assertAlmostEqual(
+            store.state["paper_forward"]["equity_usd"], 1020.0
+        )
+        self.assertLessEqual(
+            store.state["paper_forward"]["open_risk_usd"], 30.0
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
