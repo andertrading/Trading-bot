@@ -9,11 +9,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import sys
 from pathlib import Path
 
 import pandas as pd
+import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -58,14 +58,14 @@ def load_stock_snapshot(root: Path, asset: str):
     timestamps = pd.to_datetime(frame.pop("timestamp"), utc=True, errors="coerce")
     if timestamps.isna().any():
         raise ValueError(f"{asset}: invalid timestamps")
-    if not timestamps.is_monotonic_increasing or timestamps.has_duplicates:
+    if not timestamps.is_monotonic_increasing or timestamps.duplicated().any():
         raise ValueError(f"{asset}: timestamps are not strictly increasing")
 
     frame.index = pd.DatetimeIndex(timestamps, name="timestamp")
     for column in ("Open", "High", "Low", "Close", "Volume"):
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     values = frame[["Open", "High", "Low", "Close", "Volume"]].to_numpy(dtype=float)
-    if not __import__("numpy").isfinite(values).all():
+    if not np.isfinite(values).all():
         raise ValueError(f"{asset}: non-finite OHLCV value")
     if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
         raise ValueError(f"{asset}: non-positive OHLC price")
