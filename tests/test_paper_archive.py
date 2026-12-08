@@ -47,13 +47,15 @@ class PaperArchiveEnvelopeTests(unittest.TestCase):
         self.assertEqual(first["trade"]["signal_evidence"]["score"], 82)
         self.assertTrue(verify_archive_record(first))
 
-    def test_record_supports_isolated_intraday_ledger_namespace(self):
+    def test_record_supports_both_isolated_timeframe_ledger_namespaces(self):
         trade = closed_trade()
-        record = build_archive_record(
-            "paper_forward_15m", "signal-1", trade
-        )
-        self.assertEqual(record["ledger"], "paper_forward_15m")
-        self.assertTrue(verify_archive_record(record))
+        for ledger_key in ("paper_forward_1d", "paper_forward_15m"):
+            with self.subTest(ledger_key=ledger_key):
+                record = build_archive_record(
+                    ledger_key, "signal-1", trade
+                )
+                self.assertEqual(record["ledger"], ledger_key)
+                self.assertTrue(verify_archive_record(record))
 
     def test_record_detects_trade_tampering(self):
         record = build_archive_record("paper_forward", "signal-1", closed_trade())
