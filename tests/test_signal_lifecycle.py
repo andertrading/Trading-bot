@@ -665,7 +665,7 @@ class SignalLifecycleTests(unittest.TestCase):
         )
 
         def fake_get(url, **kwargs):
-            return FakeResponse({"result": remote["state"]})
+            return FakeResponse({"result": remote.get("state")})
 
         with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
             "signal_lifecycle.requests.post", side_effect=fake_post
