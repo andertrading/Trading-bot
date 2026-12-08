@@ -1,0 +1,70 @@
+name: Coinbase volume-bonus ablation (research only)
+
+on:
+  push:
+    branches:
+      - research/coinbase-volume-ablation-20261209
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: coinbase-volume-ablation
+  cancel-in-progress: false
+
+jobs:
+  ablation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Download immutable Coinbase-only source snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: coinbase-only-ohlcv-48181316704
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48181316704
+          path: data/coinbase_only
+      - name: Run paired volume-bonus ablation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p research_results
+          for asset in BTC ETH SOL XLM XRP; do
+            for timeframe in 15m 1d; do
+              python research/coinbase_volume_bonus_ablation.py \
+                --csv "data/coinbase_only/$asset"_"$timeframe".csv \
+                --manifest data/coinbase_only/manifest.json \
+                --asset "$asset" --interval "$timeframe" \
+                --output "research_results/$asset"_"$timeframe".json
+            done
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          files = sorted(Path("research_results").glob("*.json"))
+          assert len(files) == 10, f"Expected 10 outputs, got {len(files)}"
+          for path in files:
+              result = json.loads(path.read_text())
+              assert result["same_ohlcv_snapshot_for_both_variants"] is True
+              assert result["cost_adjusted_verified_performance"] is None
+              for variant in ("with_volume_bonus", "without_volume_bonus"):
+                  assert result[variant]["network_requests"] == 0
+                  assert result[variant]["all_segments_completed"] is True
+          print("PASS: 10 paired Coinbase-only ablations; identical OHLCV; zero network requests; verified net costs remain null")
+          PY
+      - name: Upload ablation results
+        uses: actions/upload-artifact@v4
+        with:
+          name: coinbase-volume-ablation-${{ github.run_id }}
+          path: research_results/
+          if-no-files-found: error
+          retention-days: 90
