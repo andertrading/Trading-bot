@@ -882,7 +882,10 @@ def build_telegram_messages(scan_result):
         if len(blocker_text) > 600:
             blocker_text = blocker_text[:600] + "..."
 
-        strategy_validated = candidate.get("strategy_validated") is True
+        strategy_validated = (
+            STRATEGY_VALIDATED
+            and candidate.get("strategy_validated") is True
+        )
         if strategy_validated:
             report_title = "📡 <b>SEÑAL TÉCNICA · DECISIÓN MANUAL</b>"
             report_status = (
@@ -1256,6 +1259,9 @@ def apply_validation_gate(result, portfolio_status):
     """
 
     result = result.copy()
+    # The global validation gate is the source of truth; never trust a
+    # caller-supplied per-candidate flag for Telegram's validated/unvalidated label.
+    result["strategy_validated"] = bool(STRATEGY_VALIDATED)
 
     if result.get("action") != "BUY CANDIDATE":
         result["tradable"] = False
