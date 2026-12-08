@@ -19,6 +19,7 @@ class TestPortfolioBacktest(unittest.TestCase):
         score=80,
         result_R=1.0,
         exit_price=None,
+        target=None,
     ):
         trade = {
             "asset": asset,
@@ -27,6 +28,11 @@ class TestPortfolioBacktest(unittest.TestCase):
             "exit_time": exit_time,
             "entry": entry,
             "stop": stop,
+            "target": (
+                float(target)
+                if target is not None
+                else float(entry) + 2.0 * (float(entry) - float(stop))
+            ),
             "score": score,
             "result_R": result_R,
         }
@@ -420,6 +426,60 @@ class TestPortfolioBacktest(unittest.TestCase):
             {row["source_index"] for row in low_risk["trades"]},
             set(range(7)),
         )
+
+    def test_net_sizing_reserves_exit_cost_at_known_target_not_future_exit_price(self):
+        execution_costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 100,
+        }
+        at_target = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, target=110.0,
+            result_R=1.0, exit_price=110.0,
+        )
+        gap_above_target = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, target=110.0,
+            result_R=2.0, exit_price=120.0,
+        )
+
+        first = simulate_portfolio(
+            [at_target], capital_usd=1000.0, execution_costs=execution_costs
+        )
+        second = simulate_portfolio(
+            [gap_above_target], capital_usd=1000.0, execution_costs=execution_costs
+        )
+
+        first_row = first["trades"][0]
+        second_row = second["trades"][0]
+        self.assertAlmostEqual(
+            first_row["allocated_risk_usd"], second_row["allocated_risk_usd"]
+        )
+        self.assertAlmostEqual(
+            first_row["exit_cost_reserve_usd"],
+            second_row["exit_cost_reserve_usd"],
+        )
+        self.assertAlmostEqual(first_row["exit_cost_reserve_usd"], 1.275)
+        self.assertAlmostEqual(first_row["exit_cost_usd"], 1.275)
+        self.assertAlmostEqual(second_row["exit_cost_usd"], 1.3)
+        self.assertGreater(
+            second_row["exit_cost_usd"], second_row["exit_cost_reserve_usd"]
+        )
+
+    def test_net_scenario_requires_a_known_target_for_exit_cost_reservation(self):
+        trade = self.make_trade(asset="AAPL", exit_price=110.0)
+        trade.pop("target")
+        with self.assertRaisesRegex(ValueError, "NET_SCENARIO_BLOCKED: target"):
+            simulate_portfolio(
+                [trade],
+                capital_usd=1000.0,
+                execution_costs={
+                    "venue": "ETORO_REAL",
+                    "stock_fee_per_side_usd": 1.0,
+                    "crypto_rate_per_side": 0.01,
+                    "spread_bps": 10,
+                },
+            )
 
     def test_net_scenario_deducts_fixed_stock_commission_once_per_side(self):
         trade = self.make_trade(
