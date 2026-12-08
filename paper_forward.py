@@ -18,6 +18,18 @@ DEFAULT_INITIAL_CAPITAL_USD = 1000.0
 DEFAULT_RISK_PER_TRADE = 0.0025
 MAX_RISK_PER_TRADE = 0.01
 MAX_PORTFOLIO_RISK = 0.03
+TERMINAL_PAPER_TRADE_STATUSES = frozenset({
+    "CLOSED",
+    "NO_FILL_AMBIGUOUS_ENTRY_STOP",
+    "NO_FILL_AMBIGUOUS_ENTRY_TARGET",
+    "NO_FILL_STOP_TOUCHED",
+    "NO_FILL_GAP_PAST_TARGET",
+    "NOT_FILLED_EXPIRED_OR_INVALID",
+    "REJECTED_INVALID_RISK_POLICY",
+    "REJECTED_COSTS_UNVERIFIED",
+    "REJECTED_PORTFOLIO_RISK",
+    "REJECTED_NO_LEVERAGE_CASH",
+})
 
 
 def _number(value: Any, name: str) -> float:
@@ -317,17 +329,23 @@ def new_bar_admission_context(state: dict, bar_timestamp: str) -> dict:
     }
 
 
-def prune_terminal_processed_bars(state: dict) -> int:
-    """Drop replay cursors only when both ledgers no longer need bar updates.
+def prune_terminal_processed_bars(
+    state: dict,
+    terminal_signal_ids: set[str],
+) -> int:
+    """Drop replay cursors only for signals terminal in both paper ledgers.
 
     Closed/rejected trade records remain untouched: they are the authoritative
     accounting evidence used by reconciliation, performance metrics and audit.
     """
     _validate_state(state)
+    if not isinstance(terminal_signal_ids, (set, frozenset)):
+        raise ValueError("terminal_signal_ids must be a set")
     removable = [
         signal_id
         for signal_id, trade in state["trades"].items()
-        if trade.get("status") not in {"WAITING", "OPEN"}
+        if signal_id in terminal_signal_ids
+        and trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
         and signal_id in state["processed_bars"]
     ]
     for signal_id in removable:
