@@ -235,6 +235,7 @@ class TestSegmentedCryptoBacktestRunner(unittest.TestCase):
                 ]
             )
             data = make_ohlc(index)
+            data.iloc[1, data.columns.get_loc("Volume")] = 0.0
             csv_path = root / "BTC_15m.csv"
             export = data.copy()
             export.insert(0, "timestamp", index.astype(str))
@@ -283,8 +284,8 @@ class TestSegmentedCryptoBacktestRunner(unittest.TestCase):
                         "expected_bars": 4,
                         "received_bars": 3,
                         "missing_bars": 1,
-                        "zero_volume_bars": 0,
-                        "positive_volume_bars": 3,
+                        "zero_volume_bars": 1,
+                        "positive_volume_bars": 2,
                         "invalid_or_missing_volume_bars": 0,
                         "negative_volume_bars": 0,
                         "volume_units": "BTC base-asset units, as reported by Coinbase Exchange",
@@ -306,18 +307,18 @@ class TestSegmentedCryptoBacktestRunner(unittest.TestCase):
             self.assertEqual(loaded.index.tz, pd.Timestamp.now(tz="UTC").tz)
             self.assertEqual(loaded_manifest["github_run_id"], "test-run")
             self.assertEqual(loaded.attrs["coinbase_manifest_series"]["missing_bars"], 1)
-            self.assertEqual(loaded.attrs["volume_quality"], "available")
+            self.assertEqual(loaded.attrs["volume_quality"], "contains_zero_bars")
             self.assertIs(loaded.attrs["volume_column_present"], True)
-            self.assertEqual(loaded.attrs["volume_zero_count_before_normalization"], 0)
-            self.assertEqual(loaded.attrs["volume_positive_count_before_normalization"], 3)
+            self.assertEqual(loaded.attrs["volume_zero_count_before_normalization"], 1)
+            self.assertEqual(loaded.attrs["volume_positive_count_before_normalization"], 2)
             self.assertEqual(loaded.attrs["volume_invalid_count_before_normalization"], 0)
 
-            manifest["series"][0]["positive_volume_bars"] = 2
+            manifest["series"][0]["positive_volume_bars"] = 1
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "positive_volume_bars"):
                 load_coinbase_snapshot(csv_path, manifest_path, "BTC", "15m")
 
-            manifest["series"][0]["positive_volume_bars"] = 3
+            manifest["series"][0]["positive_volume_bars"] = 2
             manifest["series"][0]["volume_units"] = "quote currency units"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "volume_units"):
