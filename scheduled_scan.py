@@ -325,26 +325,56 @@ def _paper_replay_cursor(signal, paper_states):
     return min(cursors) if cursors else baseline
 
 
-def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
-    """Fail closed if the provider's oldest returned candle skips a cursor."""
-    first_bar = _first_available_bar_timestamp(current)
-    if first_bar is None:
-        return False
-    earliest_cursor = _paper_replay_cursor(signal, paper_states)
+def _bar_history_has_gap_after_cursor(current, asset, timeframe, cursor):
+    """Fail closed on gaps anywhere in the returned completed-bar sequence."""
+    bars = current.get("paper_bars")
+    if not isinstance(bars, list) or not bars:
+        # Legacy adapters may expose only the latest completed candle.
+        latest = current.get("data_timestamp")
+        if not latest:
+            return False
+        timestamps = [_parse_utc_cursor(latest, "paper data timestamp")]
+    else:
+        timestamps = [
+            _parse_utc_cursor(bar.get("timestamp"), "paper bar timestamp")
+            for bar in bars
+            if isinstance(bar, dict)
+        ]
+        if not timestamps:
+            latest = current.get("data_timestamp")
+            if not latest:
+                return False
+            timestamps = [_parse_utc_cursor(latest, "paper data timestamp")]
+
     try:
         expected = next_expected_completed_bar_timestamp(
-            signal.get("asset"), timeframe, earliest_cursor
+            asset, timeframe, cursor
         ).to_pydatetime()
+        for timestamp in sorted(set(timestamps)):
+            if timestamp <= cursor or timestamp < expected:
+                continue
+            if timestamp > expected:
+                return True
+            expected = next_expected_completed_bar_timestamp(
+                asset, timeframe, timestamp
+            ).to_pydatetime()
     except (TypeError, ValueError, OverflowError):
         return True
-    return first_bar > expected
+    return False
+
+
+def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
+    """Check every returned PAPER candle against the shared replay cursor."""
+    return _bar_history_has_gap_after_cursor(
+        current,
+        signal.get("asset"),
+        timeframe,
+        _paper_replay_cursor(signal, paper_states),
+    )
 
 
 def _lifecycle_replay_has_history_gap(signal, current, timeframe):
-    """Check lifecycle's own market-data cursor independently of PAPER."""
-    first_bar = _first_available_bar_timestamp(current)
-    if first_bar is None:
-        return False
+    """Check every returned lifecycle candle against its independent cursor."""
     baseline = _parse_utc_cursor(
         signal.get("data_timestamp") or signal.get("generated_at"),
         "signal data timestamp",
@@ -358,13 +388,9 @@ def _lifecycle_replay_has_history_gap(signal, current, timeframe):
                 "signal market-data cursor",
             ),
         )
-    try:
-        expected = next_expected_completed_bar_timestamp(
-            signal.get("asset"), timeframe, cursor
-        ).to_pydatetime()
-    except (TypeError, ValueError, OverflowError):
-        return True
-    return first_bar > expected
+    return _bar_history_has_gap_after_cursor(
+        current, signal.get("asset"), timeframe, cursor
+    )
 
 
 def run_scheduled_scan(timeframe: str) -> dict:
