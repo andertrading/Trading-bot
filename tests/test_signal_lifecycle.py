@@ -687,6 +687,58 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertIn("waiting_trade", loaded["signals"])
 
 
+    def test_upstash_prune_preserves_signals_with_active_isolated_paper_trades(self):
+        old = (NOW - timedelta(days=120)).isoformat()
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {
+                    "active-daily": {
+                        "signal_id": "active-daily",
+                        "status": "EXPIRED",
+                        "generated_at": old,
+                        "last_checked_at": old,
+                    },
+                    "active-lab": {
+                        "signal_id": "active-lab",
+                        "status": "INVALIDATED",
+                        "generated_at": old,
+                        "last_checked_at": old,
+                    },
+                    "unreferenced": {
+                        "signal_id": "unreferenced",
+                        "status": "EXPIRED",
+                        "generated_at": old,
+                        "last_checked_at": old,
+                    },
+                },
+                "paper_forward_1d": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {"active-daily": {"status": "OPEN"}},
+                },
+                "paper_forward_15m_verified": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {"active-lab": {"status": "WAITING"}},
+                },
+            })
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote),
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            removed = store.prune(now=NOW, retention_days=90)
+            loaded = store.load()
+
+        self.assertEqual(removed, 1)
+        self.assertIn("active-daily", loaded["signals"])
+        self.assertIn("active-lab", loaded["signals"])
+        self.assertNotIn("unreferenced", loaded["signals"])
+
     def test_upstash_state_write_rejects_oversized_request_before_post(self):
         def fake_get(url, **kwargs):
             return FakeResponse({"result": None})
@@ -778,6 +830,84 @@ class SignalLifecycleTests(unittest.TestCase):
         )
 
 
+
+    def test_upstash_updates_daily_ledgers_without_overwriting_intraday_or_legacy(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {"keep": {"signal_id": "keep"}},
+                "paper_forward": {"execution_mode": "PAPER_ONLY", "trades": {"legacy": {"status": "CLOSED"}}},
+                "paper_forward_verified": {"execution_mode": "PAPER_ONLY", "trades": {}},
+                "paper_forward_15m": {"execution_mode": "PAPER_ONLY", "trades": {"lab": {"status": "OPEN"}}},
+                "paper_forward_15m_verified": {"execution_mode": "PAPER_ONLY", "trades": {}},
+            })
+        }
+        writes = []
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote, writes=writes),
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            daily = {"execution_mode": "PAPER_ONLY", "trades": {"daily-new": {"status": "OPEN"}}}
+            daily_verified = {"execution_mode": "PAPER_ONLY", "trades": {"daily-verified": {"status": "CLOSED"}}}
+            store.update_paper_states(daily, daily_verified, timeframe="1d")
+
+        loaded = json.loads(remote["state"])
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(loaded["paper_forward_1d"], daily)
+        self.assertEqual(loaded["paper_forward_1d_verified"], daily_verified)
+        self.assertEqual(loaded["paper_forward_15m"]["trades"]["lab"]["status"], "OPEN")
+        self.assertIn("legacy", loaded["paper_forward"]["trades"])
+        self.assertIn("keep", loaded["signals"])
+
+    def test_upstash_updates_intraday_ledgers_without_overwriting_daily(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {},
+                "paper_forward_1d": {"execution_mode": "PAPER_ONLY", "trades": {"daily": {"status": "OPEN"}}},
+                "paper_forward_1d_verified": {"execution_mode": "PAPER_ONLY", "trades": {}},
+            })
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote),
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            lab = {"execution_mode": "PAPER_ONLY", "trades": {"lab-new": {"status": "WAITING"}}}
+            lab_verified = {"execution_mode": "PAPER_ONLY", "trades": {}}
+            store.update_paper_states(lab, lab_verified, timeframe="15m")
+
+        loaded = json.loads(remote["state"])
+        self.assertEqual(loaded["paper_forward_15m"], lab)
+        self.assertEqual(loaded["paper_forward_15m_verified"], lab_verified)
+        self.assertEqual(loaded["paper_forward_1d"]["trades"]["daily"]["status"], "OPEN")
+
+    def test_upstash_rejects_unsupported_paper_timeframe_before_write(self):
+        remote = {
+            "state": json.dumps({"schema_version": 1, "signals": {}})
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post"
+        ) as post:
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            ledger = {"execution_mode": "PAPER_ONLY", "trades": {}}
+            with self.assertRaisesRegex(ValueError, "timeframe"):
+                store.update_paper_states(ledger, ledger, timeframe="5m")
+
+        post.assert_not_called()
 
     def test_upstash_cas_retries_and_preserves_a_concurrent_writer(self):
         remote = {}
