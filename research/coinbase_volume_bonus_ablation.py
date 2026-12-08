@@ -31,15 +31,21 @@ def run_variant(data, asset, interval, volume_bonus_enabled):
     def scorer(*args, **kwargs):
         if volume_bonus_enabled:
             return original(*args, **kwargs)
-        # Preserve OHLCV and all indicators. Suppress only the provenance
-        # contract that authorizes the +10 relative-volume score bonus.
+
+        # The backtest evaluates many historical bars against the same
+        # indicator DataFrame. Do not copy that full DataFrame per bar:
+        # temporarily remove only the provenance keys that authorize the
+        # +10 bonus, call the original scorer, then restore attrs exactly.
         positional = list(args)
         frame = kwargs.get("data")
         if frame is None and positional:
             frame = positional[0]
-        if frame is not None:
-            clean = frame.copy()
-            clean.attrs = dict(getattr(frame, "attrs", {}))
+        if frame is None or not hasattr(frame, "attrs"):
+            return original(*args, **kwargs)
+
+        attrs = frame.attrs
+        original_attrs = dict(attrs)
+        try:
             for key in (
                 "volume_quality",
                 "volume_column_present",
@@ -47,12 +53,11 @@ def run_variant(data, asset, interval, volume_bonus_enabled):
                 "volume_positive_count_before_normalization",
                 "volume_zero_count_before_normalization",
             ):
-                clean.attrs.pop(key, None)
-            if "data" in kwargs:
-                kwargs["data"] = clean
-            elif positional:
-                positional[0] = clean
-        return original(*positional, **kwargs)
+                attrs.pop(key, None)
+            return original(*args, **kwargs)
+        finally:
+            attrs.clear()
+            attrs.update(original_attrs)
 
     backtest_v3.evaluate_signal_at = scorer
     try:
