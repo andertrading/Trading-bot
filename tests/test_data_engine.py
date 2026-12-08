@@ -3285,6 +3285,31 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
         download_yahoo.assert_called_once_with("AAPL", engine._asset_config("AAPL"), "1d")
         save_cache.assert_called_once()
 
+    @patch.dict(os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"})
+    @patch.object(engine, "_get_cached_data", return_value=None)
+    @patch.object(engine, "_save_cached_data")
+    @patch.object(engine, "_download_twelvedata")
+    @patch.object(engine, "_download_yahoo")
+    def test_opt_in_yahoo_fallback_does_not_override_crypto_daily_provider(
+        self, download_yahoo, download_twelvedata, save_cache, get_cache
+    ):
+        index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
+        frame = make_ohlcv(index)
+        download_twelvedata.return_value = frame
+
+        result = engine.download_data("BTC", "1d")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "twelvedata")
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+        download_twelvedata.assert_called_once_with(
+            "BTC", engine._asset_config("BTC"), "1d"
+        )
+        download_yahoo.assert_not_called()
+
     @patch.dict(os.environ, {}, clear=True)
     @patch.object(engine, "_get_cached_data", return_value=None)
     @patch.object(engine, "_save_cached_data")
