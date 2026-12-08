@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -59,7 +60,10 @@ def fake_upstash_eval(remote, writes=None, before_compare=None):
         if expected == "__TRADING_BOT_STATE_MISSING__":
             matches = current is None
         else:
-            matches = current == expected
+            matches = (
+                current is not None
+                and hashlib.sha1(current.encode("utf-8")).hexdigest() == expected
+            )
         if not matches:
             return FakeResponse({"result": 0})
         remote["state"] = command[5]
