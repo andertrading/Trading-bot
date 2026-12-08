@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - research/coinbase-walkforward-oos-2026-11-23
+      - research/per-asset-net-validation-20261208
   workflow_dispatch:
 
 permissions:
