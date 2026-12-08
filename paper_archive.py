@@ -224,3 +224,106 @@ def verify_reconciled_archive_bundle(
         raise ValueError("paper archive bundle manifest does not match the source ledger")
     verify_archive_manifest(bundle["manifest"], records)
     return True
+
+
+_ARCHIVED_SUMMARY_FIELDS = (
+    "signal_id",
+    "asset",
+    "timeframe",
+    "status",
+    "entry_fill_price",
+    "exit_fill_price",
+    "quantity",
+    "entry_timestamp",
+    "exit_timestamp",
+    "exit_reason",
+    "gross_pnl_usd",
+    "result_r",
+    "risk_budget_usd",
+    "risk_conversion_rate_to_usd",
+    "cost_mode",
+    "costs_usd",
+    "net_pnl_usd",
+    "result_r_net",
+)
+
+
+def compact_archived_trade(record: dict, manifest: dict) -> dict:
+    """Replace bulky signal/bar evidence with a compact, reconciliable summary."""
+    verify_archive_record(record)
+    if not isinstance(manifest, dict) or manifest.get("ledger") != record["ledger"]:
+        raise ValueError("archive manifest ledger does not match the trade")
+    manifest_id = manifest.get("manifest_id")
+    if (
+        not isinstance(manifest_id, str)
+        or len(manifest_id) != 64
+        or any(char not in "0123456789abcdef" for char in manifest_id)
+    ):
+        raise ValueError("archive manifest ID is invalid")
+
+    descriptor = {
+        "archive_id": record["archive_id"],
+        "signal_id": record["signal_id"],
+        "checksum_sha256": record["checksum_sha256"],
+    }
+    if descriptor not in manifest.get("records", []):
+        raise ValueError("archive manifest does not contain this trade")
+
+    trade = record["trade"]
+    summary = {
+        field: trade[field]
+        for field in _ARCHIVED_SUMMARY_FIELDS
+        if field in trade
+    }
+    summary.update({
+        "archived": True,
+        "archive_id": record["archive_id"],
+        "archive_checksum_sha256": record["checksum_sha256"],
+        "archive_manifest_id": manifest_id,
+    })
+    return summary
+
+
+def compact_reconciled_paper_state(
+    ledger_name: str, paper_state: dict, bundle: dict
+) -> dict:
+    """Purely compact closed trades after exact archive/source reconciliation.
+
+    The caller must durably store and read back the archive bundle before
+    persisting this returned state. This function performs no I/O or mutation
+    of the supplied paper_state.
+    """
+    verify_reconciled_archive_bundle(ledger_name, paper_state, bundle)
+    from paper_forward import (
+        paper_portfolio_snapshot,
+        paper_summary,
+    )
+
+    source_copy = json.loads(_canonical_bytes(paper_state).decode("utf-8"))
+    compacted = json.loads(_canonical_bytes(paper_state).decode("utf-8"))
+    manifest = bundle["manifest"]
+
+    for record in bundle["records"]:
+        signal_id = record["signal_id"]
+        compacted["trades"][signal_id] = compact_archived_trade(
+            record, manifest
+        )
+
+    # Re-run the production paper-engine validators and compare every public
+    # accounting/statistics projection. Any metric drift blocks compaction.
+    before_summary = paper_summary(source_copy)
+    after_summary = paper_summary(compacted)
+    if before_summary != after_summary:
+        raise ValueError("paper summary changed after archive compaction")
+
+    before_snapshot = paper_portfolio_snapshot(
+        source_copy,
+        expected_initial_capital_usd=source_copy["initial_capital_usd"],
+    )
+    after_snapshot = paper_portfolio_snapshot(
+        compacted,
+        expected_initial_capital_usd=compacted["initial_capital_usd"],
+    )
+    if before_snapshot != after_snapshot:
+        raise ValueError("paper portfolio snapshot changed after archive compaction")
+    return compacted
