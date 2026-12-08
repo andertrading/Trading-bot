@@ -500,7 +500,7 @@ class TestPortfolioBacktest(unittest.TestCase):
             capital_usd=1000.0,
             execution_costs={
                 "venue": "ETORO_REAL",
-                "stock_fee_per_side_usd": 301.0,
+                "stock_fee_per_side_usd": 501.0,
                 "crypto_rate_per_side": 0.01,
                 "spread_bps": 0,
             },
@@ -509,8 +509,8 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertEqual(result["trades"], [])
         self.assertEqual(summary["trades_accepted"], 0)
         self.assertEqual(summary["trades_rejected"], 1)
-        self.assertAlmostEqual(summary["gross_pnl_usd"], 10.0)
-        self.assertAlmostEqual(summary["gross_ending_equity_usd"], 1010.0)
+        self.assertAlmostEqual(summary["gross_pnl_usd"], 5.0)
+        self.assertAlmostEqual(summary["gross_ending_equity_usd"], 1005.0)
         self.assertAlmostEqual(
             summary["gross_pnl_on_net_accepted_trades_usd"], 0.0
         )
