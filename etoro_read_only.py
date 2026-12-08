@@ -1137,8 +1137,6 @@ class EtoroReadOnlyClient:
     ) -> EtoroResponse:
         # Internal allowlist is intentionally narrow; callers cannot supply URLs.
         allowed = {
-            ("GET", "/api/v1/trading/info/real/pnl"),
-            ("GET", "/api/v2/trading/info/instrument-breakdown"),
             ("GET", "/api/v2/market-data/rates"),
             ("GET", "/api/v1/market-data/instruments/rates"),
             ("GET", "/api/v1/market-data/search"),
@@ -1159,21 +1157,8 @@ class EtoroReadOnlyClient:
         )
         if (method, path) not in allowed and not is_candle_path:
             raise EtoroAPIError("Endpoint no permitido por el cliente de solo lectura")
-        if path == "/api/v2/trading/info/instrument-breakdown":
-            if (
-                method != "GET"
-                or isinstance(client_id, bool)
-                or not isinstance(client_id, int)
-                or client_id <= 0
-                or params != {
-                    "positionLevel": "Normal",
-                    "orderLevel": "Normal",
-                    "mirrorLevel": "None",
-                }
-            ):
-                raise EtoroAPIError("CID o parámetros inválidos para el desglose de posiciones")
-        elif client_id is not None:
-            raise EtoroAPIError("CID no permitido para este endpoint")
+        if client_id is not None:
+            raise EtoroAPIError("CID no permitido: los endpoints personales están deshabilitados")
         if path == "/api/v2/trading/info/costs":
             if method != "POST" or not isinstance(json_body, Mapping) or json_body.get("action") != "open":
                 raise EtoroAPIError("Solo se permite la estimación hipotética de apertura")
@@ -1362,27 +1347,22 @@ class EtoroReadOnlyClient:
         return normalize_instrument_eligibility(response, instrument_ids)
 
     def get_instrument_breakdown(self, client_id: int) -> EtoroResponse:
-        """Fetch the documented position-level breakdown for one client ID."""
-        if isinstance(client_id, bool) or not isinstance(client_id, int) or client_id <= 0:
-            raise ValueError("client_id debe ser un entero positivo")
-        return self._request(
-            "GET",
-            "/api/v2/trading/info/instrument-breakdown",
-            params={
-                "positionLevel": "Normal",
-                "orderLevel": "Normal",
-                "mirrorLevel": "None",
-            },
-            client_id=client_id,
+        """Personal position endpoints are disabled by Trading Bot 3.0 policy."""
+        raise EtoroAPIError(
+            "El acceso a posiciones personales de eToro está deshabilitado por política."
         )
 
     def get_account_pnl(self) -> EtoroResponse:
-        return self._request("GET", "/api/v1/trading/info/real/pnl")
+        """Personal account PnL endpoints are disabled by Trading Bot 3.0 policy."""
+        raise EtoroAPIError(
+            "El acceso a PnL y saldos personales de eToro está deshabilitado por política."
+        )
 
     def get_account_snapshot(self, account_currency: str) -> EtoroAccountSnapshot:
-        """Fetch and validate the snapshot using the bot-configured currency."""
-        response = self.get_account_pnl()
-        return normalize_account_snapshot(response.data, account_currency)
+        """Personal account snapshots are disabled by Trading Bot 3.0 policy."""
+        raise EtoroAPIError(
+            "Los snapshots de cuentas personales de eToro están deshabilitados por política."
+        )
 
     def get_realtime_quotes(
         self,
