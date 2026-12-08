@@ -33,6 +33,7 @@ TERMINAL_PAPER_TRADE_STATUSES = frozenset({
     "REJECTED_NO_LEVERAGE_CASH",
     "REJECTED_ENTRY_GAP_CONSUMED_RISK",
     "REJECTED_EXECUTION_RR",
+    "REJECTED_UNSUPPORTED_DIRECTION",
 })
 
 
@@ -99,6 +100,7 @@ def _validate_state(state: dict) -> None:
         "REJECTED_NO_LEVERAGE_CASH",
         "REJECTED_ENTRY_GAP_CONSUMED_RISK",
         "REJECTED_EXECUTION_RR",
+        "REJECTED_UNSUPPORTED_DIRECTION",
     }
     for signal_id, trade in state["trades"].items():
         if not isinstance(signal_id, str) or not signal_id.strip():
@@ -652,6 +654,17 @@ def process_signal_bar(
         trade = {"signal_id": signal_id, "asset": signal.get("asset"),
                  "timeframe": signal.get("timeframe"), "status": "WAITING"}
         state["trades"][signal_id] = trade
+
+    direction = str(signal.get("direction", "LONG")).upper()
+    if direction != "LONG":
+        if trade["status"] == "OPEN":
+            raise ValueError("PAPER simulator supports LONG positions only")
+        if trade["status"] == "WAITING":
+            trade.update({
+                "status": "REJECTED_UNSUPPORTED_DIRECTION",
+                "completed_at": timestamp.isoformat(),
+                "rejection_reason": "PAPER simulator supports LONG positions only",
+            })
 
     trade.setdefault("signal_evidence", {
         field: signal.get(field)
