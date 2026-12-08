@@ -35,7 +35,7 @@ def _validate_ledger_name(ledger_name: str) -> None:
 
 
 def build_archive_record(ledger_name: str, signal_id: str, trade: dict) -> dict:
-    """Build a stable archive envelope for one already-reconciled CLOSED trade."""
+    """Build a stable envelope for one CLOSED trade; hash detects corruption, not forgery."""
     _validate_ledger_name(ledger_name)
     if not isinstance(signal_id, str) or not signal_id.strip():
         raise ValueError("archive signal_id must be a non-empty string")
@@ -129,7 +129,7 @@ def build_archive_manifest(ledger_name: str, records: Iterable[dict]) -> dict:
 
 
 def verify_archive_manifest(manifest: dict, records: Iterable[dict]) -> bool:
-    """Verify manifest integrity and exact membership of the supplied records."""
+    """Verify manifest integrity and exact membership; the trusted source must anchor it."""
     if not isinstance(manifest, dict):
         raise ValueError("archive manifest must be an object")
     if set(manifest) != {
@@ -179,6 +179,28 @@ def build_reconciled_archive_bundle(ledger_name: str, paper_state: dict) -> dict
         closed_trades.append(trade)
 
     _validate_realized_ledger(paper_state, closed_trades)
+    from paper_forward import _timestamp
+
+    required_evidence = (
+        "entry_fill_price", "exit_fill_price", "quantity", "risk_budget_usd",
+        "gross_pnl_usd", "result_r", "entry_timestamp", "exit_timestamp",
+        "exit_reason", "signal_evidence", "entry_bar", "exit_bar",
+    )
+    for trade in closed_trades:
+        missing = [field for field in required_evidence if field not in trade]
+        if missing:
+            raise ValueError(
+                "closed paper trade is missing archival evidence: " + ", ".join(missing)
+            )
+        if not isinstance(trade.get("signal_evidence"), dict):
+            raise ValueError("closed paper trade signal_evidence must be an object")
+        if not isinstance(trade.get("entry_bar"), dict) or not isinstance(trade.get("exit_bar"), dict):
+            raise ValueError("closed paper trade entry/exit bar evidence must be objects")
+        if not isinstance(trade.get("exit_reason"), str) or not trade["exit_reason"].strip():
+            raise ValueError("closed paper trade exit_reason is invalid")
+        _timestamp(trade["entry_timestamp"], "closed_trade.entry_timestamp")
+        _timestamp(trade["exit_timestamp"], "closed_trade.exit_timestamp")
+
     records = [
         build_archive_record(ledger_name, trade["signal_id"], trade)
         for trade in closed_trades
