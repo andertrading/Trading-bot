@@ -866,5 +866,49 @@ class TestResearchNetPortfolioIntegration(unittest.TestCase):
         self.assertFalse(result["summary"]["net_performance_validated"])
 
 
+    def test_net_allocator_respects_requested_per_trade_sizing_cap(self):
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "1d",
+            "entry_time": "2026-01-01T00:00:00Z",
+            "exit_time": "2026-01-02T00:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "score": 85,
+            "result_R": 1.0,
+            "exit": 110.0,
+        }
+        costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 5,
+        }
+        low = bt.simulate_portfolio(
+            [trade], capital_usd=1000.0,
+            max_portfolio_risk_pct=0.03,
+            max_risk_per_trade_pct=0.0025,
+            execution_costs=costs,
+        )
+        high = bt.simulate_portfolio(
+            [trade], capital_usd=1000.0,
+            max_portfolio_risk_pct=0.03,
+            max_risk_per_trade_pct=0.005,
+            execution_costs=costs,
+        )
+        low_trade = low["trades"][0]
+        high_trade = high["trades"][0]
+        self.assertLessEqual(low_trade["allocated_risk_usd"], 2.5 + 1e-9)
+        self.assertLessEqual(high_trade["allocated_risk_usd"], 5.0 + 1e-9)
+        self.assertGreater(
+            high_trade["allocated_risk_usd"],
+            low_trade["allocated_risk_usd"],
+        )
+        self.assertTrue(low["summary"]["costs_included"])
+        self.assertTrue(high["summary"]["costs_included"])
+        self.assertFalse(low["summary"]["net_performance_validated"])
+        self.assertFalse(high["summary"]["net_performance_validated"])
+
+
 if __name__ == "__main__":
     unittest.main()
