@@ -395,6 +395,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
     verified_paper_bars_processed = 0
     paper_replay_gaps = 0
     lifecycle_replay_gaps = 0
+    replay_gap_assets = set()
 
     # Collect every signal/bar pair first. Replaying all bars for one signal
     # before moving to the next can let a later exit release capital for an
@@ -428,6 +429,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             timeframe,
         ):
             paper_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
             logger.error(
                 "PAPER REPLAY HELD | %s | provider history starts after the next expected candle",
                 signal_id,
@@ -586,6 +588,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
         )
         if lifecycle_history_gap:
             lifecycle_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
             logger.error(
                 "SIGNAL LIFECYCLE REPLAY HELD | %s | provider history starts after the next expected candle",
                 stored_signal.get("signal_id"),
@@ -673,6 +676,12 @@ def run_scheduled_scan(timeframe: str) -> dict:
             or candidate.get("data_valid") is not True
         ):
             continue
+        if str(candidate.get("asset", "")).upper() in replay_gap_assets:
+            logger.error(
+                "NEW SIGNAL HELD | %s | unresolved historical replay gap",
+                candidate.get("asset"),
+            )
+            continue
 
         expiry = signal_expiry_at(
             candidate["asset"],
@@ -721,6 +730,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
         "verified_paper_bars_processed": verified_paper_bars_processed,
         "paper_replay_gaps": paper_replay_gaps,
         "lifecycle_replay_gaps": lifecycle_replay_gaps,
+        "replay_gap_assets": sorted(replay_gap_assets),
         "paper_forward": paper_summary(paper_state),
         "paper_forward_verified": paper_summary(verified_paper_state),
         "alerts_enabled": alerts_enabled,
