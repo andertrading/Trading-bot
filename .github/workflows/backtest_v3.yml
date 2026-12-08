@@ -539,8 +539,8 @@ jobs:
 
           per_asset_net = data.get("strategy_research_per_asset_net_portfolio.csv")
           if per_asset_net is not None:
-              report.append("\\n### Validación neta aislada por activo (cada fila usa $1,000 virtuales independientes)\\n")
-              report.append("Cada activo se simula por separado; los resultados no son aditivos. El holdout final permanece bloqueado y las tarifas siguen siendo hipótesis no verificadas.\\n")
+              report.append("\n### Validación neta aislada por activo (cada fila usa $1,000 virtuales independientes)\n")
+              report.append("Cada activo se simula por separado; los resultados no son aditivos. El holdout final permanece bloqueado y las tarifas siguen siendo hipótesis no verificadas.\n")
               report.append(markdown_table(per_asset_net, 120))
 
           walkforward = data.get("strategy_research_walkforward.csv")
