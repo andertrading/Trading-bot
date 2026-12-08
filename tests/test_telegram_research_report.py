@@ -121,7 +121,8 @@ class TestTelegramResearchReport(unittest.TestCase):
 
     def test_strategy_validated_report_still_requires_manual_cost_checks(self):
         self.candidate["strategy_validated"] = True
-        report = Bot.build_telegram_messages(self.scan)[1]
+        with patch.object(Bot, "STRATEGY_VALIDATED", True):
+            report = Bot.build_telegram_messages(self.scan)[1]
         self.assertIn("SEÑAL TÉCNICA · DECISIÓN MANUAL", report)
         self.assertIn("CONFIRMA COSTES Y CONDICIONES", report)
         self.assertNotIn("NO OPERAR — ESTRATEGIA NO VALIDADA", report)

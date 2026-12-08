@@ -1040,6 +1040,79 @@ def _remove_incomplete_candle(df, interval, asset=None):
     return df
 
 
+def next_expected_completed_bar_timestamp(asset, interval, cursor):
+    """Return the next valid candle start after a persisted completed-bar cursor.
+
+    Exchange sessions are used for stocks/ETFs so weekends, holidays, early
+    closes and DST do not look like missing data. Unknown or invalid cursors
+    fail closed with ValueError.
+    """
+    if interval not in {"15m", "1d"}:
+        raise ValueError("unsupported candle interval")
+    timestamp = pd.Timestamp(cursor)
+    if pd.isna(timestamp) or timestamp.tzinfo is None:
+        raise ValueError("bar cursor must include a valid timezone")
+    timestamp = timestamp.tz_convert("UTC")
+
+    if _market_calendar_name(asset) == "24/7":
+        if interval == "15m":
+            return timestamp + pd.Timedelta(minutes=15)
+        return timestamp.normalize() + pd.Timedelta(days=1)
+
+    calendar = _exchange_calendar_for_asset(asset)
+    if calendar is None:
+        raise ValueError(f"exchange calendar unavailable for {asset}")
+
+    if interval == "1d":
+        session = pd.Timestamp(timestamp.date())
+        if not calendar.is_session(session):
+            raise ValueError("daily cursor does not identify an exchange session")
+        return calendar.next_session(session).tz_localize("UTC")
+
+    market_tz, _, _ = _session_for_asset(asset)
+    session = pd.Timestamp(timestamp.tz_convert(market_tz).date())
+    if not calendar.is_session(session):
+        raise ValueError("intraday cursor does not identify an exchange session")
+
+    session_open = calendar.session_open(session)
+    session_close = calendar.session_close(session)
+    if timestamp < session_open or timestamp >= session_close:
+        raise ValueError("intraday cursor is outside the exchange session")
+
+    next_bar = timestamp + pd.Timedelta(minutes=15)
+    if next_bar < session_close:
+        return next_bar
+    return calendar.session_open(calendar.next_session(session))
+
+
+def is_last_intraday_session_bar(asset, timestamp):
+    """Return True when a completed 15m equity/ETF bar is the session's last."""
+    if _market_calendar_name(asset) == "24/7":
+        return False
+    current = pd.Timestamp(timestamp)
+    if pd.isna(current) or current.tzinfo is None:
+        raise ValueError("intraday bar timestamp must include a valid timezone")
+    current = current.tz_convert("UTC")
+    calendar = _exchange_calendar_for_asset(asset)
+    if calendar is None:
+        raise ValueError(f"exchange calendar unavailable for {asset}")
+    market_tz, _, _ = _session_for_asset(asset)
+    session = pd.Timestamp(current.tz_convert(market_tz).date())
+    # Synthetic/legacy data can contain off-session timestamps. They are not
+    # session-end bars; the live data-quality gate rejects such candles.
+    if not calendar.is_session(session):
+        return False
+    session_open = calendar.session_open(session)
+    session_close = calendar.session_close(session)
+    if current < session_open or current >= session_close:
+        return False
+    next_bar = next_expected_completed_bar_timestamp(asset, "15m", current)
+    return (
+        current.tz_convert(market_tz).date()
+        != next_bar.tz_convert(market_tz).date()
+    )
+
+
 # ---------------------------------------------------------------------
 # DETECCION DE HUECOS INTRADIA
 # ---------------------------------------------------------------------

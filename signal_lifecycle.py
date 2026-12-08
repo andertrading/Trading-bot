@@ -12,12 +12,19 @@ import math
 import os
 import tempfile
 import threading
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from config import (
+    EXECUTION_RR_TOLERANCE,
+    MAX_HOLD_BARS_BY_TIMEFRAME,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
+)
 
 
 SCHEMA_VERSION = 1
@@ -52,6 +59,18 @@ def _policy_number(value: Any, field: str, *, maximum: float | None = None) -> f
     if maximum is not None and number > maximum:
         raise ValueError(f"{field} must be in (0, {maximum}]")
     return number
+
+
+def _positive_integer(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a positive integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a positive integer") from exc
+    if not math.isfinite(number) or number < 1 or not number.is_integer():
+        raise ValueError(f"{field} must be a positive integer")
+    return int(number)
 
 
 def make_signal_id(asset: str, timeframe: str, candle_timestamp: str,
@@ -118,13 +137,20 @@ def build_signal_record(result: dict, generated_at: datetime | str,
     risk_pct = abs(entry - stop) / entry * 100
     reward_pct = abs(target - entry) / entry * 100
     minimum_rr = _policy_number(
-        result.get("minimum_risk_reward", 2.0), "minimum_risk_reward"
+        result.get("minimum_risk_reward", MIN_EXECUTION_RR), "minimum_risk_reward"
     )
     minimum_remaining = _policy_number(
-        result.get("minimum_remaining_risk_fraction", 0.5),
+        result.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
+    timeframe = str(result.get("timeframe", ""))
+    if timeframe not in MAX_HOLD_BARS_BY_TIMEFRAME:
+        raise ValueError("signal timeframe is unsupported for PAPER holding policy")
+    raw_max_hold_bars = result.get("max_hold_bars")
+    if raw_max_hold_bars is None:
+        raw_max_hold_bars = MAX_HOLD_BARS_BY_TIMEFRAME[timeframe]
+    max_hold_bars = _positive_integer(raw_max_hold_bars, "max_hold_bars")
 
     signal_bar_fields = {
         "open": result.get("last_open"),
@@ -174,6 +200,7 @@ def build_signal_record(result: dict, generated_at: datetime | str,
             )
         ).isoformat(),
         "validity_minutes": effective_validity_minutes,
+        "max_hold_bars": max_hold_bars,
         "minimum_risk_reward": minimum_rr,
         "minimum_remaining_risk_fraction": minimum_remaining,
         "data_timestamp": _as_utc(candle_timestamp).isoformat(),
@@ -224,10 +251,10 @@ def _entry_zone_is_valid(signal: dict, price: float) -> bool:
     stop = _positive_number(signal.get("stop"), "stop")
     target = _positive_number(signal.get("target"), "target")
     minimum_rr = _policy_number(
-        signal.get("minimum_risk_reward", 2.0), "minimum_risk_reward"
+        signal.get("minimum_risk_reward", MIN_EXECUTION_RR), "minimum_risk_reward"
     )
     minimum_remaining = _policy_number(
-        signal.get("minimum_remaining_risk_fraction", 0.5),
+        signal.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
@@ -251,7 +278,7 @@ def _entry_zone_is_valid(signal: dict, price: float) -> bool:
 
     return (
         remaining_fraction + 1e-9 >= minimum_remaining
-        and current_rr + 1e-6 >= minimum_rr
+        and current_rr + EXECUTION_RR_TOLERANCE >= minimum_rr
     )
 
 
@@ -263,15 +290,71 @@ def advance_signal(
     latest_high: float | None = None,
     latest_low: float | None = None,
     latest_data_timestamp: datetime | str | None = None,
+    completed_bars: list[dict] | None = None,
 ) -> tuple[dict, str | None]:
     """
     Advance entry validity and market-level monitoring independently.
 
     An expired/invalidated entry remains monitored for stop/target touches,
-    because the bot cannot know whether the user entered manually.
+    because the bot cannot know whether the user entered manually. When a
+    provider returns several newly completed bars after a delay, replay them
+    chronologically so intermediate stop/target touches are not lost.
     """
     if not isinstance(signal, dict):
         return {}, None
+
+    if completed_bars is not None:
+        if not isinstance(completed_bars, list):
+            raise ValueError("completed_bars must be a list")
+        scan_time = _as_utc(now)
+        replay_cursor_values = [
+            signal.get("data_timestamp"),
+            signal.get("last_market_data_timestamp"),
+        ]
+        replay_cursor_values = [value for value in replay_cursor_values if value]
+        replay_cursor = (
+            max(_as_utc(value) for value in replay_cursor_values)
+            if replay_cursor_values else None
+        )
+        ordered_bars = []
+        for bar in completed_bars:
+            if not isinstance(bar, dict):
+                raise ValueError("completed market bar must be a dictionary")
+            bar_time = _as_utc(bar.get("timestamp"))
+            # Never process a bar whose timestamp is ahead of the scan clock.
+            if bar_time > scan_time:
+                continue
+            if replay_cursor is not None and bar_time <= replay_cursor:
+                continue
+            ordered_bars.append((bar_time, bar))
+        ordered_bars.sort(key=lambda item: item[0])
+        replayed = dict(signal)
+        for index, (bar_time, bar) in enumerate(ordered_bars):
+            is_latest_bar = index == len(ordered_bars) - 1
+            replayed, replay_event = advance_signal(
+                replayed,
+                scan_time if is_latest_bar else bar_time,
+                latest_price=bar.get("close"),
+                conditions_valid=(
+                    conditions_valid if is_latest_bar else True
+                ),
+                latest_high=bar.get("high"),
+                latest_low=bar.get("low"),
+                latest_data_timestamp=bar_time,
+            )
+            # Preserve event order across scheduler runs. Once an event is
+            # emitted, persist its cursor and let the next run replay later bars.
+            if replay_event:
+                return replayed, replay_event
+        return advance_signal(
+            replayed,
+            scan_time,
+            latest_price=latest_price,
+            conditions_valid=conditions_valid,
+            latest_high=latest_high,
+            latest_low=latest_low,
+            latest_data_timestamp=latest_data_timestamp,
+        )
 
     updated = dict(signal)
     current = _as_utc(now)
@@ -511,20 +594,63 @@ class SignalStateStore:
 
 
 class UpstashSignalStateStore:
-    """Persistent signal store backed by the Upstash Redis REST API.
+    """Persistent signal store with atomic compare-and-set writes.
 
-    The scheduler must serialize writers (the GitHub Actions workflow does so
-    with a concurrency group). Render Free local files are not durable storage.
+    The scheduler still serializes its own runs, but every mutation also uses
+    Redis-side EVAL compare-and-set so another process cannot silently overwrite
+    a state change made after this process read the previous value.
+    Render Free local files are not durable storage.
     """
 
-    def __init__(self, url: str, token: str, key: str = "tradingbot:signals:v1",
-                 timeout: int = 10):
-        if not url or not token:
-            raise ValueError("Upstash REST URL and token are required")
+    _MISSING_VALUE = "__TRADING_BOT_STATE_MISSING__"
+    _NO_WRITE = object()
+    _MAX_CAS_ATTEMPTS = 5
+    _MAX_REQUEST_BYTES = 10_000_000
+    _CAS_SCRIPT = (
+        "local current = redis.call('GET', KEYS[1]); "
+        "local expected = ARGV[1]; "
+        "if expected == '" + _MISSING_VALUE + "' then "
+        "if current then return 0 end; "
+        "else if (not current) or redis.sha1hex(current) ~= expected then return 0 end; end; "
+        "redis.call('SET', KEYS[1], ARGV[2]); return 1"
+    )
+
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        key: str = "tradingbot:signals:v1",
+        timeout: int = 10,
+        max_request_bytes: int = 8_000_000,
+    ):
+        if (
+            not isinstance(url, str) or not url.strip()
+            or urlparse(url).scheme != "https"
+            or not urlparse(url).netloc
+            or not isinstance(token, str) or not token.strip()
+        ):
+            raise ValueError("Upstash HTTPS REST URL and token are required")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Upstash signal-state key is required")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or timeout <= 0
+        ):
+            raise ValueError("Upstash timeout must be a positive number")
         self.url = url.rstrip("/")
         self.token = token
+        if (
+            isinstance(max_request_bytes, bool)
+            or not isinstance(max_request_bytes, int)
+            or max_request_bytes <= 0
+            or max_request_bytes > self._MAX_REQUEST_BYTES
+        ):
+            raise ValueError("Upstash state request byte limit must be between 1 and 10 MB")
         self.key = key
         self.timeout = timeout
+        self.max_request_bytes = max_request_bytes
         self._lock = threading.RLock()
         self._headers = {
             "Authorization": f"Bearer {self.token}",
@@ -540,64 +666,157 @@ class UpstashSignalStateStore:
         payload = response.json()
         if not isinstance(payload, dict) or "error" in payload:
             raise RuntimeError("Upstash GET command failed")
-        return payload.get("result")
+        raw = payload.get("result")
+        if raw is not None and not isinstance(raw, str):
+            raise ValueError("Upstash signal state must be stored as a JSON string")
+        return raw
 
-    def _set_raw(self, value: str) -> None:
-        endpoint = f"{self.url}/set/{quote(self.key, safe=':')}"
+
+    def measure_state_write_budget(self) -> dict:
+        """Read-only estimate of the current state's next CAS request size."""
+        raw = self._get_raw()
+        current_value = (
+            raw if raw is not None else json.dumps(
+                {"schema_version": SCHEMA_VERSION, "signals": {}},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+        expected = (
+            self._MISSING_VALUE
+            if raw is None
+            else hashlib.sha1(raw.encode("utf-8")).hexdigest()
+        )
+        command = [
+            "EVAL",
+            self._CAS_SCRIPT,
+            1,
+            self.key,
+            expected,
+            current_value,
+        ]
+        request_bytes = len(
+            json.dumps(
+                command, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        )
+        state_bytes = 0 if raw is None else len(raw.encode("utf-8"))
+        utilization = request_bytes / self.max_request_bytes
+        if request_bytes > self.max_request_bytes:
+            status = "OVER_LIMIT"
+        elif utilization >= 0.8:
+            status = "NEAR_LIMIT"
+        else:
+            status = "OK"
+        return {
+            "status": status,
+            "state_exists": raw is not None,
+            "state_bytes": state_bytes,
+            "estimated_cas_request_bytes": request_bytes,
+            "max_request_bytes": self.max_request_bytes,
+            "request_limit_utilization_pct": round(utilization * 100, 2),
+            "note": "Estimate uses the current stored value; the next mutation may be larger.",
+        }
+
+    def _decode_payload(self, raw) -> dict:
+        if raw is None:
+            return {"schema_version": SCHEMA_VERSION, "signals": {}}
+        try:
+            payload = json.loads(raw)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Upstash signal state contains invalid JSON") from exc
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != SCHEMA_VERSION
+            or not isinstance(payload.get("signals"), dict)
+        ):
+            raise ValueError("Upstash signal state schema is invalid")
+        return payload
+
+    def _compare_and_set_raw(self, expected_raw: str | None, value: str) -> bool:
+        """Atomically replace the state only if its raw value is unchanged."""
+        expected = (
+            self._MISSING_VALUE
+            if expected_raw is None
+            else hashlib.sha1(expected_raw.encode("utf-8")).hexdigest()
+        )
+        command = [
+            "EVAL", self._CAS_SCRIPT, 1, self.key, expected, value,
+        ]
+        body = json.dumps(
+            command, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        if len(body) > self.max_request_bytes:
+            raise ValueError(
+                "Upstash state write exceeds the configured request byte limit"
+            )
         response = requests.post(
-            endpoint,
-            data=value.encode("utf-8"),
+            self.url,
+            data=body,
             headers=self._headers,
             timeout=self.timeout,
         )
         response.raise_for_status()
         payload = response.json()
-        if not isinstance(payload, dict) or payload.get("result") != "OK":
-            raise RuntimeError("Upstash SET command failed")
+        if not isinstance(payload, dict) or "error" in payload:
+            raise RuntimeError("Upstash atomic compare-and-set failed")
+        result = payload.get("result")
+        if type(result) is int and result == 1:
+            return True
+        if type(result) is int and result == 0:
+            return False
+        raise RuntimeError("Upstash compare-and-set returned an invalid result")
+
+    def _mutate_payload(self, mutator):
+        """Apply a mutation with bounded retries when another writer wins."""
+        with self._lock:
+            for _ in range(self._MAX_CAS_ATTEMPTS):
+                raw = self._get_raw()
+                payload = self._decode_payload(raw)
+                outcome = mutator(payload)
+                if outcome is self._NO_WRITE:
+                    return outcome
+                encoded = json.dumps(
+                    payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+                )
+                if self._compare_and_set_raw(raw, encoded):
+                    return outcome
+            raise RuntimeError(
+                "Upstash signal state changed repeatedly; retry the operation later"
+            )
 
     def load(self) -> dict:
         with self._lock:
-            raw = self._get_raw()
-            if raw is None:
-                return {"schema_version": SCHEMA_VERSION, "signals": {}}
-            try:
-                payload = json.loads(raw) if isinstance(raw, str) else raw
-            except (TypeError, json.JSONDecodeError) as exc:
-                raise ValueError("Upstash signal state contains invalid JSON") from exc
-            if (
-                not isinstance(payload, dict)
-                or payload.get("schema_version") != SCHEMA_VERSION
-                or not isinstance(payload.get("signals"), dict)
-            ):
-                raise ValueError("Upstash signal state schema is invalid")
-            return payload
+            return self._decode_payload(self._get_raw())
 
     def upsert(self, signal: dict) -> bool:
         signal_id = signal.get("signal_id") if isinstance(signal, dict) else None
         if not signal_id:
             raise ValueError("signal must contain signal_id")
-        with self._lock:
-            payload = self.load()
+        detached_signal = dict(signal)
+
+        def mutate(payload):
             if signal_id in payload["signals"]:
-                return False
-            payload["signals"][signal_id] = dict(signal)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+                return self._NO_WRITE
+            payload["signals"][signal_id] = detached_signal
             return True
+
+        result = self._mutate_payload(mutate)
+        return False if result is self._NO_WRITE else result
 
     def update(self, signal: dict) -> None:
         signal_id = signal.get("signal_id") if isinstance(signal, dict) else None
         if not signal_id:
             raise ValueError("signal must contain signal_id")
-        with self._lock:
-            payload = self.load()
+        detached_signal = dict(signal)
+
+        def mutate(payload):
             if signal_id not in payload["signals"]:
                 raise KeyError(signal_id)
-            payload["signals"][signal_id] = dict(signal)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+            payload["signals"][signal_id] = detached_signal
+            return None
+
+        self._mutate_payload(mutate)
 
     def update_paper_state(
         self,
@@ -605,21 +824,63 @@ class UpstashSignalStateStore:
         *,
         ledger_key: str = "paper_forward",
     ) -> None:
-        """Persist one isolated PAPER_ONLY ledger without overwriting another."""
-        if ledger_key not in {"paper_forward", "paper_forward_verified"}:
+        """Persist one isolated PAPER_ONLY ledger with compare-and-set."""
+        if ledger_key not in {
+            "paper_forward", "paper_forward_verified",
+            "paper_forward_1d", "paper_forward_1d_verified",
+            "paper_forward_15m", "paper_forward_15m_verified",
+        }:
             raise ValueError("unsupported paper ledger key")
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
             raise ValueError("paper_state must be an isolated PAPER_ONLY state")
-        with self._lock:
-            payload = self.load()
-            payload[ledger_key] = dict(paper_state)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+        detached_state = dict(paper_state)
+
+        def mutate(payload):
+            payload[ledger_key] = detached_state
+            return None
+
+        self._mutate_payload(mutate)
+
+    def update_paper_states(
+        self,
+        paper_state: dict,
+        verified_paper_state: dict,
+        *,
+        timeframe: str | None = None,
+    ) -> None:
+        """Persist one isolated timeframe pair in a single CAS replacement.
+
+        Omitting timeframe retains the legacy key pair for backwards compatibility.
+        Scheduled scans must always pass an explicit timeframe.
+        """
+        for label, value in (
+            ("paper_state", paper_state),
+            ("verified_paper_state", verified_paper_state),
+        ):
+            if not isinstance(value, dict) or value.get("execution_mode") != "PAPER_ONLY":
+                raise ValueError(f"{label} must be an isolated PAPER_ONLY state")
+        detached_paper = dict(paper_state)
+        detached_verified = dict(verified_paper_state)
+
+        if timeframe is None:
+            paper_key, verified_key = "paper_forward", "paper_forward_verified"
+        elif timeframe == "1d":
+            paper_key, verified_key = "paper_forward_1d", "paper_forward_1d_verified"
+        elif timeframe == "15m":
+            paper_key, verified_key = "paper_forward_15m", "paper_forward_15m_verified"
+        else:
+            raise ValueError("unsupported PAPER ledger timeframe")
+
+        def mutate(payload):
+            payload[paper_key] = detached_paper
+            payload[verified_key] = detached_verified
+            return None
+
+        self._mutate_payload(mutate)
 
     def prune(self, now=None, retention_days: int = 90,
               max_terminal_records: int = 10000) -> int:
-        """Bound state growth while preserving pending signals and undelivered events."""
+        """Bound state growth without dropping active trades or pending alerts."""
         if isinstance(retention_days, bool) or retention_days <= 0:
             raise ValueError("retention_days must be positive")
         if isinstance(max_terminal_records, bool) or max_terminal_records <= 0:
@@ -628,17 +889,36 @@ class UpstashSignalStateStore:
         current = _as_utc(now or datetime.now(timezone.utc))
         cutoff = current - timedelta(days=retention_days)
 
-        with self._lock:
-            payload = self.load()
+        def mutate(payload):
             signals = payload["signals"]
             removed = 0
             terminal = []
+            active_paper_signal_ids = set()
+            for ledger_key in (
+                "paper_forward", "paper_forward_verified",
+                "paper_forward_1d", "paper_forward_1d_verified",
+                "paper_forward_15m", "paper_forward_15m_verified",
+            ):
+                ledger = payload.get(ledger_key)
+                if ledger is None:
+                    continue
+                if not isinstance(ledger, dict) or not isinstance(
+                    ledger.get("trades"), dict
+                ):
+                    raise ValueError(f"{ledger_key} paper ledger is invalid")
+                for signal_id, trade in ledger["trades"].items():
+                    if not isinstance(trade, dict):
+                        raise ValueError(
+                            f"{ledger_key} trade {signal_id} is invalid"
+                        )
+                    if trade.get("status") in {"WAITING", "OPEN"}:
+                        active_paper_signal_ids.add(signal_id)
 
             for signal_id, signal in list(signals.items()):
                 if signal.get("status") not in TERMINAL_STATUSES:
                     continue
-                # An undelivered lifecycle alert is still operationally
-                # important. Keep it until Telegram delivery succeeds.
+                if signal_id in active_paper_signal_ids:
+                    continue
                 if (
                     signal.get("pending_notification_event")
                     or signal.get("pending_notification_events")
@@ -661,8 +941,7 @@ class UpstashSignalStateStore:
                     del signals[signal_id]
                     removed += 1
 
-            if removed:
-                self._set_raw(json.dumps(
-                    payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-                ))
-            return removed
+            return self._NO_WRITE if removed == 0 else removed
+
+        result = self._mutate_payload(mutate)
+        return 0 if result is self._NO_WRITE else result

@@ -36,6 +36,28 @@ class TestBotValidation(unittest.TestCase):
         self.assertFalse(result["tradable"])
         self.assertTrue(result["validation_reasons"])
 
+    def test_active_asset_universe_is_usd_only(self):
+        self.assertTrue(Bot.ASSETS)
+        self.assertEqual(
+            {str(config.get("currency", "")).upper() for config in Bot.ASSETS.values()},
+            {"USD"},
+        )
+
+    def test_strategy_validation_label_comes_only_from_global_gate(self):
+        candidate = {**self.candidate, "strategy_validated": True}
+        with patch.object(Bot, "STRATEGY_VALIDATED", False):
+            unvalidated = Bot.apply_validation_gate(
+                candidate, {"status": "UNKNOWN"}
+            )
+        self.assertFalse(unvalidated["strategy_validated"])
+
+        candidate["strategy_validated"] = False
+        with patch.object(Bot, "STRATEGY_VALIDATED", True):
+            validated = Bot.apply_validation_gate(
+                candidate, {"status": "UNKNOWN"}
+            )
+        self.assertTrue(validated["strategy_validated"])
+
     def test_candidate_is_blocked_with_invalid_portfolio(self):
         result = Bot.apply_validation_gate(
             self.candidate,
@@ -715,12 +737,13 @@ class TestBotValidation(unittest.TestCase):
                 "complete": False,
                 "unpriced_costs": ["live_market_bid_ask_spread_missing"],
             },
-        ):
+        ), patch.object(Bot, "STRATEGY_VALIDATED", True):
             messages = Bot.build_telegram_messages(scan)
 
         self.assertEqual(len(messages), 2)
         self.assertIn("SEÑAL TÉCNICA", messages[1])
         self.assertIn("CONFIRMA COSTES", messages[1])
+        self.assertIn("Probabilidad histórica: <b>NO VALIDADA</b>", messages[1])
 
 
 

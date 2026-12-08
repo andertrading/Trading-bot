@@ -16,6 +16,10 @@ from config import (
     INITIAL_CAPITAL_USD,
     ETORO_EXECUTION_TYPES,
     ETORO_MARKET_SPREAD_BPS,
+    EXECUTION_RR_TOLERANCE,
+    MAX_HOLD_BARS_BY_TIMEFRAME,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
 )
 from data_engine import (
     _is_trading_day,
@@ -39,8 +43,8 @@ from transaction_costs import (
 VERSION = "3.19"
 
 PERIODS = {
-    "15m": {"period": "60d", "max_bars": 32},
-    "1d": {"period": "2y", "max_bars": 60},
+    "15m": {"period": "60d", "max_bars": MAX_HOLD_BARS_BY_TIMEFRAME["15m"]},
+    "1d": {"period": "2y", "max_bars": MAX_HOLD_BARS_BY_TIMEFRAME["1d"]},
 }
 
 MIN_BARS = 220
@@ -64,12 +68,7 @@ def _parse_daily_lookback_days():
 
 BACKTEST_DAILY_LOOKBACK_DAYS = _parse_daily_lookback_days()
 
-MIN_EXECUTION_RR = 2.0
-RR_TOLERANCE = 1e-6
-
-# Evita ejecutar una entrada cuyo gap haya consumido más de la mitad
-# de la distancia de riesgo prevista entre la referencia y el stop.
-MIN_REMAINING_RISK_FRACTION = 0.5
+RR_TOLERANCE = EXECUTION_RR_TOLERANCE
 
 # ---------------------------------------------------------
 # REPRODUCIBILIDAD
@@ -2264,6 +2263,7 @@ def calculate_metrics(trades):
             return _empty_metrics()
 
     valid_trades = []
+    valid_trade_records = []
 
     for trade in records:
         if not isinstance(trade, dict):
@@ -2287,6 +2287,7 @@ def calculate_metrics(trades):
             continue
 
         valid_trades.append((result, duration))
+        valid_trade_records.append(trade)
 
     if not valid_trades:
         return _empty_metrics()
@@ -2315,7 +2316,7 @@ def calculate_metrics(trades):
 
     verified_results = [
         float(trade["verified_result_R"])
-        for trade in records
+        for trade in valid_trade_records
         if (
             isinstance(trade, dict)
             and trade.get("costs_complete") is True
@@ -2349,7 +2350,7 @@ def calculate_metrics(trades):
         "known_fee_adjusted_total_R": round(
             sum(
                 float(trade["result_R_after_known_fees"])
-                for trade in records
+                for trade in valid_trade_records
                 if isinstance(trade, dict)
                 and _is_finite_metric(trade.get("result_R_after_known_fees"))
             ),
@@ -2368,7 +2369,7 @@ def calculate_metrics(trades):
             round(
                 np.mean([
                     float(trade["result_R_after_known_fees"])
-                    for trade in records
+                    for trade in valid_trade_records
                     if isinstance(trade, dict)
                     and _is_finite_metric(trade.get("result_R_after_known_fees"))
                 ]),
@@ -2377,16 +2378,16 @@ def calculate_metrics(trades):
             if any(
                 isinstance(trade, dict)
                 and _is_finite_metric(trade.get("result_R_after_known_fees"))
-                for trade in records
+                for trade in valid_trade_records
             )
             else 0
         ),
         "trades_with_complete_costs": sum(
-            1 for trade in records
+            1 for trade in valid_trade_records
             if isinstance(trade, dict) and trade.get("costs_complete") is True
         ),
         "trades_with_unpriced_costs": sum(
-            1 for trade in records
+            1 for trade in valid_trade_records
             if isinstance(trade, dict) and trade.get("costs_complete") is False
         ),
     }

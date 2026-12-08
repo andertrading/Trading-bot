@@ -9,6 +9,22 @@ on:
   pull_request:
     branches:
       - main
+      - fix/paper-terminal-bar-state-compaction-20261208
+      - fix/paper-ledger-drawdown-compaction-20261208
+      - research/paper-archive-envelope-ci2-20261208
+      - fix/upstash-paper-state-cas-ci-20261208
+      - feat/paper-archive-compact-ledger-20261208
+      - feat/paper-archive-upstash-staging-20261208
+      - feat/paper-archive-incremental-segments-20261208
+      - feat/paper-archive-atomic-finalize-20261208
+      - feat/paper-archive-chain-audit-20261208
+      - fix/upstash-state-request-size-guard-20261208
+      - fix/paper-archive-input-validation-20261208
+      - feat/upstash-storage-budget-diagnostics-20261208
+      - feat/upstash-byte-bounded-archive-planner-20261208
+      - fix/paper-global-replay-gap-hold-ci-20261208
+      - feat/isolated-paper-ledgers-1d-15m-20261208
+      - release/paper-ledger-safe-integration-20261208
 
   workflow_dispatch:
 

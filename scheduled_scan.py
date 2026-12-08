@@ -13,7 +13,10 @@ from datetime import datetime, timezone
 
 import Bot
 from config import SIGNAL_ALERTS_ENABLED, STRATEGY_VALIDATED
-from data_engine import signal_expiry_at
+from data_engine import (
+    signal_expiry_at,
+    next_expected_completed_bar_timestamp,
+)
 from signal_lifecycle import (
     UpstashSignalStateStore,
     advance_signal,
@@ -24,6 +27,10 @@ from paper_forward import (
     paper_summary,
     paper_portfolio_snapshot,
     process_signal_bar,
+    new_bar_admission_context,
+    prune_terminal_processed_bars,
+    discard_equity_history_cache,
+    TERMINAL_PAPER_TRADE_STATUSES,
 )
 
 
@@ -32,6 +39,32 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
+
+# The daily book is operational reference; 15m is a separate research-only book.
+PAPER_LEDGER_KEYS_BY_TIMEFRAME = {
+    "1d": ("paper_forward_1d", "paper_forward_1d_verified"),
+    "15m": ("paper_forward_15m", "paper_forward_15m_verified"),
+}
+LEGACY_SHARED_PAPER_LEDGER_KEYS = (
+    "paper_forward",
+    "paper_forward_verified",
+)
+
+
+def _legacy_shared_paper_has_history(state: dict) -> bool:
+    """Refuse to split any non-pristine legacy book without verified migration."""
+    for ledger_key in LEGACY_SHARED_PAPER_LEDGER_KEYS:
+        ledger = state.get(ledger_key)
+        if ledger is None:
+            continue
+        if not isinstance(ledger, dict):
+            return True
+        # Compare the complete object, not just known accounting fields. This
+        # also catches older caches, changed peak equity, unknown metadata and
+        # archive references that a narrower field-by-field check could miss.
+        if ledger != new_paper_state(Bot.INITIAL_CAPITAL_USD):
+            return True
+    return False
 
 
 def _send_signal_report(scan_result: dict, candidate: dict, signal: dict) -> bool:
@@ -240,12 +273,155 @@ def _retry_pending_notifications(store, state: dict, timeframe: str, alerts_enab
     return state
 
 
+def _parse_utc_cursor(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a timezone-aware timestamp")
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _first_available_bar_timestamp(current):
+    bars = current.get("paper_bars")
+    if not isinstance(bars, list) or not bars:
+        # Legacy adapters may expose only the latest completed candle. Use
+        # that timestamp for the same gap check rather than treating an empty
+        # history as proof that no gap exists.
+        fallback = current.get("data_timestamp")
+        return (
+            _parse_utc_cursor(fallback, "paper data timestamp")
+            if fallback else None
+        )
+    timestamps = [
+        _parse_utc_cursor(bar.get("timestamp"), "paper bar timestamp")
+        for bar in bars
+        if isinstance(bar, dict)
+    ]
+    return min(timestamps) if timestamps else None
+
+
+def _paper_replay_cursor(signal, paper_states):
+    """Return the earliest effective cursor across both isolated PAPER ledgers."""
+    signal_id = str(signal.get("signal_id") or "")
+    baseline = _parse_utc_cursor(
+        signal.get("data_timestamp") or signal.get("generated_at"),
+        "signal data timestamp",
+    )
+    # The signal's original candle is only the fallback when either
+    # isolated ledger has never recorded progress. Once both ledgers have
+    # cursors, compare the provider's history against the slower ledger;
+    # keeping the original baseline in the minimum would report a permanent
+    # false gap after both ledgers had already advanced.
+    cursors = []
+    for paper_state in paper_states:
+        processed = paper_state.get("processed_bars", {}).get(signal_id)
+        if not processed:
+            return baseline
+        cursors.append(max(
+            baseline,
+            _parse_utc_cursor(processed, "paper processed-bar cursor"),
+        ))
+    return min(cursors) if cursors else baseline
+
+
+def _bar_history_has_gap_after_cursor(current, asset, timeframe, cursor):
+    """Fail closed on gaps anywhere in the returned completed-bar sequence."""
+    bars = current.get("paper_bars")
+    if not isinstance(bars, list) or not bars:
+        # Legacy adapters may expose only the latest completed candle.
+        latest = current.get("data_timestamp")
+        if not latest:
+            return False
+        timestamps = [_parse_utc_cursor(latest, "paper data timestamp")]
+    else:
+        timestamps = [
+            _parse_utc_cursor(bar.get("timestamp"), "paper bar timestamp")
+            for bar in bars
+            if isinstance(bar, dict)
+        ]
+        if not timestamps:
+            latest = current.get("data_timestamp")
+            if not latest:
+                return False
+            timestamps = [_parse_utc_cursor(latest, "paper data timestamp")]
+
+    try:
+        ordered_timestamps = sorted(set(timestamps))
+        expected = next_expected_completed_bar_timestamp(
+            asset, timeframe, cursor
+        ).to_pydatetime()
+        for timestamp in ordered_timestamps:
+            if timestamp <= cursor or timestamp < expected:
+                continue
+            if timestamp > expected:
+                return True
+            expected = next_expected_completed_bar_timestamp(
+                asset, timeframe, timestamp
+            ).to_pydatetime()
+
+        # data_timestamp is the provider's newest completed candle. If it is
+        # newer than the final serialized bar, the returned replay history is
+        # truncated at the tail; if it is older, the payload is inconsistent.
+        reported_latest = current.get("data_timestamp")
+        if reported_latest and isinstance(bars, list) and bars:
+            reported_latest = _parse_utc_cursor(
+                reported_latest, "paper data timestamp"
+            )
+            final_bar = ordered_timestamps[-1]
+            if reported_latest < final_bar:
+                return True
+            if reported_latest > final_bar:
+                expected_after_final = next_expected_completed_bar_timestamp(
+                    asset, timeframe, final_bar
+                ).to_pydatetime()
+                if reported_latest >= expected_after_final:
+                    return True
+    except (TypeError, ValueError, OverflowError):
+        return True
+    return False
+
+
+def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
+    """Check every returned PAPER candle against the shared replay cursor."""
+    return _bar_history_has_gap_after_cursor(
+        current,
+        signal.get("asset"),
+        timeframe,
+        _paper_replay_cursor(signal, paper_states),
+    )
+
+
+def _lifecycle_replay_has_history_gap(signal, current, timeframe):
+    """Check every returned lifecycle candle against its independent cursor."""
+    baseline = _parse_utc_cursor(
+        signal.get("data_timestamp") or signal.get("generated_at"),
+        "signal data timestamp",
+    )
+    cursor = baseline
+    if signal.get("last_market_data_timestamp"):
+        cursor = max(
+            cursor,
+            _parse_utc_cursor(
+                signal["last_market_data_timestamp"],
+                "signal market-data cursor",
+            ),
+        )
+    return _bar_history_has_gap_after_cursor(
+        current, signal.get("asset"), timeframe, cursor
+    )
+
+
 def run_scheduled_scan(timeframe: str) -> dict:
     if timeframe not in {"15m", "1d"}:
         raise ValueError("Temporalidad no admitida: use 15m o 1d")
 
-    alerts_enabled = bool(SIGNAL_ALERTS_ENABLED and STRATEGY_VALIDATED)
-    if SIGNAL_ALERTS_ENABLED and not STRATEGY_VALIDATED:
+    # Only the production daily book may emit operational Telegram alerts.
+    # The 15m ledger is research-only even after the daily strategy is validated.
+    alerts_enabled = bool(
+        timeframe == "1d" and SIGNAL_ALERTS_ENABLED and STRATEGY_VALIDATED
+    )
+    if timeframe == "1d" and SIGNAL_ALERTS_ENABLED and not STRATEGY_VALIDATED:
         logger.warning(
             "TELEGRAM ALERTS HELD | strategy has not passed the validation gate"
         )
@@ -259,10 +435,18 @@ def run_scheduled_scan(timeframe: str) -> dict:
     store = UpstashSignalStateStore(state_url, state_token)
 
     now = datetime.now(timezone.utc)
+    state = store.load()
+    if _legacy_shared_paper_has_history(state):
+        raise RuntimeError(
+            "LEGACY_SHARED_PAPER_MIGRATION_REQUIRED: the previous shared PAPER "
+            "ledger contains history. It has been preserved unchanged; automatic "
+            "splitting is blocked until a verified per-timeframe migration is prepared."
+        )
     store.prune(now=now, retention_days=180, max_terminal_records=10000)
     state = store.load()
-    paper_state = state.get("paper_forward")
-    verified_paper_state = state.get("paper_forward_verified")
+    paper_ledger_key, verified_paper_ledger_key = PAPER_LEDGER_KEYS_BY_TIMEFRAME[timeframe]
+    paper_state = state.get(paper_ledger_key)
+    verified_paper_state = state.get(verified_paper_ledger_key)
     paper_assets = {
         str(signal.get("asset", "")).upper()
         for signal in state.get("signals", {}).values()
@@ -274,7 +458,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
             paper_assets.update(
                 str(trade.get("asset", "")).upper()
                 for trade in ledger.get("trades", {}).values()
-                if trade.get("status") == "OPEN" and trade.get("asset")
+                if trade.get("timeframe") == timeframe
+                and trade.get("status") in {"WAITING", "OPEN"}
+                and trade.get("asset")
             )
     paper_assets.discard("")
     if paper_state is None:
@@ -310,26 +496,62 @@ def run_scheduled_scan(timeframe: str) -> dict:
 
     paper_bars_processed = 0
     verified_paper_bars_processed = 0
+    paper_replay_gaps = 0
+    lifecycle_replay_gaps = 0
+    replay_gap_assets = set()
 
-    # Process the latest completed OHLC bar for each existing signal before
-    # lifecycle monitoring can invalidate it. The signal's own creation candle
-    # is ignored by the paper engine; only later bars can produce a fill.
+    # Collect every signal/bar pair first. Replaying all bars for one signal
+    # before moving to the next can let a later exit release capital for an
+    # earlier entry on another signal (look-ahead across the portfolio).
+    paper_bar_events = []
     for stored_signal in list(state["signals"].values()):
         if stored_signal.get("timeframe") != timeframe:
             continue
+        signal_id = str(stored_signal.get("signal_id") or "")
+        if not signal_id:
+            raise ValueError("stored paper signal is missing signal_id")
+        diagnostic_trade = paper_state.get("trades", {}).get(signal_id)
+        verified_trade = verified_paper_state.get("trades", {}).get(signal_id)
+        # A signal is fully terminal only when both isolated ledgers agree
+        # that no further bar can change its trade. Keep processing if either
+        # ledger is missing or still WAITING/OPEN.
+        if (
+            isinstance(diagnostic_trade, dict)
+            and isinstance(verified_trade, dict)
+            and diagnostic_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+            and verified_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+        ):
+            continue
         current = by_asset.get(stored_signal.get("asset"))
         if not current or current.get("data_valid") is not True:
+            # An active signal without validated market history is also a
+            # portfolio-wide replay gap. Skipping only this asset would let
+            # other assets advance shared cash/risk beyond an unknown candle.
+            paper_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
+            logger.error(
+                "PAPER REPLAY HELD | %s | active asset has no valid market history",
+                signal_id,
+            )
+            continue
+        if _paper_replay_has_history_gap(
+            stored_signal,
+            current,
+            (paper_state, verified_paper_state),
+            timeframe,
+        ):
+            paper_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
+            logger.error(
+                "PAPER REPLAY HELD | %s | provider history starts after the next expected candle",
+                signal_id,
+            )
             continue
         required_bar_fields = (
             "data_timestamp", "last_open", "last_high", "last_low", "last_price"
         )
         if not all(current.get(field) is not None for field in required_bar_fields):
             continue
-        paper_risk = stored_signal.get("provisional_risk_pct")
-        try:
-            paper_risk = float(paper_risk) if paper_risk is not None else 0.0
-        except (TypeError, ValueError, OverflowError):
-            paper_risk = 0.0
 
         bars = current.get("paper_bars")
         if not isinstance(bars, list) or not bars:
@@ -341,42 +563,118 @@ def run_scheduled_scan(timeframe: str) -> dict:
                 "low": current["last_low"],
                 "close": current["last_price"],
             }]
-
+        signal_id = str(stored_signal.get("signal_id") or "")
+        if not signal_id:
+            raise ValueError("stored paper signal is missing signal_id")
+        paper_replay_cursor = _paper_replay_cursor(
+            stored_signal, (paper_state, verified_paper_state)
+        )
         for completed_bar in bars:
-            previous_bar = paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            )
-            process_signal_bar(
-                paper_state,
+            if not isinstance(completed_bar, dict):
+                raise ValueError("completed paper bar must be a dictionary")
+            raw_timestamp = completed_bar.get("timestamp")
+            if not isinstance(raw_timestamp, str) or not raw_timestamp.strip():
+                raise ValueError("completed paper bar is missing its timestamp")
+            try:
+                parsed_timestamp = datetime.fromisoformat(
+                    raw_timestamp.strip().replace("Z", "+00:00")
+                )
+            except ValueError as exc:
+                raise ValueError("completed paper bar timestamp is invalid") from exc
+            if parsed_timestamp.tzinfo is None:
+                raise ValueError("completed paper bar timestamp must include a timezone")
+            if parsed_timestamp.astimezone(timezone.utc) <= paper_replay_cursor:
+                continue
+            paper_bar_events.append((
+                parsed_timestamp.astimezone(timezone.utc),
+                signal_id,
                 stored_signal,
                 completed_bar,
-                risk_fraction=paper_risk,
-            )
-            if paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            ) != previous_bar:
-                paper_bars_processed += 1
+            ))
 
-            previous_verified_bar = verified_paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            )
-            process_signal_bar(
-                verified_paper_state,
-                stored_signal,
-                completed_bar,
-                risk_fraction=paper_risk,
-                require_verified_costs=True,
-            )
-            if verified_paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            ) != previous_verified_bar:
-                verified_paper_bars_processed += 1
+    # A missing history segment for any active signal makes the shared
+    # portfolio timeline incomplete. Do not advance other assets past that
+    # point: their later fills/exits could otherwise change cash and risk
+    # before the missing asset is replayed on a subsequent scheduler run.
+    if paper_replay_gaps:
+        logger.error(
+            "PAPER PORTFOLIO REPLAY HELD | %s | unresolved history gaps",
+            ", ".join(sorted(replay_gap_assets)),
+        )
+        paper_bar_events = []
 
-    store.update_paper_state(paper_state)
-    store.update_paper_state(
-        verified_paper_state,
-        ledger_key="paper_forward_verified",
-    )
+    # Stable signal-ID tie-breaker makes same-candle admission deterministic.
+    paper_bar_events.sort(key=lambda event: (event[0], event[1]))
+    current_bar_timestamp = None
+    paper_admission_context = None
+    verified_admission_context = None
+
+    for bar_timestamp, signal_id, stored_signal, completed_bar in paper_bar_events:
+        if bar_timestamp != current_bar_timestamp:
+            current_bar_timestamp = bar_timestamp
+            timestamp_text = bar_timestamp.isoformat()
+            # Freeze pre-bar risk and cash for the whole candle batch. Positions
+            # that close on this candle cannot fund another entry on that same
+            # candle; newly opened positions also consume capacity until the
+            # next completed bar, even if they hit target intrabar.
+            paper_admission_context = new_bar_admission_context(
+                paper_state, timestamp_text
+            )
+            verified_admission_context = new_bar_admission_context(
+                verified_paper_state, timestamp_text
+            )
+
+        paper_risk = stored_signal.get("provisional_risk_pct")
+        try:
+            paper_risk = float(paper_risk) if paper_risk is not None else 0.0
+        except (TypeError, ValueError, OverflowError):
+            paper_risk = 0.0
+
+        previous_bar = paper_state.get("processed_bars", {}).get(signal_id)
+        process_signal_bar(
+            paper_state,
+            stored_signal,
+            completed_bar,
+            risk_fraction=paper_risk,
+            admission_context=paper_admission_context,
+        )
+        if paper_state.get("processed_bars", {}).get(signal_id) != previous_bar:
+            paper_bars_processed += 1
+
+        previous_verified_bar = verified_paper_state.get("processed_bars", {}).get(
+            signal_id
+        )
+        process_signal_bar(
+            verified_paper_state,
+            stored_signal,
+            completed_bar,
+            risk_fraction=paper_risk,
+            require_verified_costs=True,
+            admission_context=verified_admission_context,
+        )
+        if (
+            verified_paper_state.get("processed_bars", {}).get(signal_id)
+            != previous_verified_bar
+        ):
+            verified_paper_bars_processed += 1
+
+    # A cursor is removable only when the same signal is terminal in both
+    # isolated ledgers. Missing or still-active counterpart records are kept.
+    fully_terminal_signal_ids = {
+        signal_id
+        for signal_id, diagnostic_trade in paper_state.get("trades", {}).items()
+        if isinstance(diagnostic_trade, dict)
+        and diagnostic_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+        and isinstance(verified_paper_state.get("trades", {}).get(signal_id), dict)
+        and verified_paper_state["trades"][signal_id].get("status")
+        in TERMINAL_PAPER_TRADE_STATUSES
+    }
+    prune_terminal_processed_bars(paper_state, fully_terminal_signal_ids)
+    prune_terminal_processed_bars(verified_paper_state, fully_terminal_signal_ids)
+    # Migrate legacy persisted states away from the obsolete, unbounded cache.
+    discard_equity_history_cache(paper_state)
+    discard_equity_history_cache(verified_paper_state)
+    store.update_paper_states(paper_state, verified_paper_state, timeframe=timeframe)
     transitions = 0
     retried_alerts = 0
 
@@ -410,20 +708,51 @@ def run_scheduled_scan(timeframe: str) -> dict:
 
         current = by_asset.get(stored_signal.get("asset"))
         data_is_valid = bool(current and current.get("data_valid") is True)
+        lifecycle_history_gap = bool(
+            data_is_valid
+            and _lifecycle_replay_has_history_gap(
+                stored_signal, current, timeframe
+            )
+        )
+        if lifecycle_history_gap:
+            lifecycle_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
+            logger.error(
+                "SIGNAL LIFECYCLE REPLAY HELD | %s | provider history starts after the next expected candle",
+                stored_signal.get("signal_id"),
+            )
 
         updated, event = advance_signal(
             stored_signal,
             now,
-            latest_price=current.get("last_price") if data_is_valid else None,
+            latest_price=(
+                None if lifecycle_history_gap
+                else current.get("last_price") if data_is_valid else None
+            ),
             conditions_valid=(
                 current.get("action") == "BUY CANDIDATE"
-                if data_is_valid and stored_signal.get("status") == "PENDING"
+                if data_is_valid and not lifecycle_history_gap
+                and stored_signal.get("status") == "PENDING"
                 else True
             ),
-            latest_high=current.get("last_high") if data_is_valid else None,
-            latest_low=current.get("last_low") if data_is_valid else None,
+            latest_high=(
+                current.get("last_high")
+                if data_is_valid and not lifecycle_history_gap else None
+            ),
+            latest_low=(
+                current.get("last_low")
+                if data_is_valid and not lifecycle_history_gap else None
+            ),
             latest_data_timestamp=(
-                current.get("data_timestamp") if data_is_valid else None
+                current.get("data_timestamp")
+                if data_is_valid and not lifecycle_history_gap else None
+            ),
+            completed_bars=(
+                [] if lifecycle_history_gap else (
+                    current.get("paper_bars")
+                    if data_is_valid and isinstance(current.get("paper_bars"), list)
+                    else None
+                )
             ),
         )
 
@@ -454,6 +783,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
             updated.get("status") == "PENDING"
             and alerts_enabled
             and data_is_valid
+            and not lifecycle_history_gap
+            and not paper_replay_gaps
+            and str(updated.get("asset", "")).upper() not in replay_gap_assets
             and not updated.get("alert_sent")
             and current.get("action") == "BUY CANDIDATE"
         ):
@@ -473,6 +805,18 @@ def run_scheduled_scan(timeframe: str) -> dict:
             candidate.get("action") != "BUY CANDIDATE"
             or candidate.get("data_valid") is not True
         ):
+            continue
+        if paper_replay_gaps:
+            logger.error(
+                "NEW SIGNAL HELD | %s | shared PAPER portfolio replay is incomplete",
+                candidate.get("asset"),
+            )
+            continue
+        if str(candidate.get("asset", "")).upper() in replay_gap_assets:
+            logger.error(
+                "NEW SIGNAL HELD | %s | unresolved historical replay gap",
+                candidate.get("asset"),
+            )
             continue
 
         expiry = signal_expiry_at(
@@ -520,6 +864,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
         "stale_candidates_skipped": stale_candidates_skipped,
         "paper_bars_processed": paper_bars_processed,
         "verified_paper_bars_processed": verified_paper_bars_processed,
+        "paper_replay_gaps": paper_replay_gaps,
+        "lifecycle_replay_gaps": lifecycle_replay_gaps,
+        "replay_gap_assets": sorted(replay_gap_assets),
         "paper_forward": paper_summary(paper_state),
         "paper_forward_verified": paper_summary(verified_paper_state),
         "alerts_enabled": alerts_enabled,
