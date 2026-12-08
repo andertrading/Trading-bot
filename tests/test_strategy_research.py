@@ -779,6 +779,7 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         _, development_end, _, folds = bounds
         fold1_start, fold1_end = folds[0]
         fold2_start, fold2_end = folds[1]
+        validation_end = folds[-1][1]
         trades = [
             {"entry_time": (development_end + pd.Timedelta(days=1)).isoformat(),
              "exit_time": (fold1_end - pd.Timedelta(days=1)).isoformat(),
@@ -789,8 +790,8 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             {"entry_time": (fold2_start + pd.Timedelta(days=1)).isoformat(),
              "exit_time": (fold2_end - pd.Timedelta(days=1)).isoformat(),
              "result_R": -1.0, "duration_bars": 2},
-            {"entry_time": (fold2_end + pd.Timedelta(days=1)).isoformat(),
-             "exit_time": (fold2_end + pd.Timedelta(days=2)).isoformat(),
+            {"entry_time": (validation_end + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (validation_end + pd.Timedelta(days=2)).isoformat(),
              "result_R": 999.0, "duration_bars": 2},
         ]
         rows = _walk_forward_rows(
@@ -802,6 +803,10 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(fold1["total_R"], 1.0)
         self.assertEqual(fold2["trades"], 1)
         self.assertEqual(fold2["total_R"], -1.0)
+        fold3 = next(
+            row for row in rows if row["period"] == "OUT_OF_SAMPLE_FOLD_3"
+        )
+        self.assertEqual(fold3["trades"], 0)
         locked = next(
             row for row in rows
             if row["period"] == "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED"
