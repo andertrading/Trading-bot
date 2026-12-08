@@ -40,6 +40,32 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
+# The daily book is operational reference; 15m is a separate research-only book.
+PAPER_LEDGER_KEYS_BY_TIMEFRAME = {
+    "1d": ("paper_forward_1d", "paper_forward_1d_verified"),
+    "15m": ("paper_forward_15m", "paper_forward_15m_verified"),
+}
+LEGACY_SHARED_PAPER_LEDGER_KEYS = (
+    "paper_forward",
+    "paper_forward_verified",
+)
+
+
+def _legacy_shared_paper_has_history(state: dict) -> bool:
+    """Refuse to split any non-pristine legacy book without verified migration."""
+    for ledger_key in LEGACY_SHARED_PAPER_LEDGER_KEYS:
+        ledger = state.get(ledger_key)
+        if ledger is None:
+            continue
+        if not isinstance(ledger, dict):
+            return True
+        # Compare the complete object, not just known accounting fields. This
+        # also catches older caches, changed peak equity, unknown metadata and
+        # archive references that a narrower field-by-field check could miss.
+        if ledger != new_paper_state(Bot.INITIAL_CAPITAL_USD):
+            return True
+    return False
+
 
 def _send_signal_report(scan_result: dict, candidate: dict, signal: dict) -> bool:
     """Send production alerts only for individually admitted daily REAL candidates.
@@ -338,8 +364,12 @@ def run_scheduled_scan(timeframe: str) -> dict:
     if timeframe not in {"15m", "1d"}:
         raise ValueError("Temporalidad no admitida: use 15m o 1d")
 
-    alerts_enabled = bool(SIGNAL_ALERTS_ENABLED and STRATEGY_VALIDATED)
-    if SIGNAL_ALERTS_ENABLED and not STRATEGY_VALIDATED:
+    # Only the production daily book may emit operational Telegram alerts.
+    # The 15m ledger is research-only even after the daily strategy is validated.
+    alerts_enabled = bool(
+        timeframe == "1d" and SIGNAL_ALERTS_ENABLED and STRATEGY_VALIDATED
+    )
+    if timeframe == "1d" and SIGNAL_ALERTS_ENABLED and not STRATEGY_VALIDATED:
         logger.warning(
             "TELEGRAM ALERTS HELD | strategy has not passed the validation gate"
         )
@@ -353,10 +383,18 @@ def run_scheduled_scan(timeframe: str) -> dict:
     store = UpstashSignalStateStore(state_url, state_token)
 
     now = datetime.now(timezone.utc)
+    state = store.load()
+    if _legacy_shared_paper_has_history(state):
+        raise RuntimeError(
+            "LEGACY_SHARED_PAPER_MIGRATION_REQUIRED: the previous shared PAPER "
+            "ledger contains history. It has been preserved unchanged; automatic "
+            "splitting is blocked until a verified per-timeframe migration is prepared."
+        )
     store.prune(now=now, retention_days=180, max_terminal_records=10000)
     state = store.load()
-    paper_state = state.get("paper_forward")
-    verified_paper_state = state.get("paper_forward_verified")
+    paper_ledger_key, verified_paper_ledger_key = PAPER_LEDGER_KEYS_BY_TIMEFRAME[timeframe]
+    paper_state = state.get(paper_ledger_key)
+    verified_paper_state = state.get(verified_paper_ledger_key)
     paper_assets = {
         str(signal.get("asset", "")).upper()
         for signal in state.get("signals", {}).values()
@@ -368,7 +406,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
             paper_assets.update(
                 str(trade.get("asset", "")).upper()
                 for trade in ledger.get("trades", {}).values()
-                if trade.get("status") in {"WAITING", "OPEN"} and trade.get("asset")
+                if trade.get("timeframe") == timeframe
+                and trade.get("status") in {"WAITING", "OPEN"}
+                and trade.get("asset")
             )
     paper_assets.discard("")
     if paper_state is None:
@@ -582,7 +622,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
     # Migrate legacy persisted states away from the obsolete, unbounded cache.
     discard_equity_history_cache(paper_state)
     discard_equity_history_cache(verified_paper_state)
-    store.update_paper_states(paper_state, verified_paper_state)
+    store.update_paper_states(paper_state, verified_paper_state, timeframe=timeframe)
     transitions = 0
     retried_alerts = 0
 

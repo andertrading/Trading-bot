@@ -56,8 +56,10 @@ Use separate immutable keys instead of one ever-growing JSON value:
 - `tradingbot:paper-archive:v1:<ledger>:head`
 - `tradingbot:paper-archive:v1:<ledger>:commit:<manifest_id>`
 
-The ledger names are restricted to `paper_forward` and
-`paper_forward_verified`. Record IDs are deterministic from ledger + signal ID.
+The supported ledger names are `paper_forward_1d`, `paper_forward_1d_verified`,
+`paper_forward_15m` and `paper_forward_15m_verified`. The previous shared keys
+`paper_forward` and `paper_forward_verified` are legacy-only and must not be
+reused by scheduled scans. Record IDs are deterministic from ledger + signal ID.
 Manifest segments are immutable and form a chain: each segment contains its parent
 manifest ID and only the records introduced by that segment. This avoids rewriting
 an ever-growing full-history manifest.

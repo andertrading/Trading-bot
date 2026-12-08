@@ -30,9 +30,12 @@ class MemoryStore:
     def update_paper_state(self, paper_state, *, ledger_key="paper_forward"):
         self.state[ledger_key] = copy.deepcopy(paper_state)
 
-    def update_paper_states(self, paper_state, verified_paper_state):
-        self.state["paper_forward"] = copy.deepcopy(paper_state)
-        self.state["paper_forward_verified"] = copy.deepcopy(verified_paper_state)
+    def update_paper_states(self, paper_state, verified_paper_state, *, timeframe=None):
+        suffix = "1d" if timeframe == "1d" else "15m" if timeframe == "15m" else None
+        paper_key = f"paper_forward_{suffix}" if suffix else "paper_forward"
+        verified_key = f"{paper_key}_verified" if suffix else "paper_forward_verified"
+        self.state[paper_key] = copy.deepcopy(paper_state)
+        self.state[verified_key] = copy.deepcopy(verified_paper_state)
 
     def prune(self, **kwargs):
         return 0
@@ -112,6 +115,132 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(bars[0]["data_provider"], "test-provider")
 
 
+    def test_intraday_scan_does_not_read_or_overwrite_daily_paper_ledger(self):
+        store = MemoryStore("url", "token")
+        daily_paper = new_paper_state()
+        daily_verified = new_paper_state()
+        store.state["paper_forward_1d"] = copy.deepcopy(daily_paper)
+        store.state["paper_forward_1d_verified"] = copy.deepcopy(daily_verified)
+        captured = {}
+
+        def scan_with_ledger(**kwargs):
+            captured["paper_portfolio_state"] = copy.deepcopy(
+                kwargs["paper_portfolio_state"]
+            )
+            captured["paper_assets"] = list(kwargs["paper_assets"])
+            return self.scan
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", side_effect=scan_with_ledger
+        ):
+            scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(captured["paper_portfolio_state"], new_paper_state())
+        self.assertEqual(captured["paper_assets"], [])
+        self.assertEqual(store.state["paper_forward_1d"], daily_paper)
+        self.assertEqual(store.state["paper_forward_1d_verified"], daily_verified)
+        self.assertIn("paper_forward_15m", store.state)
+        self.assertIn("paper_forward_15m_verified", store.state)
+
+    def test_daily_scan_does_not_read_or_overwrite_intraday_paper_ledger(self):
+        store = MemoryStore("url", "token")
+        intraday_paper = new_paper_state()
+        intraday_verified = new_paper_state()
+        store.state["paper_forward_15m"] = copy.deepcopy(intraday_paper)
+        store.state["paper_forward_15m_verified"] = copy.deepcopy(intraday_verified)
+        daily_scan = copy.deepcopy(self.scan)
+        daily_scan["timeframes"] = ["1d"]
+        daily_scan["results"][0]["timeframe"] = "1d"
+        captured = {}
+
+        def scan_with_ledger(**kwargs):
+            captured["paper_portfolio_state"] = copy.deepcopy(
+                kwargs["paper_portfolio_state"]
+            )
+            return daily_scan
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", side_effect=scan_with_ledger
+        ):
+            scheduled_scan.run_scheduled_scan("1d")
+
+        self.assertEqual(captured["paper_portfolio_state"], new_paper_state())
+        self.assertEqual(store.state["paper_forward_15m"], intraday_paper)
+        self.assertEqual(store.state["paper_forward_15m_verified"], intraday_verified)
+        self.assertIn("paper_forward_1d", store.state)
+        self.assertIn("paper_forward_1d_verified", store.state)
+
+    def test_legacy_shared_paper_history_blocks_automatic_timeframe_split(self):
+        store = MemoryStore("url", "token")
+        legacy = new_paper_state()
+        legacy["trades"]["legacy-shared-trade"] = {
+            "signal_id": "legacy-shared-trade",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "status": "OPEN",
+        }
+        store.state["paper_forward"] = copy.deepcopy(legacy)
+        store.state["paper_forward_verified"] = copy.deepcopy(legacy)
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ) as run_scan:
+            with self.assertRaisesRegex(
+                RuntimeError, "LEGACY_SHARED_PAPER_MIGRATION_REQUIRED"
+            ):
+                scheduled_scan.run_scheduled_scan("1d")
+
+        run_scan.assert_not_called()
+        self.assertEqual(store.state["paper_forward"], legacy)
+        self.assertEqual(store.state["paper_forward_verified"], legacy)
+        self.assertNotIn("paper_forward_1d", store.state)
+        self.assertNotIn("paper_forward_15m", store.state)
+
+    def test_intraday_lab_never_emits_operational_alerts_even_when_daily_alerts_enabled(self):
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", MemoryStore
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "send_telegram_message"
+        ) as send_message:
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["signals_created"], 1)
+        self.assertFalse(result["alerts_enabled"])
+        self.assertEqual(result["alerts_sent"], 0)
+        send_message.assert_not_called()
+
+    def test_legacy_shared_paper_nondefault_peak_equity_blocks_split(self):
+        store = MemoryStore("url", "token")
+        legacy = new_paper_state()
+        legacy["peak_equity_usd"] = 1010.0
+        store.state["paper_forward"] = copy.deepcopy(legacy)
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ) as run_scan:
+            with self.assertRaisesRegex(
+                RuntimeError, "LEGACY_SHARED_PAPER_MIGRATION_REQUIRED"
+            ):
+                scheduled_scan.run_scheduled_scan("1d")
+
+        run_scan.assert_not_called()
+        self.assertEqual(store.state["paper_forward"], legacy)
+        self.assertNotIn("paper_forward_1d", store.state)
+
     def test_new_candidate_is_persisted_without_sending_when_alerts_disabled(self):
         with patch.object(scheduled_scan, "UpstashSignalStateStore", MemoryStore), patch.object(
             scheduled_scan.Bot, "run_scan", return_value=self.scan
@@ -124,6 +253,8 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["alerts_sent"], 0)
         self.assertFalse(result["alerts_enabled"])
         self.assertEqual(len(MemoryStore.instance.state["signals"]), 1)
+        self.assertIn("paper_forward_15m", MemoryStore.instance.state)
+        self.assertNotIn("paper_forward_1d", MemoryStore.instance.state)
         signal = next(iter(MemoryStore.instance.state["signals"].values()))
         self.assertEqual(signal["status"], "PENDING")
         self.assertFalse(signal["alert_sent"])
@@ -170,13 +301,13 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
             result = scheduled_scan.run_scheduled_scan("15m")
 
-        paper = store.state["paper_forward"]
+        paper = store.state["paper_forward_15m"]
         self.assertEqual(paper["execution_mode"], "PAPER_ONLY")
         self.assertEqual(paper["trades"]["paper-fill-1"]["status"], "OPEN")
         self.assertEqual(result["paper_bars_processed"], 1)
         self.assertEqual(result["paper_forward"]["open_trades"], 1)
         self.assertFalse(result["paper_forward"]["costs_included"])
-        verified = store.state["paper_forward_verified"]
+        verified = store.state["paper_forward_15m_verified"]
         self.assertEqual(verified["trades"]["paper-fill-1"]["status"], "REJECTED_COSTS_UNVERIFIED")
         self.assertEqual(result["verified_paper_bars_processed"], 1)
         self.assertFalse(result["paper_forward_verified"]["costs_included"])
@@ -247,8 +378,8 @@ class ScheduledScanTests(unittest.TestCase):
         verified = new_paper_state()
         paper["processed_bars"]["history-gap-1"] = cursor.isoformat()
         verified["processed_bars"]["history-gap-1"] = cursor.isoformat()
-        store.state["paper_forward"] = paper
-        store.state["paper_forward_verified"] = verified
+        store.state["paper_forward_15m"] = paper
+        store.state["paper_forward_15m_verified"] = verified
 
         first_available = cursor + timedelta(minutes=30)
         latest = cursor + timedelta(minutes=45)
@@ -307,11 +438,11 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["replay_gap_assets"], ["BTC"])
         self.assertEqual(result["signals_created"], 0)
         self.assertEqual(
-            store.state["paper_forward"]["processed_bars"]["history-gap-1"],
+            store.state["paper_forward_15m"]["processed_bars"]["history-gap-1"],
             cursor.isoformat(),
         )
         self.assertEqual(
-            store.state["paper_forward_verified"]["processed_bars"]["history-gap-1"],
+            store.state["paper_forward_15m_verified"]["processed_bars"]["history-gap-1"],
             cursor.isoformat(),
         )
         self.assertEqual(
@@ -404,15 +535,15 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(set(store.state["signals"]), {"gap-btc", "current-eth"})
         self.assertNotIn(
             "current-eth",
-            store.state["paper_forward"]["processed_bars"],
+            store.state["paper_forward_15m"]["processed_bars"],
         )
         self.assertNotIn(
             "current-eth",
-            store.state["paper_forward_verified"]["processed_bars"],
+            store.state["paper_forward_15m_verified"]["processed_bars"],
         )
-        self.assertNotIn("current-eth", store.state["paper_forward"]["trades"])
+        self.assertNotIn("current-eth", store.state["paper_forward_15m"]["trades"])
         self.assertNotIn(
-            "current-eth", store.state["paper_forward_verified"]["trades"]
+            "current-eth", store.state["paper_forward_15m_verified"]["trades"]
         )
 
     def test_invalid_active_asset_data_holds_shared_paper_portfolio_replay(self):
@@ -493,11 +624,11 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["verified_paper_bars_processed"], 0)
         self.assertNotIn(
             "valid-eth",
-            store.state["paper_forward"]["processed_bars"],
+            store.state["paper_forward_15m"]["processed_bars"],
         )
         self.assertNotIn(
             "valid-eth",
-            store.state["paper_forward_verified"]["processed_bars"],
+            store.state["paper_forward_15m_verified"]["processed_bars"],
         )
 
     def test_signal_lifecycle_captures_intermediate_stop_during_delayed_replay(self):
@@ -632,13 +763,13 @@ class ScheduledScanTests(unittest.TestCase):
             run_scan.call_args.kwargs["paper_portfolio_state"]["execution_mode"],
             "PAPER_ONLY",
         )
-        trade = store.state["paper_forward"]["trades"]["paper-replay-1"]
+        trade = store.state["paper_forward_15m"]["trades"]["paper-replay-1"]
         self.assertEqual(trade["status"], "CLOSED")
         self.assertEqual(trade["exit_reason"], "TARGET")
         self.assertEqual(result["paper_bars_processed"], 2)
         self.assertEqual(result["verified_paper_bars_processed"], 2)
         self.assertEqual(
-            store.state["paper_forward_verified"]["trades"]["paper-replay-1"]["status"],
+            store.state["paper_forward_15m_verified"]["trades"]["paper-replay-1"]["status"],
             "REJECTED_COSTS_UNVERIFIED",
         )
 
@@ -682,11 +813,11 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
             scheduled_scan.run_scheduled_scan("15m")
 
-        trade = store.state["paper_forward"]["trades"]["paper-no-risk"]
+        trade = store.state["paper_forward_15m"]["trades"]["paper-no-risk"]
         self.assertEqual(trade["status"], "REJECTED_INVALID_RISK_POLICY")
-        self.assertEqual(store.state["paper_forward"]["open_risk_usd"], 0.0)
+        self.assertEqual(store.state["paper_forward_15m"]["open_risk_usd"], 0.0)
         self.assertEqual(
-            store.state["paper_forward_verified"]["trades"]["paper-no-risk"]["status"],
+            store.state["paper_forward_15m_verified"]["trades"]["paper-no-risk"]["status"],
             "REJECTED_INVALID_RISK_POLICY",
         )
 
@@ -834,10 +965,13 @@ class ScheduledScanTests(unittest.TestCase):
 
     def test_blocked_candidate_never_sends_even_when_global_alert_switches_are_on(self):
         store = MemoryStore("url", "token")
+        daily_scan = copy.deepcopy(self.scan)
+        daily_scan["timeframes"] = ["1d"]
+        daily_scan["results"][0]["timeframe"] = "1d"
         with patch.object(
             scheduled_scan, "UpstashSignalStateStore", return_value=store
         ), patch.object(
-            scheduled_scan.Bot, "run_scan", return_value=self.scan
+            scheduled_scan.Bot, "run_scan", return_value=daily_scan
         ), patch.object(
             scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
         ), patch.object(
@@ -847,7 +981,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(
             scheduled_scan.Bot, "send_telegram_message", return_value=True
         ) as send_message:
-            result = scheduled_scan.run_scheduled_scan("15m")
+            result = scheduled_scan.run_scheduled_scan("1d")
 
         self.assertTrue(result["alerts_enabled"])
         self.assertEqual(result["alerts_sent"], 0)
@@ -887,6 +1021,9 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertTrue(result["alerts_enabled"])
         self.assertEqual(result["alerts_sent"], 1)
         self.assertTrue(next(iter(store.state["signals"].values()))["alert_sent"])
+        self.assertIn("paper_forward_1d", store.state)
+        self.assertIn("paper_forward_1d_verified", store.state)
+        self.assertNotIn("paper_forward_15m", store.state)
         send_message.assert_called_once()
 
 
@@ -1097,11 +1234,12 @@ class ScheduledScanTests(unittest.TestCase):
 
     def test_scan_portfolio_status_uses_verified_ledger_not_gross_diagnostics(self):
         store = MemoryStore("url", "token")
-        store.state["paper_forward"] = new_paper_state()
+        store.state["paper_forward_15m"] = new_paper_state()
         verified = new_paper_state()
         verified["trades"]["verified-open"] = {
             "status": "OPEN",
             "asset": "BTC",
+            "timeframe": "15m",
             "risk_reserved_usd": 2.5,
             "risk_budget_usd": 2.5,
             "entry_fill_price": 100.0,
@@ -1112,8 +1250,9 @@ class ScheduledScanTests(unittest.TestCase):
         verified["trades"]["verified-waiting"] = {
             "status": "WAITING",
             "asset": "ETH",
+            "timeframe": "15m",
         }
-        store.state["paper_forward_verified"] = verified
+        store.state["paper_forward_15m_verified"] = verified
         store.state["signals"]["verified-waiting"] = {
             "signal_id": "verified-waiting",
             "asset": "ETH",
@@ -1143,7 +1282,7 @@ class ScheduledScanTests(unittest.TestCase):
 
         portfolio_state = run_scan.call_args.kwargs["paper_portfolio_state"]
         self.assertIn("verified-open", portfolio_state["trades"])
-        self.assertNotIn("verified-open", store.state["paper_forward"]["trades"])
+        self.assertNotIn("verified-open", store.state["paper_forward_15m"]["trades"])
         self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC", "ETH"])
 
     def test_invalid_timeframe_is_rejected_before_network_access(self):
@@ -1158,7 +1297,7 @@ class ScheduledScanTests(unittest.TestCase):
             "schema_version": 1,
             "signal_id": "ordered-signal",
             "asset": "BTC",
-            "timeframe": "15m",
+            "timeframe": "1d",
             "status": "PENDING",
             "monitor_status": "ACTIVE",
             "generated_at": (self.now - timedelta(minutes=30)).isoformat(),
@@ -1177,7 +1316,7 @@ class ScheduledScanTests(unittest.TestCase):
         current = {
             "action": "NO TRADE",
             "asset": "BTC",
-            "timeframe": "15m",
+            "timeframe": "1d",
             "data_valid": True,
             "last_price": 98.8,
             "last_high": 100.0,
@@ -1185,7 +1324,7 @@ class ScheduledScanTests(unittest.TestCase):
             "data_timestamp": (self.now - timedelta(minutes=15)).isoformat(),
         }
         scan = {
-            "timeframes": ["15m"],
+            "timeframes": ["1d"],
             "analyses_completed": 1,
             "technical_candidates_found": 0,
             "candidates_blocked": 0,
@@ -1205,7 +1344,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(
             scheduled_scan.Bot, "TELEGRAM_ENABLED", True
         ):
-            scheduled_scan.run_scheduled_scan("15m")
+            scheduled_scan.run_scheduled_scan("1d")
 
         updated = store.state["signals"]["ordered-signal"]
         self.assertEqual(send.call_count, 1)
@@ -1297,7 +1436,7 @@ class ScheduledScanTests(unittest.TestCase):
         signal = {
             "signal_id": "retry-metric",
             "asset": "BTC",
-            "timeframe": "15m",
+            "timeframe": "1d",
             "status": "EXPIRED",
             "monitor_status": "ENDED",
             "expires_at": "2026-11-21T12:30:00+00:00",
@@ -1307,7 +1446,7 @@ class ScheduledScanTests(unittest.TestCase):
         }
         store.upsert(signal)
         scan = {
-            "timeframes": ["15m"],
+            "timeframes": ["1d"],
             "analyses_completed": 1,
             "technical_candidates_found": 0,
             "candidates_blocked": 0,
@@ -1316,7 +1455,7 @@ class ScheduledScanTests(unittest.TestCase):
             "results": [{
                 "action": "NO TRADE",
                 "asset": "BTC",
-                "timeframe": "15m",
+                "timeframe": "1d",
                 "data_valid": False,
             }],
         }
@@ -1332,7 +1471,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(
             scheduled_scan.Bot, "TELEGRAM_ENABLED", True
         ):
-            result = scheduled_scan.run_scheduled_scan("15m")
+            result = scheduled_scan.run_scheduled_scan("1d")
 
         self.assertEqual(result["lifecycle_notifications_retried"], 1)
         self.assertEqual(send.call_count, 1)
@@ -1409,7 +1548,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
             result = scheduled_scan.run_scheduled_scan("15m")
 
-        diagnostic = store.state["paper_forward"]["trades"]
+        diagnostic = store.state["paper_forward_15m"]["trades"]
         self.assertEqual(diagnostic["a-first"]["status"], "CLOSED")
         self.assertEqual(diagnostic["a-first"]["exit_reason"], "TARGET")
         self.assertEqual(
@@ -1419,10 +1558,10 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["paper_bars_processed"], 4)
         self.assertEqual(result["verified_paper_bars_processed"], 4)
         self.assertAlmostEqual(
-            store.state["paper_forward"]["equity_usd"], 1020.0
+            store.state["paper_forward_15m"]["equity_usd"], 1020.0
         )
         self.assertLessEqual(
-            store.state["paper_forward"]["open_risk_usd"], 30.0
+            store.state["paper_forward_15m"]["open_risk_usd"], 30.0
         )
 
 
@@ -1496,11 +1635,11 @@ class ScheduledScanTests(unittest.TestCase):
 
             # Both ledgers were committed before the later lifecycle write failed.
             self.assertEqual(
-                store.state["paper_forward"]["processed_bars"]["crash-recovery-paper-1"],
+                store.state["paper_forward_15m"]["processed_bars"]["crash-recovery-paper-1"],
                 bar_timestamp,
             )
             self.assertEqual(
-                store.state["paper_forward_verified"]["processed_bars"]["crash-recovery-paper-1"],
+                store.state["paper_forward_15m_verified"]["processed_bars"]["crash-recovery-paper-1"],
                 bar_timestamp,
             )
 
@@ -1510,19 +1649,19 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(restarted["paper_bars_processed"], 0)
         self.assertEqual(restarted["verified_paper_bars_processed"], 0)
         self.assertEqual(
-            store.state["paper_forward"]["processed_bars"]["crash-recovery-paper-1"],
+            store.state["paper_forward_15m"]["processed_bars"]["crash-recovery-paper-1"],
             bar_timestamp,
         )
         self.assertEqual(
-            store.state["paper_forward_verified"]["processed_bars"]["crash-recovery-paper-1"],
+            store.state["paper_forward_15m_verified"]["processed_bars"]["crash-recovery-paper-1"],
             bar_timestamp,
         )
         self.assertEqual(
-            store.state["paper_forward"]["trades"]["crash-recovery-paper-1"]["status"],
+            store.state["paper_forward_15m"]["trades"]["crash-recovery-paper-1"]["status"],
             "OPEN",
         )
         self.assertEqual(
-            store.state["paper_forward_verified"]["trades"]["crash-recovery-paper-1"]["status"],
+            store.state["paper_forward_15m_verified"]["trades"]["crash-recovery-paper-1"]["status"],
             "REJECTED_COSTS_UNVERIFIED",
         )
         self.assertEqual(

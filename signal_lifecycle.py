@@ -825,7 +825,11 @@ class UpstashSignalStateStore:
         ledger_key: str = "paper_forward",
     ) -> None:
         """Persist one isolated PAPER_ONLY ledger with compare-and-set."""
-        if ledger_key not in {"paper_forward", "paper_forward_verified"}:
+        if ledger_key not in {
+            "paper_forward", "paper_forward_verified",
+            "paper_forward_1d", "paper_forward_1d_verified",
+            "paper_forward_15m", "paper_forward_15m_verified",
+        }:
             raise ValueError("unsupported paper ledger key")
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
             raise ValueError("paper_state must be an isolated PAPER_ONLY state")
@@ -841,8 +845,14 @@ class UpstashSignalStateStore:
         self,
         paper_state: dict,
         verified_paper_state: dict,
+        *,
+        timeframe: str | None = None,
     ) -> None:
-        """Persist both PAPER_ONLY ledgers in one CAS-protected replacement."""
+        """Persist one isolated timeframe pair in a single CAS replacement.
+
+        Omitting timeframe retains the legacy key pair for backwards compatibility.
+        Scheduled scans must always pass an explicit timeframe.
+        """
         for label, value in (
             ("paper_state", paper_state),
             ("verified_paper_state", verified_paper_state),
@@ -852,9 +862,18 @@ class UpstashSignalStateStore:
         detached_paper = dict(paper_state)
         detached_verified = dict(verified_paper_state)
 
+        if timeframe is None:
+            paper_key, verified_key = "paper_forward", "paper_forward_verified"
+        elif timeframe == "1d":
+            paper_key, verified_key = "paper_forward_1d", "paper_forward_1d_verified"
+        elif timeframe == "15m":
+            paper_key, verified_key = "paper_forward_15m", "paper_forward_15m_verified"
+        else:
+            raise ValueError("unsupported PAPER ledger timeframe")
+
         def mutate(payload):
-            payload["paper_forward"] = detached_paper
-            payload["paper_forward_verified"] = detached_verified
+            payload[paper_key] = detached_paper
+            payload[verified_key] = detached_verified
             return None
 
         self._mutate_payload(mutate)
@@ -875,7 +894,11 @@ class UpstashSignalStateStore:
             removed = 0
             terminal = []
             active_paper_signal_ids = set()
-            for ledger_key in ("paper_forward", "paper_forward_verified"):
+            for ledger_key in (
+                "paper_forward", "paper_forward_verified",
+                "paper_forward_1d", "paper_forward_1d_verified",
+                "paper_forward_15m", "paper_forward_15m_verified",
+            ):
                 ledger = payload.get(ledger_key)
                 if ledger is None:
                     continue
