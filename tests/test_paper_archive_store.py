@@ -429,6 +429,73 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             compacted_payload["paper_forward"]["trades"]["signal-1"]["archived"]
         )
 
+
+    def test_finalize_second_segment_requires_parent_commit_marker(self):
+        from paper_archive import compact_reconciled_paper_state
+
+        first_source = finalization_source()
+        first_bundle = build_reconciled_archive_bundle(
+            "paper_forward", first_source["paper_forward"]
+        )
+        first_compacted = compact_reconciled_paper_state(
+            "paper_forward", first_source["paper_forward"], first_bundle
+        )
+        second_paper = json.loads(json.dumps(first_compacted))
+        second_trade = closed_trade("signal-2")
+        second_trade.update({
+            "asset": "ETH",
+            "timeframe": "1d",
+            "entry_fill_price": 200.0,
+            "exit_fill_price": 190.0,
+            "gross_pnl_usd": -1.0,
+            "result_r": -0.4,
+            "exit_reason": "STOP",
+        })
+        second_paper["trades"]["signal-2"] = second_trade
+        second_paper["realized_gross_pnl_usd"] = 0.0
+        second_paper["equity_usd"] = 1000.0
+        second_paper["peak_equity_usd"] = 1001.0
+        source = {
+            "schema_version": 1,
+            "signals": {},
+            "paper_forward": second_paper,
+            "paper_forward_verified": empty_paper_state(),
+        }
+        source_raw = json.dumps(source, sort_keys=True, separators=(",", ":"))
+        second_bundle = build_reconciled_archive_bundle(
+            "paper_forward", second_paper
+        )
+        first_manifest_id = first_bundle["manifest"]["manifest_id"]
+        head_key = "tradingbot:paper-archive:v1:paper_forward:head"
+        parent_commit_key = (
+            "tradingbot:paper-archive:v1:paper_forward:commit:"
+            + first_manifest_id
+        )
+        remote = {
+            "tradingbot:signals:v1": source_raw,
+            head_key: first_manifest_id,
+            parent_commit_key: json.dumps({"manifest_id": first_manifest_id}),
+        }
+        fake_get, fake_post, _ = fake_finalization_backend(remote)
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            receipt = store.finalize_bundle(
+                second_bundle, source_raw, "paper_forward"
+            )
+
+        self.assertEqual(receipt["status"], "COMMITTED")
+        updated = json.loads(remote["tradingbot:signals:v1"])
+        self.assertEqual(
+            updated["paper_forward"]["archive_record_count"], 2
+        )
+        self.assertTrue(
+            updated["paper_forward"]["trades"]["signal-2"]["archived"]
+        )
+
     def test_finalize_rejects_stale_source_without_compacting_it(self):
         source = finalization_source()
         source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
