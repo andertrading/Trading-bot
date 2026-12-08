@@ -639,6 +639,7 @@ jobs:
             strategy_research_net_aware_portfolio.csv
             strategy_research_net_sizing_sweep.csv
             strategy_research_core_net_aware_portfolio.csv
+            strategy_research_per_asset_net_portfolio.csv
             strategy_research_mtf_asset_class_net_portfolio.csv
             strategy_research_synchronized_calendar.csv
             strategy_research_core_synchronized_calendar.csv
