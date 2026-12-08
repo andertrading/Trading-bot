@@ -2,9 +2,34 @@
 
 ## Status
 
-This document specifies the next persistence phase. The current implementation only
-builds and verifies archive bundles and creates a compacted state in memory. It does
-**not** write archive records, update Upstash pointers, or compact production state.
+The draft implementation now includes deterministic archive bundles, immutable Upstash
+staging with read-back verification, append-only manifest segments, atomic finalization,
+and read-only archive-chain auditing.
+
+These methods are **not wired into** `Bot.py` or `scheduled_scan.py`; normal scanner
+execution does not invoke archive staging or compaction. No production archive staging,
+archive audit, or ledger compaction has been performed as part of this draft work.
+
+### Operational access boundaries
+
+- `estimate_bundle` is local and performs no network request.
+- `measure_state_write_budget` performs a live read-only GET of the configured signal
+  state key (normally `tradingbot:signals:v1`). Do not invoke it without explicit
+  authorization to read that operational key.
+- `read_source_state_raw` reads the configured source-state key from Upstash. It is
+  also a live operational-state read and requires explicit authorization.
+- `stage_bundle` writes immutable archive records and a manifest to Upstash. It requires
+  explicit authorization for archive writes.
+- `finalize_bundle` stages and verifies the archive, then atomically advances the
+  archive head and replaces the source state with its compacted PAPER_ONLY projection.
+  It is a production-state mutation and must never be invoked without explicit,
+  specific authorization for that compaction.
+- `verify_committed_archive_chain` and `verify_paper_state_archive` perform live
+  read-only archive/source consistency checks; they require authorization for those
+  reads.
+
+A successful isolated connectivity probe authorizes only its temporary diagnostic key
+lifecycle. It does not authorize any of the operations above.
 
 ## Invariants
 
