@@ -934,6 +934,7 @@ class ScheduledScanTests(unittest.TestCase):
             "status": "EXPIRED",
             "monitor_status": "ACTIVE",
             "generated_at": (self.now - timedelta(hours=1)).isoformat(),
+            "data_timestamp": (self.now - timedelta(minutes=30)).isoformat(),
             "expires_at": (self.now - timedelta(minutes=30)).isoformat(),
             "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
             "direction": "LONG",
