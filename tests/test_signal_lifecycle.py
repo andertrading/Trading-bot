@@ -264,6 +264,38 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
         self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
 
+    def test_replay_skips_bars_at_or_behind_persisted_cursor(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        signal["last_market_data_timestamp"] = "2026-11-21T12:15:00+00:00"
+        bars = [
+            {
+                "timestamp": "2026-11-21T12:00:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 177.0, "close": 179.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:30:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 179.5, "close": 180.5,
+            },
+        ]
+
+        updated, event = advance_signal(
+            signal,
+            NOW + timedelta(minutes=45),
+            latest_price=180.5,
+            latest_high=181.0,
+            latest_low=179.5,
+            latest_data_timestamp=bars[-1]["timestamp"],
+            completed_bars=bars,
+        )
+
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ACTIVE")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            "2026-11-21T12:30:00+00:00",
+        )
+
+
     def test_replays_intermediate_completed_bars_after_provider_delay(self):
         signal = build_signal_record(candidate(), NOW, 30)
         bars = [
