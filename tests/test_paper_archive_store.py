@@ -514,7 +514,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         ):
             first = store.stage_bundle(archive_bundle(2), allow_archive_writes=True)
             created_after_first = state["created"]
-            second = store.stage_bundle(archive_bundle(2))
+            second = store.stage_bundle(archive_bundle(2), allow_archive_writes=True)
 
         self.assertEqual(first["status"], "STAGED_AND_READ_BACK_VERIFIED")
         self.assertEqual(first["record_count"], 2)
@@ -558,7 +558,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
             with self.assertRaisesRegex(RuntimeError, "interruption"):
-                store.stage_bundle(bundle)
+                store.stage_bundle(bundle, allow_archive_writes=True)
 
         self.assertEqual(len(remote), 1)
         self.assertFalse(any(":manifest:" in key for key in remote))
