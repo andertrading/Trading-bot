@@ -696,12 +696,20 @@ def process_signal_bar(
                 target_touched = high >= target
                 # Ambiguous path: assume stop happened before entry; do not
                 # manufacture a fill from an OHLC candle with unknown ordering.
-                if entry_touched and stop_touched:
+                if opening <= stop:
+                    # A gap through the stop invalidates the setup before
+                    # any entry can be assumed.
+                    trade.update({
+                        "status": "NO_FILL_STOP_TOUCHED",
+                        "completed_at": timestamp.isoformat(),
+                    })
+                elif entry_touched and stop_touched and opening < entry:
+                    # The bar opened below entry: OHLC cannot establish
+                    # whether entry or stop was touched first.
                     trade.update({"status": "NO_FILL_AMBIGUOUS_ENTRY_STOP",
                                   "completed_at": timestamp.isoformat()})
-                elif stop_touched:
-                    # A stop touch before entry invalidates the setup; never
-                    # allow a later candle to fill the stale entry.
+                elif stop_touched and opening < entry:
+                    # Stop was touched before the reference entry.
                     trade.update({"status": "NO_FILL_STOP_TOUCHED",
                                   "completed_at": timestamp.isoformat()})
                 elif opening >= target:
@@ -942,9 +950,15 @@ def process_signal_bar(
                                         + cash_reserved
                                     )
                                 _refresh_costs_status(state)
-                                # If target is touched after entry and stop is not,
-                                # the same candle can close at the target.
-                                if target_touched:
+                                # The open can establish entry before later
+                                # intrabar touches. Stop wins if both levels are hit.
+                                if stop_touched:
+                                    _finish_trade(
+                                        state, trade, stop, timestamp.isoformat(), "STOP",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+                                elif target_touched:
                                     _finish_trade(
                                         state, trade, target, timestamp.isoformat(), "TARGET",
                                         economic_registry=economic_registry,
