@@ -3239,6 +3239,63 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
 
 
 
+
+    @patch.dict(os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"})
+    @patch.object(engine, "_get_cached_data", return_value=None)
+    @patch.object(engine, "_save_cached_data")
+    @patch.object(engine, "_download_yahoo")
+    def test_opt_in_daily_backtest_uses_yahoo_without_changing_live_provider(
+        self, download_yahoo, save_cache, get_cache
+    ):
+        index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
+        frame = pd.DataFrame(
+            {
+                "Open": np.full(len(index), 100.0),
+                "High": np.full(len(index), 102.0),
+                "Low": np.full(len(index), 99.0),
+                "Close": np.full(len(index), 101.0),
+                "Volume": np.full(len(index), 1000.0),
+            },
+            index=index,
+        )
+        download_yahoo.return_value = frame
+
+        result = engine.download_data("BTC", "1d")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "yahoo")
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        download_yahoo.assert_called_once_with("BTC", engine._asset_config("BTC"), "1d")
+        save_cache.assert_called_once()
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(engine, "_get_cached_data", return_value=None)
+    @patch.object(engine, "_save_cached_data")
+    @patch.object(engine, "_download_twelvedata")
+    def test_daily_live_provider_remains_twelvedata_when_backtest_fallback_is_off(
+        self, download_twelvedata, save_cache, get_cache
+    ):
+        index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
+        frame = pd.DataFrame(
+            {
+                "Open": np.full(len(index), 100.0),
+                "High": np.full(len(index), 102.0),
+                "Low": np.full(len(index), 99.0),
+                "Close": np.full(len(index), 101.0),
+                "Volume": np.full(len(index), 1000.0),
+            },
+            index=index,
+        )
+        download_twelvedata.return_value = frame
+
+        result = engine.download_data("BTC", "1d")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "twelvedata")
+        self.assertFalse(result.attrs["price_adjustment_verified"])
+        download_twelvedata.assert_called_once_with("BTC", engine._asset_config("BTC"), "1d")
+        save_cache.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
 
