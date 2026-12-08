@@ -144,6 +144,36 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertIn("paper_forward_15m", store.state)
         self.assertIn("paper_forward_15m_verified", store.state)
 
+    def test_daily_scan_does_not_read_or_overwrite_intraday_paper_ledger(self):
+        store = MemoryStore("url", "token")
+        intraday_paper = new_paper_state()
+        intraday_verified = new_paper_state()
+        store.state["paper_forward_15m"] = copy.deepcopy(intraday_paper)
+        store.state["paper_forward_15m_verified"] = copy.deepcopy(intraday_verified)
+        daily_scan = copy.deepcopy(self.scan)
+        daily_scan["timeframes"] = ["1d"]
+        daily_scan["results"][0]["timeframe"] = "1d"
+        captured = {}
+
+        def scan_with_ledger(**kwargs):
+            captured["paper_portfolio_state"] = copy.deepcopy(
+                kwargs["paper_portfolio_state"]
+            )
+            return daily_scan
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", side_effect=scan_with_ledger
+        ):
+            scheduled_scan.run_scheduled_scan("1d")
+
+        self.assertEqual(captured["paper_portfolio_state"], new_paper_state())
+        self.assertEqual(store.state["paper_forward_15m"], intraday_paper)
+        self.assertEqual(store.state["paper_forward_15m_verified"], intraday_verified)
+        self.assertIn("paper_forward_1d", store.state)
+        self.assertIn("paper_forward_1d_verified", store.state)
+
     def test_legacy_shared_paper_history_blocks_automatic_timeframe_split(self):
         store = MemoryStore("url", "token")
         legacy = new_paper_state()
