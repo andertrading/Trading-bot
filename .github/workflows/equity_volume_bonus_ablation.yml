@@ -44,6 +44,7 @@ jobs:
           python - <<'PY'
           import json
           import math
+          import pandas as pd
           from pathlib import Path
 
           files = sorted(Path("research_results").glob("*.json"))
@@ -60,8 +61,14 @@ jobs:
               assert result["source"] == "yahoo_split_adjusted_daily_snapshot"
               assert result["capture_github_run_id"] == "48180062966"
               assert result["same_ohlcv_snapshot_for_both_variants"] is True
+              assert result["evaluation_period"] == "VALIDATION_ONLY"
+              assert result["final_holdout_used"] is False
+              validation_start = pd.Timestamp(result["validation_start_utc"])
+              holdout_start = pd.Timestamp(result["locked_holdout_start_utc"])
+              assert validation_start < holdout_start
               assert result["cost_adjusted_verified_performance"] is None
               assert result["source_row_count"] >= 220
+              assert result["source_snapshot_row_count"] >= result["source_row_count"]
               assert result["source_snapshot_sha256"]
 
               variants = {}
@@ -77,6 +84,15 @@ jobs:
                   assert len(rows) == metrics["trades"], (
                       f"{path}: {variant} trade count does not match exported rows"
                   )
+                  for trade in rows:
+                      signal_time = pd.Timestamp(trade["signal_time"])
+                      exit_time = pd.Timestamp(trade["exit_time"])
+                      assert validation_start <= signal_time < holdout_start, (
+                          f"{path}: trade signal escaped OOS validation"
+                      )
+                      assert exit_time < holdout_start, (
+                          f"{path}: trade exit entered locked final holdout"
+                      )
                   assert math.isfinite(metrics["total_R"])
                   keyed = {(row["signal_time"], row["entry_time"]): row for row in rows}
                   assert len(keyed) == len(rows), f"{path}: duplicate signal/entry key"
