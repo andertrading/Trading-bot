@@ -1,8 +1,9 @@
 """Research-only paired volume-bonus ablation on verified Yahoo stock snapshots.
 
-Uses immutable daily OHLCV snapshots produced by backtest run #93. The ON/OFF
-variants differ only by validated volume-provenance metadata at the scoring
-boundary. No network access, production changes, or live trading.
+Uses immutable daily OHLCV snapshots produced by backtest run #93. Only the
+walk-forward validation window is evaluated; the final holdout is excluded
+before indicators are calculated. ON/OFF variants differ only by validated
+volume-provenance metadata at the scoring boundary.
 """
 from __future__ import annotations
 
@@ -12,8 +13,8 @@ import json
 import sys
 from pathlib import Path
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -24,8 +25,9 @@ def load_stock_snapshot(root: Path, asset: str):
     directory = root / "historicos_backtest_v3"
     csv_path = directory / f"{asset}__1d.csv"
     metadata_path = directory / f"{asset}__1d.json"
-    if not csv_path.is_file() or not metadata_path.is_file():
-        raise FileNotFoundError(f"Missing immutable snapshot for {asset}")
+    walkforward_path = root / "strategy_research_walkforward.csv"
+    if not csv_path.is_file() or not metadata_path.is_file() or not walkforward_path.is_file():
+        raise FileNotFoundError(f"Missing immutable snapshot or walk-forward boundaries for {asset}")
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     if metadata.get("asset") != asset or metadata.get("timeframe") != "1d":
@@ -48,51 +50,78 @@ def load_stock_snapshot(root: Path, asset: str):
     if digest != metadata.get("sha256"):
         raise ValueError(f"{asset}: SHA-256 does not match immutable metadata")
 
-    frame = pd.read_csv(csv_path)
+    wf = pd.read_csv(walkforward_path)
+    asset_wf = wf[(wf["asset"] == asset) & (wf["timeframe"] == "1d")]
+    validation_starts = asset_wf.loc[
+        asset_wf["period"] == "OUT_OF_SAMPLE_FOLD_1", "fold_start_utc"
+    ].dropna().unique()
+    holdout_starts = asset_wf.loc[
+        asset_wf["period"] == "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED", "fold_start_utc"
+    ].dropna().unique()
+    if len(validation_starts) != 1 or len(holdout_starts) != 1:
+        raise ValueError(f"{asset}: walk-forward validation/holdout boundaries are ambiguous")
+    validation_start = pd.Timestamp(validation_starts[0])
+    holdout_start = pd.Timestamp(holdout_starts[0])
+    if validation_start.tzinfo is None or holdout_start.tzinfo is None:
+        raise ValueError(f"{asset}: walk-forward boundaries must be timezone-aware")
+    validation_start = validation_start.tz_convert("UTC")
+    holdout_start = holdout_start.tz_convert("UTC")
+    if validation_start >= holdout_start:
+        raise ValueError(f"{asset}: invalid validation/holdout ordering")
+
+    raw = pd.read_csv(csv_path)
     required = {"timestamp", "Open", "High", "Low", "Close", "Volume"}
-    if not required.issubset(frame.columns):
-        raise ValueError(f"{asset}: missing columns {sorted(required - set(frame.columns))}")
-    if len(frame) != metadata.get("row_count"):
+    if not required.issubset(raw.columns):
+        raise ValueError(f"{asset}: missing columns {sorted(required - set(raw.columns))}")
+    if len(raw) != metadata.get("row_count"):
         raise ValueError(f"{asset}: row count does not match metadata")
 
-    timestamps = pd.to_datetime(frame.pop("timestamp"), utc=True, errors="coerce")
+    timestamps = pd.to_datetime(raw.pop("timestamp"), utc=True, errors="coerce")
     if timestamps.isna().any():
         raise ValueError(f"{asset}: invalid timestamps")
     if not timestamps.is_monotonic_increasing or timestamps.duplicated().any():
         raise ValueError(f"{asset}: timestamps are not strictly increasing")
 
-    frame.index = pd.DatetimeIndex(timestamps, name="timestamp")
+    raw.index = pd.DatetimeIndex(timestamps, name="timestamp")
     for column in ("Open", "High", "Low", "Close", "Volume"):
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    values = frame[["Open", "High", "Low", "Close", "Volume"]].to_numpy(dtype=float)
+        raw[column] = pd.to_numeric(raw[column], errors="coerce")
+    values = raw[["Open", "High", "Low", "Close", "Volume"]].to_numpy(dtype=float)
     if not np.isfinite(values).all():
         raise ValueError(f"{asset}: non-finite OHLCV value")
-    if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
+    if (raw[["Open", "High", "Low", "Close"]] <= 0).any().any():
         raise ValueError(f"{asset}: non-positive OHLC price")
-    if (frame["Volume"] <= 0).any():
+    if (raw["Volume"] <= 0).any():
         raise ValueError(f"{asset}: stock snapshot must have positive volume on every row")
     invalid_ohlc = (
-        (frame["High"] < frame["Low"])
-        | (frame["High"] < frame["Open"])
-        | (frame["High"] < frame["Close"])
-        | (frame["Low"] > frame["Open"])
-        | (frame["Low"] > frame["Close"])
+        (raw["High"] < raw["Low"])
+        | (raw["High"] < raw["Open"])
+        | (raw["High"] < raw["Close"])
+        | (raw["Low"] > raw["Open"])
+        | (raw["Low"] > raw["Close"])
     )
     if invalid_ohlc.any():
         raise ValueError(f"{asset}: incoherent OHLC candle")
 
+    zero_count_full = int((raw["Volume"] == 0).sum())
+    positive_count_full = int((raw["Volume"] > 0).sum())
+    if zero_count_full != metadata.get("volume_zero_count_before_normalization"):
+        raise ValueError(f"{asset}: full-history zero-volume count mismatch")
+    if positive_count_full != metadata.get("volume_positive_count_before_normalization"):
+        raise ValueError(f"{asset}: full-history positive-volume count mismatch")
+    if zero_count_full + positive_count_full != len(raw):
+        raise ValueError(f"{asset}: full-history volume provenance counts do not reconcile")
+
+    full_row_count = len(raw)
+    # Drop the locked final holdout before indicators are calculated. Keep the
+    # development history for indicator warm-up, but score trades only in OOS.
+    frame = raw.loc[raw.index < holdout_start].copy()
+    if not (frame.index >= validation_start).any():
+        raise ValueError(f"{asset}: no validation candles remain before locked holdout")
     zero_count = int((frame["Volume"] == 0).sum())
     positive_count = int((frame["Volume"] > 0).sum())
-    if zero_count != metadata.get("volume_zero_count_before_normalization"):
-        raise ValueError(f"{asset}: zero-volume count mismatch")
-    if positive_count != metadata.get("volume_positive_count_before_normalization"):
-        raise ValueError(f"{asset}: positive-volume count mismatch")
-    if zero_count + positive_count != len(frame):
-        raise ValueError(f"{asset}: volume provenance counts do not reconcile")
-
     frame.attrs.update({
-        "volume_quality": metadata["volume_quality"],
-        "volume_column_present": metadata["volume_column_present"],
+        "volume_quality": "available",
+        "volume_column_present": True,
         "volume_zero_count_before_normalization": zero_count,
         "volume_positive_count_before_normalization": positive_count,
         "volume_invalid_count_before_normalization": 0,
@@ -100,10 +129,11 @@ def load_stock_snapshot(root: Path, asset: str):
         "price_adjustment_policy": metadata["adjustment_policy"],
         "price_adjustment_verified": metadata["price_adjustment_verified"],
     })
-    return frame, metadata, digest
+    return frame, metadata, digest, validation_start, holdout_start, full_row_count
 
 
-def run_variant(data, asset: str, volume_bonus_enabled: bool):
+def run_variant(data, asset: str, volume_bonus_enabled: bool,
+                validation_start: pd.Timestamp, holdout_start: pd.Timestamp):
     import backtest_v3
 
     original_download = backtest_v3.download_history
@@ -129,6 +159,16 @@ def run_variant(data, asset: str, volume_bonus_enabled: bool):
             frame = positional[0]
         if frame is None or not hasattr(frame, "attrs"):
             raise RuntimeError("Scorer did not receive a DataFrame with provenance attrs")
+        index = kwargs.get("index")
+        if index is None and len(positional) > 3:
+            index = positional[3]
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise RuntimeError(f"{asset}: scorer received invalid candle index")
+        timestamp = frame.index[index]
+        # Keep development candles solely for indicator warm-up. Evaluate and
+        # count signals only inside OOS validation; never enter locked holdout.
+        if timestamp < validation_start or timestamp >= holdout_start:
+            return {"action": "NO TRADE"}
 
         attrs = frame.attrs
         original_attrs = dict(attrs)
@@ -177,6 +217,13 @@ def run_variant(data, asset: str, volume_bonus_enabled: bool):
         trades, error = backtest_v3.run_backtest(asset, asset, "1d")
         if error:
             raise RuntimeError(f"{asset}: backtest failed: {error}")
+        for trade in trades:
+            signal_time = pd.Timestamp(trade["signal_time"])
+            exit_time = pd.Timestamp(trade["exit_time"])
+            if signal_time < validation_start or signal_time >= holdout_start:
+                raise RuntimeError(f"{asset}: trade signal escaped OOS validation")
+            if exit_time >= holdout_start:
+                raise RuntimeError(f"{asset}: trade exit entered locked holdout")
         metrics = backtest_v3.calculate_metrics(trades)
         diagnostics = list(backtest_v3.SIGNAL_DIAGNOSTICS)
         return {
@@ -213,9 +260,11 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
-    data, metadata, digest = load_stock_snapshot(args.snapshot_root, args.asset)
-    with_bonus = run_variant(data, args.asset, True)
-    without_bonus = run_variant(data, args.asset, False)
+    data, metadata, digest, validation_start, holdout_start, full_row_count = (
+        load_stock_snapshot(args.snapshot_root, args.asset)
+    )
+    with_bonus = run_variant(data, args.asset, True, validation_start, holdout_start)
+    without_bonus = run_variant(data, args.asset, False, validation_start, holdout_start)
 
     output = {
         "asset": args.asset,
@@ -224,10 +273,15 @@ def main():
         "research_only": True,
         "production_changes": False,
         "same_ohlcv_snapshot_for_both_variants": True,
+        "evaluation_period": "VALIDATION_ONLY",
+        "validation_start_utc": validation_start.isoformat(),
+        "locked_holdout_start_utc": holdout_start.isoformat(),
+        "final_holdout_used": False,
         "volume_bonus_definition": "+10 score points when validated relative volume >= 1.2",
         "cost_adjusted_verified_performance": None,
         "capture_github_run_id": "48180062966",
         "source_snapshot_sha256": digest,
+        "source_snapshot_row_count": full_row_count,
         "source_row_count": len(data),
         "source_first_timestamp": str(data.index[0]),
         "source_last_timestamp": str(data.index[-1]),
@@ -255,6 +309,8 @@ def main():
     print(json.dumps({
         "asset": args.asset,
         "interval": "1d",
+        "validation_start_utc": output["validation_start_utc"],
+        "locked_holdout_start_utc": output["locked_holdout_start_utc"],
         "with_bonus_trades": output["with_volume_bonus"]["trades"],
         "without_bonus_trades": output["without_volume_bonus"]["trades"],
         "with_bonus_R": output["with_volume_bonus"]["total_R"],
