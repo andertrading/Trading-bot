@@ -235,6 +235,13 @@ def _sha256_file(path):
 
 
 def _provider_for_asset(asset, interval):
+    if (
+        interval == "1d"
+        and os.getenv(
+            "BACKTEST_DAILY_YAHOO_FALLBACK", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
+        return "yahoo"
     if asset in LONDON_ASSETS and interval == "1d":
         if os.getenv(
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
