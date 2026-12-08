@@ -317,6 +317,24 @@ def new_bar_admission_context(state: dict, bar_timestamp: str) -> dict:
     }
 
 
+def prune_terminal_processed_bars(state: dict) -> int:
+    """Drop replay cursors only when both ledgers no longer need bar updates.
+
+    Closed/rejected trade records remain untouched: they are the authoritative
+    accounting evidence used by reconciliation, performance metrics and audit.
+    """
+    _validate_state(state)
+    removable = [
+        signal_id
+        for signal_id, trade in state["trades"].items()
+        if trade.get("status") not in {"WAITING", "OPEN"}
+        and signal_id in state["processed_bars"]
+    ]
+    for signal_id in removable:
+        del state["processed_bars"][signal_id]
+    return len(removable)
+
+
 def paper_portfolio_snapshot(
     state: dict,
     expected_initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD,
