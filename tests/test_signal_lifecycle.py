@@ -605,6 +605,34 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertIn("open_trade", loaded["signals"])
         self.assertIn("waiting_trade", loaded["signals"])
 
+
+    def test_upstash_state_write_rejects_oversized_request_before_post(self):
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": None})
+
+        store = UpstashSignalStateStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=100,
+        )
+        signal = build_signal_record(candidate(), NOW, 30)
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post"
+        ) as post_mock:
+            with self.assertRaisesRegex(ValueError, "request byte limit"):
+                store.upsert(signal)
+        post_mock.assert_not_called()
+
+    def test_upstash_state_request_limit_rejects_invalid_values(self):
+        for invalid in (True, 0, -1, 10_000_001, 1.5):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "between 1 and 10 MB"):
+                    UpstashSignalStateStore(
+                        "https://example.upstash.io",
+                        "test-token",
+                        max_request_bytes=invalid,
+                    )
+
     def test_upstash_store_requires_credentials(self):
         with self.assertRaises(ValueError):
             UpstashSignalStateStore("", "")
