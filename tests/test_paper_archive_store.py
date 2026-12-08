@@ -232,6 +232,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
     def test_archive_store_rejects_unsafe_connection_configuration(self):
         invalid_configs = [
             {"url": "http://example.upstash.io"},
+            {"url": "https://"},
             {"namespace": ":"},
             {"namespace": "bad/name"},
             {"timeout": float("nan")},
