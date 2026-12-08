@@ -1874,6 +1874,31 @@ class TestDailyGaps(unittest.TestCase):
         ])
         self.assertFalse(engine._has_daily_gaps(df, "ETH"))
 
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
+    def test_extended_history_still_ignores_crypto_gap_outside_retained_lookback(self):
+        df = self.make_daily([
+            "2020-11-12",
+            "2020-11-15",
+            "2026-11-19",
+            "2026-11-20",
+        ])
+        self.assertFalse(engine._has_daily_gaps(df, "ETH"))
+
+    @patch.dict(os.environ, {
+        "BACKTEST_EXTENDED_DAILY_HISTORY": "true",
+        "BACKTEST_DAILY_LOOKBACK_DAYS": "730",
+    })
+    def test_extended_history_still_rejects_crypto_gap_inside_retained_lookback(self):
+        df = self.make_daily([
+            "2026-11-16",
+            "2026-11-18",
+            "2026-11-19",
+            "2026-11-20",
+        ])
+        with self.assertLogs("data_engine", level="ERROR") as captured:
+            self.assertTrue(engine._has_daily_gaps(df, "ETH"))
+        self.assertIn("anterior=2026-11-16T00:00:00+00:00", "\\n".join(captured.output))
+
 
     def test_accepts_us_weekend_gap(self):
         df = self.make_daily([
