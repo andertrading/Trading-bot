@@ -690,13 +690,20 @@ def _simulate_portfolio_net(
                 "NET_SCENARIO_BLOCKED: precio de salida ausente para "
                 + str(row.get("asset"))
             )
-        # backtest_v3 serializes result_R rounded to four decimals. Allow
-        # only that documented quantization error when reconciling the exact
-        # exit price; a larger discrepancy remains a hard scenario blocker.
+        # backtest_v3 serializes entry/stop/exit to 6 decimals and result_R
+        # to 4 decimals. For low-priced assets, price quantization can exceed
+        # 0.00005 R, so derive a strict tolerance from the serialized precision.
+        risk_per_unit = float(row["risk_per_unit"])
         implied_result_r = (
             float(exit_price) - float(row["entry"])
-        ) / float(row["risk_per_unit"])
-        if abs(implied_result_r - float(row["result_R"])) > 0.0000501:
+        ) / risk_per_unit
+        serialized_r = float(row["result_R"])
+        rounding_tolerance_r = (
+            0.0000501
+            + (1.000001 + abs(serialized_r)) * 0.000001
+            / risk_per_unit
+        )
+        if abs(implied_result_r - serialized_r) > rounding_tolerance_r:
             raise ValueError(
                 "NET_SCENARIO_BLOCKED: exit price no concuerda con result_R para "
                 + str(row.get("asset"))
