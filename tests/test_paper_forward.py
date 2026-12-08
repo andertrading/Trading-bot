@@ -41,6 +41,21 @@ class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
 
+    def test_paper_simulator_rejects_short_signals_until_supported(self):
+        item = signal("short-not-supported")
+        item["direction"] = "SHORT"
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 100, 101, 99.5, 100),
+        )
+
+        trade = self.state["trades"]["short-not-supported"]
+        self.assertEqual(trade["status"], "REJECTED_UNSUPPORTED_DIRECTION")
+        self.assertNotIn("entry_fill_price", trade)
+
+
     def test_paper_entry_rejects_actual_execution_rr_below_strategy_minimum(self):
         item = signal("gap-rejected-rr")
         process_signal_bar(
