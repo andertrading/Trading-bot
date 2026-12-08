@@ -2,6 +2,8 @@ import unittest
 
 import pandas as pd
 
+import backtest_v3 as bt
+
 from strategy_research import (
     _chronological_period_bounds,
     _out_of_sample_trades,
@@ -568,7 +570,7 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
                 ],
             )
 
-    def test_net_portfolio_hybrid_uses_usdc_only_fee_tiers(self):
+    def test_net_portfolio_hybrid_uses_single_usdc_fee_proxy(self):
         scenarios = {
             name: (model, note)
             for name, model, note in _net_portfolio_cost_scenarios()
@@ -579,43 +581,42 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             {
                 "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
                 "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT",
-                "ETORO_STOCKS_BITVAVO_USDC_MAKER",
-                "ETORO_STOCKS_BITVAVO_USDC_MAKER_STOCK_2USD",
-                "ETORO_STOCKS_BITVAVO_USDC_TAKER",
-                "ETORO_STOCKS_BITVAVO_USDC_TAKER_STOCK_2USD",
+                "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+                "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_2USD",
             },
         )
-        low_stock, low_note = scenarios[
-            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT"
+        low_stock, low_note = scenarios["ETORO_REAL_STOCK_1USD_CRYPTO_1PCT"]
+        high_stock, high_note = scenarios["ETORO_REAL_STOCK_2USD_CRYPTO_1PCT"]
+        hybrid, hybrid_note = scenarios[
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD"
         ]
-        high_stock, high_note = scenarios[
-            "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT"
+        hybrid_high, hybrid_high_note = scenarios[
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_2USD"
         ]
-        maker, maker_note = scenarios["ETORO_STOCKS_BITVAVO_USDC_MAKER"]
-        maker_high, maker_high_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_STOCK_2USD"
-        ]
-        taker, taker_note = scenarios["ETORO_STOCKS_BITVAVO_USDC_TAKER"]
-        taker_high, taker_high_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_STOCK_2USD"
-        ]
+
         self.assertEqual(low_stock["stock_fee_per_side_usd"], 1.0)
         self.assertEqual(high_stock["stock_fee_per_side_usd"], 2.0)
+        self.assertEqual(hybrid["stock_fee_per_side_usd"], 1.0)
+        self.assertEqual(hybrid["venue"], "HYBRID_ETORO_BITVAVO_USDC")
+        self.assertEqual(hybrid_high["venue"], "HYBRID_ETORO_BITVAVO_USDC")
+        self.assertEqual(hybrid_high["stock_fee_per_side_usd"], 2.0)
         self.assertIn("lower-fee", low_note)
         self.assertIn("upper-fee", high_note)
-        self.assertEqual(maker_high["stock_fee_per_side_usd"], 2.0)
-        self.assertEqual(taker_high["stock_fee_per_side_usd"], 2.0)
-
-        self.assertEqual(maker["crypto_rate_by_asset"]["BTC"], 0.0005)
-        self.assertEqual(maker_high["crypto_rate_by_asset"]["BTC"], 0.0005)
-        self.assertEqual(taker_high["crypto_rate_by_asset"]["BTC"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["ETH"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["SOL"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["XRP"], 0.0005)
-        self.assertNotIn("XLM", maker["crypto_rate_by_asset"])
+        self.assertEqual(
+            hybrid["crypto_rate_by_asset"],
+            {"BTC": 0.0005, "ETH": 0.0005, "SOL": 0.0005, "XRP": 0.0005},
+        )
+        self.assertEqual(
+            hybrid_high["crypto_rate_by_asset"],
+            hybrid["crypto_rate_by_asset"],
+        )
+        self.assertIn("not a maker/taker comparison", hybrid_note)
+        self.assertIn("not a maker/taker comparison", hybrid_high_note)
+        self.assertNotIn("XLM", hybrid["crypto_rate_by_asset"])
         self.assertNotIn("EUR", " ".join(scenarios))
         for _, note in scenarios.values():
             self.assertNotIn("EUR", note)
+
 
     def test_broker_cost_sensitivity_models_published_fee_scenarios(self):
         assets = {
@@ -834,6 +835,35 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             ),
             [],
         )
+
+
+class TestResearchNetPortfolioIntegration(unittest.TestCase):
+
+    def test_backtest_v3_export_executes_execution_costs_path(self):
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "15m",
+            "entry_time": "2026-01-01T10:00:00Z",
+            "exit_time": "2026-01-01T11:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "score": 80,
+            "result_R": 1.0,
+            "exit": 110.0,
+        }
+        result = bt.simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 3.0)
+        self.assertTrue(result["summary"]["costs_included"])
+        self.assertFalse(result["summary"]["net_performance_validated"])
 
 
 if __name__ == "__main__":

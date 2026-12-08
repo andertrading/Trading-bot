@@ -480,7 +480,12 @@ STRATEGIES = {
 
 
 def _net_portfolio_cost_scenarios():
-    """Commission-only sensitivities; spreads remain a separate axis."""
+    """Commission-only sensitivities; Bitvavo rate is a single unverified proxy.
+
+    No maker/taker distinction is claimed: the available inputs assign the
+    same 0.05% per-side rate to both, so they are represented once only.
+    Spreads remain a separate sensitivity axis.
+    """
     common = {
         "venue": "ETORO_REAL",
         "stock_fee_per_side_usd": 1.0,
@@ -493,10 +498,18 @@ def _net_portfolio_cost_scenarios():
         "SOL": 0.0005,
         "XRP": 0.0005,
     }
-    # Only USD-pegged USDC quote scenarios are included. XLM is
-    # excluded until a USD/USDC quote and its fee tier are verified.
-    maker_rates = dict(bitvavo_usdc_rates)
-    taker_rates = dict(bitvavo_usdc_rates)
+    # Single hypothetical Bitvavo-USDC fee proxy; XLM excluded because its
+    # USD/USDC quote and applicable fee tier have not been verified.
+    hybrid = {
+        **common,
+        "venue": "HYBRID_ETORO_BITVAVO_USDC",
+        "crypto_rate_by_asset": dict(bitvavo_usdc_rates),
+    }
+    hybrid_high_stock = {
+        **high_stock_fee,
+        "venue": "HYBRID_ETORO_BITVAVO_USDC",
+        "crypto_rate_by_asset": dict(bitvavo_usdc_rates),
+    }
     return [
         (
             "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
@@ -517,59 +530,30 @@ def _net_portfolio_cost_scenarios():
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER",
-            {
-                **common,
-                "crypto_rate_by_asset": maker_rates,
-            },
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+            hybrid,
             (
-                "Hybrid commission proxy: eToro real stocks/ETFs at $1 per "
-                "stock side; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% per side "
-                "and XLM excluded from this USD-quoted scenario. USDC/USD is assumed 1:1; depeg, market spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
+                "Hypothetical hybrid commission proxy: eToro real stocks at "
+                "$1 per side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at "
+                "0.05% per side. This is not a maker/taker comparison; the "
+                "applicable Bitvavo account tier is unverified. USDC/USD is "
+                "assumed 1:1; depeg, spread, slippage, deposit/withdrawal and "
+                "network costs excluded."
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_STOCK_2USD",
-            {
-                **high_stock_fee,
-                "crypto_rate_by_asset": maker_rates,
-            },
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_2USD",
+            hybrid_high_stock,
             (
-                "Hybrid upper stock-fee proxy: eToro real stocks at $2 per "
-                "side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% "
-                "per side; XLM is excluded until a USD/USDC quote is verified. USDC/USD is assumed 1:1; depeg, spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
-            ),
-        ),
-        (
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER",
-            {
-                **common,
-                "crypto_rate_by_asset": taker_rates,
-            },
-            (
-                "Hybrid commission proxy: eToro real stocks/ETFs at $1 per "
-                "stock side; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% per side "
-                "and XLM is excluded until a USD/USDC quote is verified. USDC/USD is assumed 1:1; depeg, market spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
-            ),
-        ),
-        (
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_STOCK_2USD",
-            {
-                **high_stock_fee,
-                "crypto_rate_by_asset": taker_rates,
-            },
-            (
-                "Hybrid upper stock-fee proxy: eToro real stocks at $2 per "
-                "side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% "
-                "per side and XLM excluded from this USD-quoted scenario. USDC/USD is assumed 1:1; depeg, spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
+                "Hypothetical hybrid upper stock-fee proxy: eToro real stocks "
+                "at $2 per side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC "
+                "at 0.05% per side. This is not a maker/taker comparison; "
+                "the applicable Bitvavo account tier is unverified. USDC/USD "
+                "is assumed 1:1; depeg, spread, slippage, deposit/withdrawal "
+                "and network costs excluded."
             ),
         ),
     ]
-
 
 def _asset_class_universes(asset_names, assets_config=None):
     """Return deterministic stock/crypto subsets for isolated portfolio tests."""
@@ -1628,8 +1612,7 @@ def main():
                             item for item in all_cost_scenarios
                             if item[0] in {
                                 "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
-                                "ETORO_STOCKS_BITVAVO_USDC_MAKER",
-                                "ETORO_STOCKS_BITVAVO_USDC_TAKER",
+                                "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
                             }
                         ]
                     for broker_scenario, cost_model, fee_model_note in relevant_scenarios:

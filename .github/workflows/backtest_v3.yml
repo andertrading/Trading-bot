@@ -12,7 +12,7 @@ permissions:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     env:
       BACKTEST_DATA_MODE: download
@@ -145,6 +145,23 @@ jobs:
           )
           PY
 
+      - name: Ejecutar investigación walk-forward y escenarios netos
+        env:
+          BACKTEST_DATA_MODE: replay
+        run: python strategy_research.py
+
+      - name: Comprobar resultados de investigación
+        run: |
+          set -e
+          test -f strategy_research_summary.csv
+          test -f strategy_research_walkforward.csv
+          test -f strategy_research_status.json
+          test -f strategy_research_broker_cost_scenarios.csv
+          test -f strategy_research_net_aware_portfolio.csv
+          test -f strategy_research_core_net_aware_portfolio.csv
+          test -f strategy_research_mtf_asset_class_net_portfolio.csv
+          echo "Investigación walk-forward y escenarios netos generados."
+
       - name: Generar informe técnico ampliado
         if: always()
         run: |
@@ -167,6 +184,22 @@ jobs:
               "operaciones_cartera_backtest_v3.csv",
               "rechazos_cartera_backtest_v3.csv",
               "resultados_cartera_backtest_v3.csv",
+              "strategy_research_summary.csv",
+              "strategy_research_walkforward.csv",
+              "strategy_research_trades.csv",
+              "strategy_research_errors.csv",
+              "strategy_research_portfolio.csv",
+              "strategy_research_oos_portfolio.csv",
+              "strategy_research_net_aware_portfolio.csv",
+              "strategy_research_core_net_aware_portfolio.csv",
+              "strategy_research_mtf_asset_class_net_portfolio.csv",
+              "strategy_research_synchronized_calendar.csv",
+              "strategy_research_core_synchronized_calendar.csv",
+              "strategy_research_coverage.csv",
+              "strategy_research_broker_cost_scenarios.csv",
+              "strategy_research_history_calendar_coverage.csv",
+              "strategy_research_core_history_calendar_coverage.csv",
+              "strategy_research_synchronized_broker_cost_scenarios.csv",
           ]
 
           summary_path = os.environ["GITHUB_STEP_SUMMARY"]
@@ -225,7 +258,7 @@ jobs:
               "- Proveedores históricos: según el enrutamiento del motor live (Twelve Data, Yahoo Finance o EODHD).",
               "- Ajuste de precios: política nativa de cada proveedor; equivalencia entre fuentes no verificada.",
               "- Costes: modelo eToro parcial con tarifas públicas base; spread bid-ask real, conversión y financiación variable quedan sin precio cuando faltan datos.",
-              "- Sizing: la simulación de cartera asigna riesgo y efectivo compartidos; el modelo de costes por operación sigue siendo un escenario independiente y no se resta del P&L de cartera.",
+              "- Sizing: el backtest base conserva una cartera bruta; strategy_research genera además escenarios hipotéticos netos con costes descontados y sizing sobre equity neta. Esos escenarios no son costes verificados ni resultados operativos validados.",
               "",
           ]
 
@@ -461,11 +494,30 @@ jobs:
               "Tampoco modela correlaciones ni concentración por activo.\n"
           )
 
+          net_research = data.get("strategy_research_net_aware_portfolio.csv")
+          if net_research is not None:
+              report.append("\n## 13. Investigación de cartera neta (escenarios hipotéticos)\n")
+              report.append(
+                  "Estas filas descuentan las comisiones y el spread del escenario y "
+                  "recalculan la asignación con equity neta. Las tarifas siguen siendo "
+                  "hipótesis no verificadas; net_performance_validated permanece false.\n"
+              )
+              report.append(markdown_table(net_research, 80))
+
+          core_net_research = data.get("strategy_research_core_net_aware_portfolio.csv")
+          if core_net_research is not None:
+              report.append("\n### Universo core: acciones y cripto\n")
+              report.append(markdown_table(core_net_research, 80))
+
+          walkforward = data.get("strategy_research_walkforward.csv")
+          if walkforward is not None:
+              report.append(section("Walk-forward y holdout bloqueado", walkforward, 80))
+
           errors = data.get("errores_backtest_v3.csv")
 
           if errors is not None:
               report.append(
-                  section("10. Errores del backtest", errors, 30)
+                  section("14. Errores del backtest", errors, 30)
               )
 
           excluded = data.get("velas_ohlc_excluidas_v3.csv")
@@ -473,7 +525,7 @@ jobs:
           if excluded is not None:
               report.append(
                   section(
-                      "11. Velas OHLC excluidas",
+                      "15. Velas OHLC excluidas",
                       excluded,
                       30,
                   )
@@ -482,7 +534,7 @@ jobs:
           snapshot_dir = Path("historicos_backtest_v3")
           manifest_path = snapshot_dir / "manifest.json"
 
-          report.append("\n## 12. Históricos reproducibles")
+          report.append("\n## 16. Históricos reproducibles")
 
           if manifest_path.is_file():
               try:
@@ -544,6 +596,23 @@ jobs:
             operaciones_cartera_backtest_v3.csv
             rechazos_cartera_backtest_v3.csv
             resultados_cartera_backtest_v3.csv
+            strategy_research_summary.csv
+            strategy_research_walkforward.csv
+            strategy_research_trades.csv
+            strategy_research_errors.csv
+            strategy_research_portfolio.csv
+            strategy_research_oos_portfolio.csv
+            strategy_research_net_aware_portfolio.csv
+            strategy_research_core_net_aware_portfolio.csv
+            strategy_research_mtf_asset_class_net_portfolio.csv
+            strategy_research_synchronized_calendar.csv
+            strategy_research_core_synchronized_calendar.csv
+            strategy_research_coverage.csv
+            strategy_research_broker_cost_scenarios.csv
+            strategy_research_status.json
+            strategy_research_history_calendar_coverage.csv
+            strategy_research_core_history_calendar_coverage.csv
+            strategy_research_synchronized_broker_cost_scenarios.csv
             historicos_backtest_v3/
           if-no-files-found: warn
           retention-days: 90

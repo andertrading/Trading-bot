@@ -357,5 +357,191 @@ class TestPortfolioBacktest(unittest.TestCase):
             simulate_portfolio([], capital_usd=0)
 
 
+    def test_net_scenario_deducts_fixed_stock_commission_once_per_side(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, result_R=1.0,
+            exit_price=110.0,
+        )
+        result = simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        row = result["trades"][0]
+        summary = result["summary"]
+        self.assertAlmostEqual(row["gross_realized_pnl_usd"], 5.0)
+        self.assertAlmostEqual(row["entry_cost_usd"], 1.0)
+        self.assertAlmostEqual(row["exit_cost_usd"], 1.0)
+        self.assertAlmostEqual(row["total_cost_usd"], 2.0)
+        self.assertAlmostEqual(row["realized_pnl_usd"], 3.0)
+        self.assertAlmostEqual(summary["ending_equity_usd"], 1003.0)
+        self.assertAlmostEqual(summary["net_pnl_usd"], 3.0)
+        self.assertTrue(summary["costs_included"])
+        self.assertFalse(summary["net_performance_validated"])
+
+    def test_net_scenario_charges_spread_once_across_both_execution_sides(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, result_R=1.0,
+            exit_price=110.0,
+        )
+        result = simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 10,
+            },
+        )
+        row = result["trades"][0]
+        self.assertAlmostEqual(row["entry_cost_usd"], 1.025)
+        self.assertAlmostEqual(row["exit_cost_usd"], 1.0275)
+        self.assertAlmostEqual(row["total_cost_usd"], 2.0525)
+        self.assertAlmostEqual(row["realized_pnl_usd"], 2.9475)
+
+    def test_net_equity_reduces_the_risk_budget_for_later_trades(self):
+        first = self.make_trade(
+            asset="AAPL", entry_time="2026-01-01T10:00:00Z",
+            exit_time="2026-01-01T11:00:00Z", result_R=1.0,
+            exit_price=110.0,
+        )
+        second = self.make_trade(
+            asset="MSFT", entry_time="2026-01-01T12:00:00Z",
+            exit_time="2026-01-01T13:00:00Z", result_R=1.0,
+            exit_price=110.0,
+        )
+        result = simulate_portfolio(
+            [first, second],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertAlmostEqual(result["trades"][0]["allocated_risk_usd"], 5.0)
+        self.assertAlmostEqual(result["trades"][1]["allocated_risk_usd"], 5.015)
+        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 6.015)
+
+    def test_net_crypto_fee_uses_asset_specific_rate_and_excludes_unpriced_asset(self):
+        btc = self.make_trade(
+            asset="BTC", entry=100.0, stop=90.0, result_R=1.0,
+            exit_price=110.0,
+        )
+        xlm = self.make_trade(
+            asset="XLM", entry_time="2026-01-02T10:00:00Z",
+            exit_time="2026-01-02T11:00:00Z", entry=100.0, stop=90.0,
+            result_R=1.0, exit_price=110.0,
+        )
+        result = simulate_portfolio(
+            [btc, xlm],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "HYBRID_ETORO_BITVAVO_USDC",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "crypto_rate_by_asset": {"BTC": 0.0005},
+                "spread_bps": 0,
+            },
+        )
+        self.assertEqual(len(result["trades"]), 1)
+        self.assertEqual(result["trades"][0]["asset"], "BTC")
+        self.assertAlmostEqual(result["trades"][0]["entry_cost_usd"], 0.025)
+        self.assertAlmostEqual(result["trades"][0]["exit_cost_usd"], 0.0275)
+        self.assertIn(
+            "asset_not_in_scenario_crypto_fee_schedule",
+            [row["reason"] for row in result["rejections"]],
+        )
+        self.assertEqual(result["summary"]["trades_rejected"], 1)
+
+    def test_net_scenario_fails_closed_when_exit_price_is_missing_or_inconsistent(self):
+        missing = self.make_trade(asset="AAPL")
+        with self.assertRaisesRegex(ValueError, "NET_SCENARIO_BLOCKED"):
+            simulate_portfolio(
+                [missing],
+                capital_usd=1000.0,
+                execution_costs={
+                    "venue": "ETORO_REAL",
+                    "stock_fee_per_side_usd": 1.0,
+                    "crypto_rate_per_side": 0.01,
+                    "spread_bps": 0,
+                },
+            )
+        inconsistent = self.make_trade(
+            asset="AAPL", result_R=1.0, exit_price=120.0,
+        )
+        with self.assertRaisesRegex(ValueError, "NET_SCENARIO_BLOCKED"):
+            simulate_portfolio(
+                [inconsistent],
+                capital_usd=1000.0,
+                execution_costs={
+                    "venue": "ETORO_REAL",
+                    "stock_fee_per_side_usd": 1.0,
+                    "crypto_rate_per_side": 0.01,
+                    "spread_bps": 0,
+                },
+            )
+
+
+    def test_net_summary_preserves_gross_reference_when_costs_reject_trade(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=1000.0, stop=990.0, result_R=1.0,
+            exit_price=1010.0,
+        )
+        result = simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 501.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        summary = result["summary"]
+        self.assertEqual(result["trades"], [])
+        self.assertEqual(summary["trades_accepted"], 0)
+        self.assertEqual(summary["trades_rejected"], 1)
+        self.assertAlmostEqual(summary["gross_pnl_usd"], 5.0)
+        self.assertAlmostEqual(summary["gross_ending_equity_usd"], 1005.0)
+        self.assertAlmostEqual(
+            summary["gross_pnl_on_net_accepted_trades_usd"], 0.0
+        )
+        self.assertAlmostEqual(
+            summary["gross_ending_equity_on_net_accepted_trades_usd"], 1000.0
+        )
+        self.assertAlmostEqual(summary["net_pnl_usd"], 0.0)
+        self.assertFalse(summary["net_performance_validated"])
+
+    def test_net_scenario_reserves_entry_and_exit_costs_against_available_cash(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=1000.0, stop=990.0, result_R=1.0,
+            exit_price=1010.0,
+        )
+        result = simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 300.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        row = result["trades"][0]
+        self.assertAlmostEqual(row["allocated_risk_usd"], 4.0)
+        self.assertAlmostEqual(row["notional_usd"], 400.0)
+        self.assertAlmostEqual(row["entry_cost_usd"], 300.0)
+        self.assertAlmostEqual(row["exit_cost_usd"], 300.0)
+        self.assertAlmostEqual(result["summary"]["ending_equity_usd"], 404.0)
+
+
 if __name__ == "__main__":
     unittest.main()
