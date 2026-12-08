@@ -176,6 +176,56 @@ class ScheduledScanTests(unittest.TestCase):
         )
 
 
+    def test_truncated_tail_of_returned_bars_holds_replay(self):
+        cursor = self.now - timedelta(minutes=60)
+        signal = {
+            "signal_id": "truncated-tail",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "data_timestamp": cursor.isoformat(),
+            "generated_at": cursor.isoformat(),
+            "last_market_data_timestamp": cursor.isoformat(),
+        }
+        paper = new_paper_state()
+        verified = new_paper_state()
+        current = {
+            "data_timestamp": (cursor + timedelta(minutes=45)).isoformat(),
+            "paper_bars": [
+                {
+                    "timestamp": (cursor + timedelta(minutes=15)).isoformat(),
+                    "open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0,
+                },
+                {
+                    "timestamp": (cursor + timedelta(minutes=30)).isoformat(),
+                    "open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0,
+                },
+            ],
+        }
+
+        self.assertTrue(
+            scheduled_scan._paper_replay_has_history_gap(
+                signal, current, (paper, verified), "15m"
+            )
+        )
+        self.assertTrue(
+            scheduled_scan._lifecycle_replay_has_history_gap(
+                signal, current, "15m"
+            )
+        )
+
+        current["data_timestamp"] = (cursor + timedelta(minutes=30)).isoformat()
+        self.assertFalse(
+            scheduled_scan._paper_replay_has_history_gap(
+                signal, current, (paper, verified), "15m"
+            )
+        )
+        self.assertFalse(
+            scheduled_scan._lifecycle_replay_has_history_gap(
+                signal, current, "15m"
+            )
+        )
+
+
     def test_paper_bar_payload_keeps_all_available_history_for_restart_replay(self):
         index = scheduled_scan.Bot.pd.date_range(
             "2026-01-01T00:00:00Z", periods=125, freq="15min"
