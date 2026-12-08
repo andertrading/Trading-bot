@@ -248,6 +248,102 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         stage_mock.assert_not_called()
 
 
+    def test_plan_next_archive_segment_is_offline_and_reports_exact_request_sizes(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "token"
+        )
+        source_raw = store._canonical_json(finalization_source())
+        with patch("paper_archive_store.requests.get") as get, patch(
+            "paper_archive_store.requests.post"
+        ) as post:
+            plan = store.plan_next_archive_segment(
+                source_raw, "paper_forward"
+            )
+        get.assert_not_called()
+        post.assert_not_called()
+        self.assertEqual(plan["record_count"], 1)
+        self.assertEqual(plan["remaining_record_count"], 0)
+        self.assertGreater(plan["largest_stage_write_request_bytes"], 0)
+        self.assertGreater(plan["finalization_request_bytes"], 0)
+        self.assertEqual(
+            plan["largest_request_bytes"],
+            max(
+                plan["largest_stage_write_request_bytes"],
+                plan["finalization_request_bytes"],
+            ),
+        )
+        self.assertLessEqual(
+            plan["largest_request_bytes"], plan["max_request_bytes"]
+        )
+
+    def test_plan_next_archive_segment_splits_prefix_and_reloads_parent_chain(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "token"
+        )
+        source = finalization_source()
+        second = closed_trade("signal-2")
+        second.update({
+            "exit_fill_price": 95.0,
+            "gross_pnl_usd": -0.5,
+            "result_r": -0.2,
+            "exit_reason": "STOP",
+        })
+        source["paper_forward"]["trades"]["signal-2"] = second
+        source["paper_forward"]["equity_usd"] = 1000.5
+        source["paper_forward"]["peak_equity_usd"] = 1001.0
+        source["paper_forward"]["realized_gross_pnl_usd"] = 0.5
+        source_raw = store._canonical_json(source)
+
+        original_estimate = store.estimate_bundle
+
+        def force_one_record_per_segment(bundle):
+            estimate = original_estimate(bundle)
+            if len(bundle["records"]) > 1:
+                estimate["within_stage_write_request_limit"] = False
+            return estimate
+
+        store.estimate_bundle = force_one_record_per_segment
+        with patch("paper_archive_store.requests.get") as get, patch(
+            "paper_archive_store.requests.post"
+        ) as post:
+            first_plan = store.plan_next_archive_segment(
+                source_raw, "paper_forward"
+            )
+            first_prepared = store._prepare_finalize_request(
+                first_plan["bundle"], source_raw, "paper_forward"
+            )
+            second_plan = store.plan_next_archive_segment(
+                first_prepared["compacted_state_raw"], "paper_forward"
+            )
+        get.assert_not_called()
+        post.assert_not_called()
+        self.assertEqual(first_plan["record_count"], 1)
+        self.assertEqual(first_plan["remaining_record_count"], 1)
+        self.assertEqual(second_plan["record_count"], 1)
+        self.assertEqual(second_plan["remaining_record_count"], 0)
+        self.assertEqual(
+            second_plan["bundle"]["manifest"]["parent_manifest_id"],
+            first_plan["bundle"]["manifest"]["manifest_id"],
+        )
+        self.assertEqual(
+            second_plan["bundle"]["manifest"]["parent_record_count"], 1
+        )
+
+    def test_plan_next_archive_segment_fails_closed_when_one_record_cannot_fit(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "token", max_request_bytes=1
+        )
+        source_raw = store._canonical_json(finalization_source())
+        with patch("paper_archive_store.requests.get") as get, patch(
+            "paper_archive_store.requests.post"
+        ) as post:
+            with self.assertRaisesRegex(ValueError, "even one archive record"):
+                store.plan_next_archive_segment(
+                    source_raw, "paper_forward"
+                )
+        get.assert_not_called()
+        post.assert_not_called()
+
     def test_estimate_bundle_reports_bytes_and_command_budget_without_network(self):
         bundle = archive_bundle(2)
         store = UpstashPaperArchiveStore(
