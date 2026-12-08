@@ -389,14 +389,17 @@ class UpstashPaperArchiveStore:
         if type(result) is int and result not in {1, 2}:
             raise RuntimeError("Upstash archive finalization returned an invalid result")
 
-        # Confirm the atomic commit after the script returns. This also handles
-        # an idempotent retry after a previous response was lost.
-        if self._get(source_state_key) != compacted_state_raw:
-            raise ValueError("compacted source state read-back does not match")
-        if self._get(head_key) != manifest["manifest_id"]:
-            raise ValueError("archive head read-back does not match")
+        # A first commit must read back all atomically changed values. For an
+        # idempotent retry, the immutable commit marker is authoritative: later
+        # scheduler runs may already have advanced the source state and archive
+        # head beyond this batch.
         if self._get(commit_key) != commit_marker:
             raise ValueError("archive commit marker read-back does not match")
+        if result == 1:
+            if self._get(source_state_key) != compacted_state_raw:
+                raise ValueError("compacted source state read-back does not match")
+            if self._get(head_key) != manifest["manifest_id"]:
+                raise ValueError("archive head read-back does not match")
 
         return {
             "status": (
