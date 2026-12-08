@@ -432,6 +432,15 @@ def run_scheduled_scan(timeframe: str) -> dict:
             continue
         current = by_asset.get(stored_signal.get("asset"))
         if not current or current.get("data_valid") is not True:
+            # An active signal without validated market history is also a
+            # portfolio-wide replay gap. Skipping only this asset would let
+            # other assets advance shared cash/risk beyond an unknown candle.
+            paper_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
+            logger.error(
+                "PAPER REPLAY HELD | %s | active asset has no valid market history",
+                signal_id,
+            )
             continue
         if _paper_replay_has_history_gap(
             stored_signal,
@@ -490,6 +499,17 @@ def run_scheduled_scan(timeframe: str) -> dict:
                 stored_signal,
                 completed_bar,
             ))
+
+    # A missing history segment for any active signal makes the shared
+    # portfolio timeline incomplete. Do not advance other assets past that
+    # point: their later fills/exits could otherwise change cash and risk
+    # before the missing asset is replayed on a subsequent scheduler run.
+    if paper_replay_gaps:
+        logger.error(
+            "PAPER PORTFOLIO REPLAY HELD | %s | unresolved history gaps",
+            ", ".join(sorted(replay_gap_assets)),
+        )
+        paper_bar_events = []
 
     # Stable signal-ID tie-breaker makes same-candle admission deterministic.
     paper_bar_events.sort(key=lambda event: (event[0], event[1]))
@@ -672,6 +692,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             and alerts_enabled
             and data_is_valid
             and not lifecycle_history_gap
+            and not paper_replay_gaps
             and str(updated.get("asset", "")).upper() not in replay_gap_assets
             and not updated.get("alert_sent")
             and current.get("action") == "BUY CANDIDATE"
@@ -692,6 +713,12 @@ def run_scheduled_scan(timeframe: str) -> dict:
             candidate.get("action") != "BUY CANDIDATE"
             or candidate.get("data_valid") is not True
         ):
+            continue
+        if paper_replay_gaps:
+            logger.error(
+                "NEW SIGNAL HELD | %s | shared PAPER portfolio replay is incomplete",
+                candidate.get("asset"),
+            )
             continue
         if str(candidate.get("asset", "")).upper() in replay_gap_assets:
             logger.error(

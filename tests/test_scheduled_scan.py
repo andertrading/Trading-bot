@@ -320,6 +320,186 @@ class ScheduledScanTests(unittest.TestCase):
         )
 
 
+    def test_any_asset_history_gap_holds_shared_paper_portfolio_replay(self):
+        store = MemoryStore("url", "token")
+        cursor = self.now - timedelta(minutes=45)
+        for signal_id, asset in (("gap-btc", "BTC"), ("current-eth", "ETH")):
+            store.upsert({
+                "schema_version": 1,
+                "signal_id": signal_id,
+                "asset": asset,
+                "timeframe": "15m",
+                "status": "PENDING",
+                "monitor_status": "ACTIVE",
+                "generated_at": cursor.isoformat(),
+                "data_timestamp": cursor.isoformat(),
+                "last_market_data_timestamp": cursor.isoformat(),
+                "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+                "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+                "direction": "LONG",
+                "entry_reference": 100.0,
+                "stop": 99.0,
+                "target": 102.0,
+                "provisional_risk_pct": 0.01,
+                "alert_sent": False,
+                "position_status": "UNKNOWN",
+            })
+
+        def make_result(asset, first_offset):
+            bars = []
+            for offset in (first_offset, first_offset + 15):
+                timestamp = cursor + timedelta(minutes=offset)
+                bars.append({
+                    "timestamp": timestamp.isoformat(),
+                    "open": 100.0,
+                    "high": 100.5,
+                    "low": 99.5,
+                    "close": 100.0,
+                })
+            latest = bars[-1]
+            return {
+                "action": "BUY CANDIDATE" if asset == "ETH" else "NO TRADE",
+                "asset": asset,
+                "timeframe": "15m",
+                "data_valid": True,
+                "data_timestamp": latest["timestamp"],
+                "direction": "LONG",
+                "entry_reference": 100.0,
+                "stop": 99.0,
+                "target": 102.0,
+                "last_open": 100.0,
+                "last_high": 100.5,
+                "last_low": 99.5,
+                "last_price": 100.0,
+                "paper_bars": bars,
+            }
+
+        # BTC's provider history skips the next expected candle. ETH has
+        # complete history and would normally advance the shared PAPER ledger.
+        scan = {
+            "timeframes": ["15m"],
+            "analyses_completed": 2,
+            "technical_candidates_found": 0,
+            "candidates_blocked": 0,
+            "validated_candidates": 0,
+            "no_trade_count": 2,
+            "results": [
+                make_result("BTC", 30),
+                make_result("ETH", 15),
+            ],
+        }
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["paper_replay_gaps"], 1)
+        self.assertEqual(result["replay_gap_assets"], ["BTC"])
+        self.assertEqual(result["paper_bars_processed"], 0)
+        self.assertEqual(result["verified_paper_bars_processed"], 0)
+        self.assertEqual(result["signals_created"], 0)
+        self.assertEqual(set(store.state["signals"]), {"gap-btc", "current-eth"})
+        self.assertNotIn(
+            "current-eth",
+            store.state["paper_forward"]["processed_bars"],
+        )
+        self.assertNotIn(
+            "current-eth",
+            store.state["paper_forward_verified"]["processed_bars"],
+        )
+        self.assertNotIn("current-eth", store.state["paper_forward"]["trades"])
+        self.assertNotIn(
+            "current-eth", store.state["paper_forward_verified"]["trades"]
+        )
+
+    def test_invalid_active_asset_data_holds_shared_paper_portfolio_replay(self):
+        store = MemoryStore("url", "token")
+        cursor = self.now - timedelta(minutes=45)
+        for signal_id, asset in (("invalid-btc", "BTC"), ("valid-eth", "ETH")):
+            store.upsert({
+                "schema_version": 1,
+                "signal_id": signal_id,
+                "asset": asset,
+                "timeframe": "15m",
+                "status": "PENDING",
+                "monitor_status": "ACTIVE",
+                "generated_at": cursor.isoformat(),
+                "data_timestamp": cursor.isoformat(),
+                "last_market_data_timestamp": cursor.isoformat(),
+                "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+                "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+                "direction": "LONG",
+                "entry_reference": 100.0,
+                "stop": 99.0,
+                "target": 102.0,
+                "provisional_risk_pct": 0.01,
+                "alert_sent": False,
+                "position_status": "UNKNOWN",
+            })
+
+        valid_bars = []
+        for offset in (15, 30):
+            timestamp = cursor + timedelta(minutes=offset)
+            valid_bars.append({
+                "timestamp": timestamp.isoformat(),
+                "open": 100.0,
+                "high": 100.5,
+                "low": 99.5,
+                "close": 100.0,
+            })
+        invalid_btc = {
+            "action": "NO TRADE",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "data_valid": False,
+            "data_timestamp": (cursor + timedelta(minutes=30)).isoformat(),
+            "paper_bars": [],
+        }
+        valid_eth = {
+            "action": "NO TRADE",
+            "asset": "ETH",
+            "timeframe": "15m",
+            "data_valid": True,
+            "data_timestamp": valid_bars[-1]["timestamp"],
+            "last_open": 100.0,
+            "last_high": 100.5,
+            "last_low": 99.5,
+            "last_price": 100.0,
+            "paper_bars": valid_bars,
+        }
+        scan = {
+            "timeframes": ["15m"],
+            "analyses_completed": 2,
+            "technical_candidates_found": 0,
+            "candidates_blocked": 0,
+            "validated_candidates": 0,
+            "no_trade_count": 2,
+            "results": [invalid_btc, valid_eth],
+        }
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["paper_replay_gaps"], 1)
+        self.assertEqual(result["replay_gap_assets"], ["BTC"])
+        self.assertEqual(result["paper_bars_processed"], 0)
+        self.assertEqual(result["verified_paper_bars_processed"], 0)
+        self.assertNotIn(
+            "valid-eth",
+            store.state["paper_forward"]["processed_bars"],
+        )
+        self.assertNotIn(
+            "valid-eth",
+            store.state["paper_forward_verified"]["processed_bars"],
+        )
+
     def test_signal_lifecycle_captures_intermediate_stop_during_delayed_replay(self):
         store = MemoryStore("url", "token")
         signal_time = self.now - timedelta(minutes=45)
