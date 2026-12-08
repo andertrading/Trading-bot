@@ -268,11 +268,8 @@ def _first_available_bar_timestamp(current):
     return min(timestamps) if timestamps else None
 
 
-def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
-    """Fail closed if the provider's oldest returned candle skips a cursor."""
-    first_bar = _first_available_bar_timestamp(current)
-    if first_bar is None:
-        return False
+def _paper_replay_cursor(signal, paper_states):
+    """Return the earliest effective cursor across both isolated PAPER ledgers."""
     signal_id = str(signal.get("signal_id") or "")
     baseline = _parse_utc_cursor(
         signal.get("data_timestamp") or signal.get("generated_at"),
@@ -286,7 +283,15 @@ def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
                 baseline,
                 _parse_utc_cursor(processed, "paper processed-bar cursor"),
             ))
-    earliest_cursor = min(cursors)
+    return min(cursors)
+
+
+def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
+    """Fail closed if the provider's oldest returned candle skips a cursor."""
+    first_bar = _first_available_bar_timestamp(current)
+    if first_bar is None:
+        return False
+    earliest_cursor = _paper_replay_cursor(signal, paper_states)
     try:
         expected = next_expected_completed_bar_timestamp(
             signal.get("asset"), timeframe, earliest_cursor
@@ -454,6 +459,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
         signal_id = str(stored_signal.get("signal_id") or "")
         if not signal_id:
             raise ValueError("stored paper signal is missing signal_id")
+        paper_replay_cursor = _paper_replay_cursor(
+            stored_signal, (paper_state, verified_paper_state)
+        )
         for completed_bar in bars:
             if not isinstance(completed_bar, dict):
                 raise ValueError("completed paper bar must be a dictionary")
@@ -468,6 +476,8 @@ def run_scheduled_scan(timeframe: str) -> dict:
                 raise ValueError("completed paper bar timestamp is invalid") from exc
             if parsed_timestamp.tzinfo is None:
                 raise ValueError("completed paper bar timestamp must include a timezone")
+            if parsed_timestamp.astimezone(timezone.utc) <= paper_replay_cursor:
+                continue
             paper_bar_events.append((
                 parsed_timestamp.astimezone(timezone.utc),
                 signal_id,
