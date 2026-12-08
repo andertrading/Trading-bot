@@ -1055,13 +1055,20 @@ def main():
         assets, timeframes, snapshot_manifest
     )
     coverage_summary.update({
-        "oos_calendar_policy": "PER_ASSET_TIMEFRAME_HISTORY_BOUNDS",
+        "research_split_policy": "CHRONOLOGICAL_50_35_15",
+        "development_fraction": 0.50,
+        "validation_fraction": 0.35,
+        "locked_final_holdout_fraction": 0.15,
+        "final_holdout_policy": "RESERVED_NOT_EVALUATED_DURING_RESEARCH",
+        "final_holdout_used_for_strategy_selection": False,
+        "oos_calendar_policy": "VALIDATION_ONLY_PER_ASSET_TIMEFRAME_HISTORY_BOUNDS",
         "oos_portfolio_calendar_comparable": False,
         "oos_portfolio_note": (
-            "The aggregate OOS portfolio combines asset/timeframe series "
-            "whose history windows and calendar cutoffs differ. Its return "
-            "must not be interpreted as a single synchronized portfolio "
-            "backtest until a common calendar window is available."
+            "This portfolio contains validation-period trades only. The final "
+            "15% of each history window is locked and not evaluated for any "
+            "candidate strategy. Asset/timeframe history windows differ, so "
+            "the aggregate validation portfolio is not a synchronized "
+            "calendar backtest."
         ),
     })
     pd.DataFrame(coverage_rows).to_csv(
@@ -1184,6 +1191,7 @@ def main():
                     "strategy": strategy_name,
                     "asset": asset,
                     "timeframe": timeframe,
+                    "sample": "FULL_HISTORY_DIAGNOSTIC_NOT_FOR_SELECTION",
                     **metrics,
                 })
                 bounds = history_bounds.get((asset, timeframe))
@@ -1214,6 +1222,7 @@ def main():
         )
         portfolio_rows.append({
             "strategy": strategy_name,
+            "sample": "FULL_HISTORY_DIAGNOSTIC_NOT_FOR_SELECTION",
             **portfolio["summary"],
         })
 
@@ -1223,7 +1232,7 @@ def main():
         )
         oos_portfolio_rows.append({
             "strategy": strategy_name,
-            "sample": "OUT_OF_SAMPLE_ONLY",
+            "sample": "VALIDATION_ONLY_FINAL_15PCT_LOCKED",
             "universe_coverage_status": coverage_summary["status"],
             "universe_expected_combinations": coverage_summary["expected_combinations"],
             "universe_available_combinations": coverage_summary["available_combinations"],
@@ -1233,6 +1242,8 @@ def main():
         })
 
     broker_scenario_rows = _broker_cost_sensitivity_rows(all_oos_trades)
+    for row in broker_scenario_rows:
+        row["evaluation_period"] = "VALIDATION_ONLY"
     pd.DataFrame(broker_scenario_rows).to_csv(
         "strategy_research_broker_cost_scenarios.csv", index=False
     )
@@ -1293,6 +1304,10 @@ def main():
                     "common_end_utc": timeframe_window["common_end_utc"],
                     "oos_start_utc": None,
                     "oos_end_utc": None,
+                    "validation_start_utc": None,
+                    "validation_end_exclusive_utc": None,
+                    "locked_holdout_start_utc": None,
+                    "locked_holdout_end_utc": None,
                     "universe_available_series": timeframe_window["available_series"],
                     "universe_expected_series": timeframe_window["expected_series"],
                     "costs_included": False,
@@ -1302,7 +1317,9 @@ def main():
         common_start = timeframe_window["common_start_utc"]
         common_end = timeframe_window["common_end_utc"]
         split_bounds = _chronological_period_bounds(common_start, common_end)
-        _, oos_start, _, _ = split_bounds
+        _, development_end, _, validation_folds = split_bounds
+        validation_start = validation_folds[0][0]
+        validation_end = validation_folds[-1][1]
         timeframe_universe_status = timeframe_window["status"]
 
         for strategy_name in STRATEGIES:
@@ -1331,6 +1348,11 @@ def main():
                         "strategy": strategy_name,
                         "timeframe": timeframe,
                         "status": timeframe_universe_status,
+                        "evaluation_period": "VALIDATION_ONLY",
+                        "validation_start_utc": validation_start.isoformat(),
+                        "validation_end_exclusive_utc": validation_end.isoformat(),
+                        "locked_holdout_start_utc": validation_end.isoformat(),
+                        "locked_holdout_end_utc": common_end,
                         "broker_scenario": broker_scenario,
                         "fee_model_note": fee_model_note,
                         "spread_bps_scenario": spread_bps,
@@ -1342,8 +1364,12 @@ def main():
                 "status": timeframe_universe_status,
                 "common_start_utc": common_start,
                 "common_end_utc": common_end,
-                "oos_start_utc": oos_start.isoformat(),
-                "oos_end_utc": common_end,
+                "oos_start_utc": validation_start.isoformat(),
+                "oos_end_utc": validation_end.isoformat(),
+                "validation_start_utc": validation_start.isoformat(),
+                "validation_end_exclusive_utc": validation_end.isoformat(),
+                "locked_holdout_start_utc": validation_end.isoformat(),
+                "locked_holdout_end_utc": common_end,
                 "universe_available_series": timeframe_window["available_series"],
                 "universe_expected_series": timeframe_window["expected_series"],
                 "trades": metrics["trades"],
@@ -1358,9 +1384,9 @@ def main():
                 **portfolio["summary"],
                 "costs_included": False,
                 "interpretation": (
-                    "Synchronized calendar OOS within this timeframe only; "
-                    "gross portfolio simulation. Broker costs are in the "
-                    "separate sensitivity report."
+                    "Synchronized validation-only portfolio within this "
+                    "timeframe; final 15% is locked and unscored. Broker costs "
+                    "are in the separate validation-only sensitivity report."
                 ),
             })
             allocated_cost_trades = _portfolio_allocated_cost_trades(
@@ -1390,6 +1416,11 @@ def main():
                     "universe_available_series": core_window["available_series"],
                     "universe_expected_series": core_window["expected_series"],
                     "trades": 0,
+                    "evaluation_period": "VALIDATION_ONLY",
+                    "validation_start_utc": None,
+                    "validation_end_exclusive_utc": None,
+                    "locked_holdout_start_utc": None,
+                    "locked_holdout_end_utc": None,
                     "costs_included": False,
                 })
             continue
@@ -1397,7 +1428,9 @@ def main():
         core_start = core_window["common_start_utc"]
         core_end = core_window["common_end_utc"]
         core_split = _chronological_period_bounds(core_start, core_end)
-        _, core_oos_start, _, _ = core_split
+        _, core_development_end, _, core_validation_folds = core_split
+        core_validation_start = core_validation_folds[0][0]
+        core_validation_end = core_validation_folds[-1][1]
 
         for strategy_name in STRATEGIES:
             source_trades = [
@@ -1419,8 +1452,12 @@ def main():
                 "status": core_window["status"],
                 "common_start_utc": core_start,
                 "common_end_utc": core_end,
-                "oos_start_utc": core_oos_start.isoformat(),
-                "oos_end_utc": core_end,
+                "oos_start_utc": core_validation_start.isoformat(),
+                "oos_end_utc": core_validation_end.isoformat(),
+                "validation_start_utc": core_validation_start.isoformat(),
+                "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                "locked_holdout_start_utc": core_validation_end.isoformat(),
+                "locked_holdout_end_utc": core_end,
                 "universe_available_series": core_window["available_series"],
                 "universe_expected_series": core_window["expected_series"],
                 "trades": metrics["trades"],
@@ -1435,9 +1472,9 @@ def main():
                 **portfolio["summary"],
                 "costs_included": False,
                 "interpretation": (
-                    "Synchronized OOS for five US stocks and five crypto assets; "
-                    "ETFs excluded to avoid truncating the common M15 history. "
-                    "Bounds are comparable; source and internal-gap caveats remain."
+                    "Synchronized validation-only sample for five US stocks "
+                    "and five crypto assets; ETFs excluded to avoid truncating "
+                    "the common M15 history. Final 15% remains locked."
                 ),
             })
 
@@ -1456,6 +1493,11 @@ def main():
                         "strategy": strategy_name,
                         "timeframe": timeframe,
                         "status": core_window["status"],
+                        "evaluation_period": "VALIDATION_ONLY",
+                        "validation_start_utc": core_validation_start.isoformat(),
+                        "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                        "locked_holdout_start_utc": core_validation_end.isoformat(),
+                        "locked_holdout_end_utc": core_end,
                         "broker_scenario": broker_scenario,
                         "fee_model_note": fee_model_note,
                         "spread_bps_scenario": spread_bps,
@@ -1513,6 +1555,11 @@ def main():
                                 "strategy": strategy_name,
                                 "timeframe": timeframe,
                                 "asset_class": asset_class,
+                                "evaluation_period": "VALIDATION_ONLY",
+                                "validation_start_utc": core_validation_start.isoformat(),
+                                "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                                "locked_holdout_start_utc": core_validation_end.isoformat(),
+                                "locked_holdout_end_utc": core_end,
                                 "assets_included": ",".join(class_assets),
                                 "trades_in_class": len(class_trades),
                                 "independent_reference_capital_usd": bt.INITIAL_CAPITAL_USD,
@@ -1573,7 +1620,7 @@ def main():
             "accepted=", row.get("trades_accepted", 0),
         )
 
-    print("\\n=== OUT-OF-SAMPLE PORTFOLIO ONLY (GROSS, COSTS NOT INCLUDED) ===")
+    print("\\n=== VALIDATION PORTFOLIO ONLY (GROSS, FINAL 15% LOCKED) ===")
     for row in oos_portfolio_rows:
         print(
             row["strategy"],
