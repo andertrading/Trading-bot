@@ -396,6 +396,24 @@ class PaperForwardTests(unittest.TestCase):
             trade["exit_bar"]["data_provider"], "synthetic-provider"
         )
 
+    def test_open_above_entry_then_stop_and_target_touch_closes_at_stop(self):
+        item = signal("open-gap-same-bar")
+        item["target"] = 120.0
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 101, 121, 94, 100),
+        )
+
+        trade = self.state["trades"]["open-gap-same-bar"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "STOP")
+        self.assertAlmostEqual(trade["entry_fill_price"], 101.0)
+        self.assertAlmostEqual(trade["exit_fill_price"], 95.0)
+        self.assertAlmostEqual(trade["result_r"], -1.0)
+
+
     def test_same_bar_entry_and_stop_is_conservatively_not_filled(self):
         process_signal_bar(self.state, signal(), bar(
             "2026-11-22T10:15:00+00:00", 99, 101, 94, 99
