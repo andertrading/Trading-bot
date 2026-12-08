@@ -33,7 +33,7 @@ class UpstashPaperArchiveStore:
         "return -1"
     )
     _FINALIZE_SCRIPT = (
-        "-- PAPER_ARCHIVE_FINALIZE_V1 "
+        "-- PAPER_ARCHIVE_FINALIZE_V1\\n"
         "local prior = redis.call('GET', KEYS[4]); "
         "if prior then if prior == ARGV[4] then return 2 else return -1 end end; "
         "local source = redis.call('GET', KEYS[1]); "
@@ -275,6 +275,7 @@ class UpstashPaperArchiveStore:
             raise ValueError("expected source state contains invalid JSON") from exc
         if (
             not isinstance(source_payload, dict)
+            or source_payload.get("schema_version") != 1
             or not isinstance(source_payload.get("signals"), dict)
             or ledger_name not in source_payload
         ):
