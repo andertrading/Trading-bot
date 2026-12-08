@@ -56,6 +56,34 @@ class PaperForwardTests(unittest.TestCase):
         self.assertNotIn("entry_fill_price", trade)
 
 
+    def test_paper_trade_exits_after_configured_max_hold_bars(self):
+        item = signal("max-hold-two-bars")
+        item["max_hold_bars"] = 2
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 100, 101, 99.5, 100.5),
+        )
+        self.assertEqual(
+            self.state["trades"]["max-hold-two-bars"]["status"], "OPEN"
+        )
+        self.assertEqual(
+            self.state["trades"]["max-hold-two-bars"]["bars_held"], 1
+        )
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:30:00+00:00", 100.5, 101, 100, 100.8),
+        )
+
+        trade = self.state["trades"]["max-hold-two-bars"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "MAX_HOLD")
+        self.assertEqual(trade["bars_held"], 2)
+        self.assertAlmostEqual(trade["exit_fill_price"], 100.8)
+
+
     def test_paper_entry_rejects_actual_execution_rr_below_strategy_minimum(self):
         item = signal("gap-rejected-rr")
         process_signal_bar(
