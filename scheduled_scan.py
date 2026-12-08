@@ -25,6 +25,8 @@ from paper_forward import (
     paper_portfolio_snapshot,
     process_signal_bar,
     new_bar_admission_context,
+    prune_terminal_processed_bars,
+    TERMINAL_PAPER_TRADE_STATUSES,
 )
 
 
@@ -319,6 +321,21 @@ def run_scheduled_scan(timeframe: str) -> dict:
     for stored_signal in list(state["signals"].values()):
         if stored_signal.get("timeframe") != timeframe:
             continue
+        signal_id = str(stored_signal.get("signal_id") or "")
+        if not signal_id:
+            raise ValueError("stored paper signal is missing signal_id")
+        diagnostic_trade = paper_state.get("trades", {}).get(signal_id)
+        verified_trade = verified_paper_state.get("trades", {}).get(signal_id)
+        # A signal is fully terminal only when both isolated ledgers agree
+        # that no further bar can change its trade. Keep processing if either
+        # ledger is missing or still WAITING/OPEN.
+        if (
+            isinstance(diagnostic_trade, dict)
+            and isinstance(verified_trade, dict)
+            and diagnostic_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+            and verified_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+        ):
+            continue
         current = by_asset.get(stored_signal.get("asset"))
         if not current or current.get("data_valid") is not True:
             continue
@@ -417,6 +434,19 @@ def run_scheduled_scan(timeframe: str) -> dict:
         ):
             verified_paper_bars_processed += 1
 
+    # A cursor is removable only when the same signal is terminal in both
+    # isolated ledgers. Missing or still-active counterpart records are kept.
+    fully_terminal_signal_ids = {
+        signal_id
+        for signal_id, diagnostic_trade in paper_state.get("trades", {}).items()
+        if isinstance(diagnostic_trade, dict)
+        and diagnostic_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+        and isinstance(verified_paper_state.get("trades", {}).get(signal_id), dict)
+        and verified_paper_state["trades"][signal_id].get("status")
+        in TERMINAL_PAPER_TRADE_STATUSES
+    }
+    prune_terminal_processed_bars(paper_state, fully_terminal_signal_ids)
+    prune_terminal_processed_bars(verified_paper_state, fully_terminal_signal_ids)
     store.update_paper_states(paper_state, verified_paper_state)
     transitions = 0
     retried_alerts = 0
