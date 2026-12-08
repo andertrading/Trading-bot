@@ -443,6 +443,36 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
                 store.verify_paper_state_archive([], empty_paper_state())
         get_mock.assert_not_called()
 
+    def test_archive_audit_accepts_isolated_timeframe_ledgers_without_writes(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": None})
+
+        isolated_keys = (
+            "paper_forward_1d",
+            "paper_forward_1d_verified",
+            "paper_forward_15m",
+            "paper_forward_15m_verified",
+        )
+        with patch("paper_archive_store.requests.get", side_effect=fake_get) as get_mock, patch(
+            "paper_archive_store.requests.post"
+        ) as post_mock:
+            for ledger_key in isolated_keys:
+                with self.subTest(ledger_key=ledger_key):
+                    result = store.verify_paper_state_archive(
+                        ledger_key, empty_paper_state()
+                    )
+                    self.assertEqual(
+                        result["status"], "PAPER_STATE_ARCHIVE_VERIFIED"
+                    )
+                    self.assertEqual(result["record_count"], 0)
+
+        self.assertEqual(get_mock.call_count, len(isolated_keys))
+        post_mock.assert_not_called()
+
     def test_stage_bundle_writes_records_before_manifest_and_is_idempotent(self):
         remote = {}
         fake_get, fake_post, state = fake_upstash(remote)
