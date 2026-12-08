@@ -489,5 +489,28 @@ class TestPortfolioBacktest(unittest.TestCase):
             )
 
 
+    def test_net_scenario_reserves_entry_and_exit_costs_against_available_cash(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=1000.0, stop=990.0, result_R=1.0,
+            exit_price=1010.0,
+        )
+        result = simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 300.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        row = result["trades"][0]
+        self.assertAlmostEqual(row["allocated_risk_usd"], 4.0)
+        self.assertAlmostEqual(row["notional_usd"], 400.0)
+        self.assertAlmostEqual(row["entry_cost_usd"], 300.0)
+        self.assertAlmostEqual(row["exit_cost_usd"], 300.0)
+        self.assertAlmostEqual(result["summary"]["ending_equity_usd"], 404.0)
+
+
 if __name__ == "__main__":
     unittest.main()
