@@ -4,11 +4,13 @@ from datetime import datetime, timezone
 
 from asset_economic_registry import load_registry
 from paper_forward import (
+    _open_risk,
     calculate_verified_cost_aware_quantity,
     new_paper_state,
     paper_summary,
     paper_portfolio_snapshot,
     process_signal_bar,
+    new_bar_admission_context,
 )
 
 
@@ -323,6 +325,84 @@ class PaperForwardTests(unittest.TestCase):
         )
         self.assertAlmostEqual(self.state["open_risk_usd"], 2.5)
 
+    def test_verified_open_risk_reconciles_quote_to_usd_conversion(self):
+        state = new_paper_state()
+        state["trades"]["fx-verified"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 10.0,
+            "risk_budget_usd": 10.0,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 2.0,
+            "gross_stop_risk_usd": 9.0,
+            "risk_conversion_rate_to_usd": 0.9,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 1.0,
+        }
+        self.assertAlmostEqual(_open_risk(state, require_reconciled=True), 10.0)
+
+    def test_verified_open_risk_requires_explicit_quote_to_usd_conversion(self):
+        state = new_paper_state()
+        state["trades"]["fx-missing"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 10.0,
+            "risk_budget_usd": 10.0,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 2.0,
+            "gross_stop_risk_usd": 9.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 1.0,
+        }
+        with self.assertRaisesRegex(ValueError, "risk_conversion_rate_to_usd"):
+            _open_risk(state, require_reconciled=True)
+
+    def test_understated_open_risk_reservation_blocks_new_entries(self):
+        fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+        process_signal_bar(self.state, signal("first-open"), fill_bar)
+        self.state["trades"]["first-open"]["risk_reserved_usd"] = 0.10
+
+        with self.assertRaisesRegex(ValueError, "below its calculated stop-loss exposure"):
+            process_signal_bar(self.state, signal("second-entry"), fill_bar)
+
+    def test_gross_open_trade_cannot_smuggle_verified_cost_estimate(self):
+        fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+        self.state["trades"]["mismatched-cost-mode"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "risk_budget_usd": 5.0,
+            "entry_fill_price": 100.0,
+            "stop": 95.0,
+            "quantity": 1.0,
+            "cost_mode": "GROSS_DIAGNOSTIC",
+            "estimated_stop_costs_usd": 2.0,
+        }
+        with self.assertRaisesRegex(ValueError, "estimated stop costs require VERIFIED_REGISTRY cost mode"):
+            process_signal_bar(self.state, signal("new-entry"), fill_bar)
+
+    def test_legacy_open_risk_is_reported_as_unverified(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        summary = paper_summary(self.state)
+        self.assertEqual(summary["open_risk_validation_status"], "UNVERIFIED_LEGACY_OPEN_RECORDS")
+        self.assertEqual(summary["unreconciled_open_risk_positions"], 1)
+
+    def test_open_legacy_trade_without_stop_risk_evidence_blocks_new_entries(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+
+        with self.assertRaisesRegex(ValueError, "missing entry, stop, quantity, or risk-budget evidence"):
+            process_signal_bar(self.state, signal("new-entry"), fill_bar)
+
     def test_invalid_open_risk_in_paper_state_blocks_new_entries(self):
         invalid_risk_values = (-1.0, 0.0, float("nan"), float("inf"), True, None)
         fill_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
@@ -504,6 +584,16 @@ class PaperForwardTests(unittest.TestCase):
         self.assertAlmostEqual(trade["risk_budget_usd"], 2.5)
         self.assertAlmostEqual(trade["risk_capital_base_usd"], 1000.0)
         self.assertAlmostEqual(trade["notional_usd"], 1000.0)
+
+    def test_state_rejects_unknown_trade_status(self):
+        self.state["trades"]["corrupt"] = {"status": "MAYBE_OPEN"}
+        with self.assertRaisesRegex(ValueError, "paper trade status is invalid"):
+            paper_portfolio_snapshot(self.state)
+
+    def test_state_rejects_malformed_processed_bar_timestamp(self):
+        self.state["processed_bars"]["s1"] = "not-a-timestamp"
+        with self.assertRaises(ValueError):
+            paper_portfolio_snapshot(self.state)
 
     def test_invalid_paper_state_or_missing_open_notional_is_rejected(self):
         process_signal_bar(
@@ -941,6 +1031,272 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
             summary["max_drawdown_pct_net"],
         )
         self.assertFalse(summary["net_performance_validated"])
+
+
+
+    def test_verified_cost_close_converts_quote_pnl_to_usd(self):
+        item = signal("verified-cost-fx-stop")
+        item["asset"] = "AAPL"
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+        trade = self.state["trades"]["verified-cost-fx-stop"]
+        self.assertEqual(trade["status"], "OPEN")
+        # Simulate a verified quote currency worth 0.90 USD per quote unit.
+        trade["risk_conversion_rate_to_usd"] = 0.9
+        trade["gross_stop_risk_usd"] = (
+            (trade["entry_fill_price"] - trade["stop"])
+            * trade["quantity"]
+            * 0.9
+        )
+        trade["risk_reserved_usd"] = (
+            trade["gross_stop_risk_usd"] + trade["estimated_stop_costs_usd"]
+        )
+
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:30:00+00:00", 95, 96, 94, 95),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertAlmostEqual(
+            trade["gross_pnl_usd"],
+            -trade["gross_stop_risk_usd"],
+        )
+        self.assertAlmostEqual(
+            trade["net_pnl_usd"],
+            trade["gross_pnl_usd"] - trade["costs_usd"],
+        )
+        self.assertAlmostEqual(
+            self.state["equity_usd"],
+            1000.0 + trade["net_pnl_usd"],
+        )
+        summary = paper_summary(self.state)
+        self.assertAlmostEqual(summary["realized_gross_pnl_usd"], trade["gross_pnl_usd"])
+
+
+
+    def test_summary_rejects_gross_pnl_that_does_not_match_recorded_fills(self):
+        item = signal("gross-fill-mismatch")
+        entry_bar = bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100)
+        process_signal_bar(self.state, item, entry_bar)
+        exit_bar = bar("2026-11-22T10:30:00+00:00", 110, 111, 100, 110)
+        process_signal_bar(self.state, item, exit_bar)
+
+        trade = self.state["trades"]["gross-fill-mismatch"]
+        self.assertEqual(trade["status"], "CLOSED")
+        trade["gross_pnl_usd"] += 1.0
+        trade["result_r"] = trade["gross_pnl_usd"] / trade["risk_budget_usd"]
+        self.state["realized_gross_pnl_usd"] += 1.0
+        self.state["equity_usd"] += 1.0
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "gross PnL does not reconcile to entry and exit fills",
+        ):
+            paper_summary(self.state)
+
+
+
+    def test_verified_cash_reserve_cannot_understate_notional_plus_costs(self):
+        self.state["trades"]["understated-cash"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(
+            ValueError,
+            "cash reserve is below notional plus estimated costs",
+        ):
+            paper_portfolio_snapshot(self.state)
+
+    def test_verified_cash_reserve_accepts_a_buffer_above_required_costs(self):
+        self.state["trades"]["cash-buffer"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 103.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 103.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 897.0)
+
+    def test_verified_cash_reserve_accepts_explicit_zero_costs(self):
+        self.state["trades"]["zero-cost"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 0.0,
+            "cash_reserved_usd": 100.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 100.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 900.0)
+
+    def test_non_verified_trade_cannot_carry_verified_cost_estimate(self):
+        self.state["trades"]["mismatched-cost-mode"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cost_mode": "GROSS_DIAGNOSTIC",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 100.0,
+        }
+        with self.assertRaisesRegex(
+            ValueError,
+            "estimated stop costs require VERIFIED_REGISTRY cost mode",
+        ):
+            paper_portfolio_snapshot(self.state)
+
+    def test_verified_cash_notional_reconciles_using_quote_to_usd_fx(self):
+        self.state["trades"]["fx-cash"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "entry_fill_price": 100.0,
+            "quantity": 2.0,
+            "risk_conversion_rate_to_usd": 0.9,
+            "notional_usd": 180.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 182.0,
+        }
+        snapshot = paper_portfolio_snapshot(self.state)
+        self.assertAlmostEqual(snapshot["cash_reserved_usd"], 182.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 818.0)
+
+    def test_verified_cash_notional_requires_fx_evidence(self):
+        self.state["trades"]["fx-cash-missing"] = {
+            "status": "OPEN",
+            "asset": "AAPL",
+            "risk_reserved_usd": 5.0,
+            "entry_fill_price": 100.0,
+            "quantity": 2.0,
+            "notional_usd": 180.0,
+            "cost_mode": "VERIFIED_REGISTRY",
+            "estimated_stop_costs_usd": 2.0,
+            "cash_reserved_usd": 182.0,
+        }
+        with self.assertRaisesRegex(ValueError, "risk_conversion_rate_to_usd"):
+            paper_portfolio_snapshot(self.state)
+
+
+
+    def test_same_bar_exit_cannot_release_cash_for_another_same_bar_entry(self):
+        existing = signal("existing-open")
+        existing["stop"] = 99.0
+        existing["target"] = 102.0
+        process_signal_bar(
+            self.state,
+            existing,
+            bar("2026-11-22T10:15:00+00:00", 100, 100.5, 99.5, 100),
+            risk_fraction=0.01,
+        )
+        self.assertEqual(self.state["trades"]["existing-open"]["status"], "OPEN")
+        self.assertAlmostEqual(self.state["trades"]["existing-open"]["cash_reserved_usd"], 1000.0)
+
+        same_bar = bar("2026-11-22T10:30:00+00:00", 100, 102.5, 99.5, 102)
+        context = new_bar_admission_context(
+            self.state, same_bar["timestamp"]
+        )
+        process_signal_bar(
+            self.state,
+            existing,
+            same_bar,
+            risk_fraction=0.01,
+            admission_context=context,
+        )
+        self.assertEqual(self.state["trades"]["existing-open"]["status"], "CLOSED")
+
+        newcomer = signal("same-candle-new-entry")
+        newcomer["stop"] = 99.0
+        newcomer["target"] = 102.0
+        process_signal_bar(
+            self.state,
+            newcomer,
+            same_bar,
+            risk_fraction=0.01,
+            admission_context=context,
+        )
+        self.assertEqual(
+            self.state["trades"]["same-candle-new-entry"]["status"],
+            "REJECTED_NO_LEVERAGE_CASH",
+        )
+        self.assertEqual(context["new_entry_cash_reserved_usd"], 0.0)
+
+
+
+    def test_bar_admission_context_rejects_a_different_bar_timestamp(self):
+        context = new_bar_admission_context(
+            self.state, "2026-11-22T10:30:00+00:00"
+        )
+        with self.assertRaisesRegex(ValueError, "timestamp does not match"):
+            process_signal_bar(
+                self.state,
+                signal("wrong-context-bar"),
+                bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100),
+                admission_context=context,
+            )
+
+    def test_bar_admission_context_keeps_legacy_open_risk_blocking_entries(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        timestamp = "2026-11-22T10:15:00+00:00"
+        context = new_bar_admission_context(self.state, timestamp)
+        with self.assertRaisesRegex(ValueError, "unreconciled legacy open risk"):
+            process_signal_bar(
+                self.state,
+                signal("new-entry-with-legacy-open"),
+                bar(timestamp, 99.5, 101, 99.5, 100),
+                admission_context=context,
+            )
+
+
+
+    def test_bar_admission_context_cannot_understate_existing_open_cash(self):
+        existing = signal("existing-cash")
+        existing["stop"] = 99.0
+        process_signal_bar(
+            self.state,
+            existing,
+            bar("2026-11-22T10:15:00+00:00", 100, 100.5, 99.5, 100),
+            risk_fraction=0.01,
+        )
+        context = new_bar_admission_context(
+            self.state, "2026-11-22T10:30:00+00:00"
+        )
+        context["initial_cash_reserved_usd"] = 0.0
+
+        with self.assertRaisesRegex(
+            ValueError, "understates current paper cash reserves"
+        ):
+            process_signal_bar(
+                self.state,
+                signal("forged-context-entry"),
+                bar("2026-11-22T10:30:00+00:00", 100, 101, 99.5, 100),
+                admission_context=context,
+            )
 
 
 if __name__ == "__main__":

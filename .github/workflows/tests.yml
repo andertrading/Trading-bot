@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/paper-chronological-multi-signal-bars-20261208
 
   workflow_dispatch:
 
