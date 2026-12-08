@@ -345,7 +345,7 @@ class UpstashPaperArchiveStore:
             raise ValueError("source state key is required")
         if (
             not isinstance(ledger_name, str)
-            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+            or ledger_name not in {"paper_forward", "paper_forward_verified", "paper_forward_1d", "paper_forward_1d_verified", "paper_forward_15m", "paper_forward_15m_verified"}
         ):
             raise ValueError("unsupported paper ledger key")
 
@@ -476,7 +476,7 @@ class UpstashPaperArchiveStore:
             or source_payload.get("schema_version") != 1
             or not isinstance(source_payload.get("signals"), dict)
             or not isinstance(ledger_name, str)
-            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+            or ledger_name not in {"paper_forward", "paper_forward_verified", "paper_forward_1d", "paper_forward_1d_verified", "paper_forward_15m", "paper_forward_15m_verified"}
             or ledger_name not in source_payload
         ):
             raise ValueError("source state schema or paper ledger is invalid")
@@ -648,7 +648,7 @@ class UpstashPaperArchiveStore:
         """Read-only audit of every committed segment, record and commit marker."""
         if (
             not isinstance(ledger_name, str)
-            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+            or ledger_name not in {"paper_forward", "paper_forward_verified", "paper_forward_1d", "paper_forward_1d_verified", "paper_forward_15m", "paper_forward_15m_verified"}
         ):
             raise ValueError("unsupported paper ledger key")
         for value, label in (
@@ -807,7 +807,7 @@ class UpstashPaperArchiveStore:
 
         if (
             not isinstance(ledger_name, str)
-            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+            or ledger_name not in {"paper_forward", "paper_forward_verified", "paper_forward_1d", "paper_forward_1d_verified", "paper_forward_15m", "paper_forward_15m_verified"}
         ):
             raise ValueError("unsupported paper ledger key")
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
