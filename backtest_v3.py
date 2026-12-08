@@ -2264,8 +2264,9 @@ def calculate_metrics(trades):
             return _empty_metrics()
 
     valid_trades = []
+    valid_trade_records = []
 
-    for trade in records:
+    for trade in valid_trade_records:
         if not isinstance(trade, dict):
             continue
 
@@ -2287,6 +2288,7 @@ def calculate_metrics(trades):
             continue
 
         valid_trades.append((result, duration))
+        valid_trade_records.append(trade)
 
     if not valid_trades:
         return _empty_metrics()
@@ -2315,7 +2317,7 @@ def calculate_metrics(trades):
 
     verified_results = [
         float(trade["verified_result_R"])
-        for trade in records
+        for trade in valid_trade_records
         if (
             isinstance(trade, dict)
             and trade.get("costs_complete") is True
@@ -2349,7 +2351,7 @@ def calculate_metrics(trades):
         "known_fee_adjusted_total_R": round(
             sum(
                 float(trade["result_R_after_known_fees"])
-                for trade in records
+                for trade in valid_trade_records
                 if isinstance(trade, dict)
                 and _is_finite_metric(trade.get("result_R_after_known_fees"))
             ),
@@ -2368,7 +2370,7 @@ def calculate_metrics(trades):
             round(
                 np.mean([
                     float(trade["result_R_after_known_fees"])
-                    for trade in records
+                    for trade in valid_trade_records
                     if isinstance(trade, dict)
                     and _is_finite_metric(trade.get("result_R_after_known_fees"))
                 ]),
@@ -2377,16 +2379,16 @@ def calculate_metrics(trades):
             if any(
                 isinstance(trade, dict)
                 and _is_finite_metric(trade.get("result_R_after_known_fees"))
-                for trade in records
+                for trade in valid_trade_records
             )
             else 0
         ),
         "trades_with_complete_costs": sum(
-            1 for trade in records
+            1 for trade in valid_trade_records
             if isinstance(trade, dict) and trade.get("costs_complete") is True
         ),
         "trades_with_unpriced_costs": sum(
-            1 for trade in records
+            1 for trade in valid_trade_records
             if isinstance(trade, dict) and trade.get("costs_complete") is False
         ),
     }
