@@ -652,6 +652,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             updated.get("status") == "PENDING"
             and alerts_enabled
             and data_is_valid
+            and not lifecycle_history_gap
             and not updated.get("alert_sent")
             and current.get("action") == "BUY CANDIDATE"
         ):
