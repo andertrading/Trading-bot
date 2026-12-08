@@ -285,6 +285,12 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertAlmostEqual(
             summary["max_loss_beyond_planned_gross_stop_risk_usd"], 2.5
         )
+        self.assertEqual(summary["stop_gap_trades"], 1)
+        self.assertAlmostEqual(summary["stop_gap_trade_pct"], 100.0)
+        self.assertAlmostEqual(summary["stop_gap_worst_result_R"], -1.5)
+        self.assertAlmostEqual(summary["stop_gap_total_loss_R"], 1.5)
+        self.assertAlmostEqual(summary["stop_gap_realized_loss_usd"], 7.5)
+        self.assertEqual(row["exit_reason"], "STOP_GAP")
 
     def test_loss_at_exact_planned_stop_does_not_count_as_excess(self):
         result = simulate_portfolio(
@@ -390,6 +396,7 @@ class TestPortfolioBacktest(unittest.TestCase):
             asset="AAPL", entry=100.0, stop=90.0, result_R=-1.5,
             exit_price=85.0,
         )
+        trade["exit_reason"] = "STOP_GAP"
         result = simulate_portfolio(
             [trade],
             capital_usd=1000.0,
@@ -415,6 +422,22 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertAlmostEqual(
             summary["max_loss_beyond_planned_gross_stop_risk_usd"], 2.5
         )
+
+    def test_gross_portfolio_reports_stop_gap_frequency_and_loss(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, result_R=-1.5,
+            exit_price=85.0,
+        )
+        trade["exit_reason"] = "STOP_GAP"
+        result = simulate_portfolio([trade], capital_usd=1000.0)
+        row = result["trades"][0]
+        summary = result["summary"]
+        self.assertEqual(row["exit_reason"], "STOP_GAP")
+        self.assertEqual(summary["stop_gap_trades"], 1)
+        self.assertAlmostEqual(summary["stop_gap_trade_pct"], 100.0)
+        self.assertAlmostEqual(summary["stop_gap_worst_result_R"], -1.5)
+        self.assertAlmostEqual(summary["stop_gap_total_loss_R"], 1.5)
+        self.assertAlmostEqual(summary["stop_gap_realized_loss_usd"], 7.5)
 
     def test_net_scenario_charges_spread_once_across_both_execution_sides(self):
         trade = self.make_trade(
