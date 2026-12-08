@@ -41,6 +41,36 @@ class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
 
+    def test_paper_entry_rejects_actual_execution_rr_below_strategy_minimum(self):
+        item = signal("gap-rejected-rr")
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 100.5, 101.0, 100.2, 100.8),
+        )
+
+        trade = self.state["trades"]["gap-rejected-rr"]
+        self.assertEqual(trade["status"], "REJECTED_EXECUTION_RR")
+        self.assertAlmostEqual(trade["proposed_entry_price"], 100.5)
+        self.assertLess(trade["actual_execution_rr"], 2.0)
+        self.assertNotIn("entry_fill_price", trade)
+        self.assertAlmostEqual(self.state["equity_usd"], 1000.0)
+        self.assertAlmostEqual(self.state["open_risk_usd"], 0.0)
+
+    def test_paper_entry_accepts_gap_when_actual_execution_rr_still_meets_minimum(self):
+        item = signal("gap-accepted-rr")
+        item["target"] = 115.0
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 101.0, 101.5, 100.5, 101.2),
+        )
+
+        trade = self.state["trades"]["gap-accepted-rr"]
+        self.assertEqual(trade["status"], "OPEN")
+        self.assertAlmostEqual(trade["entry_fill_price"], 101.0)
+        self.assertGreaterEqual(trade["actual_execution_rr"], 2.0)
+
     def test_equity_intraday_paper_trade_closes_at_session_close(self):
         item = signal("equity-session-close")
         item.update({
