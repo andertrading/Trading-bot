@@ -10,6 +10,7 @@ from paper_forward import (
     paper_summary,
     paper_portfolio_snapshot,
     process_signal_bar,
+    new_bar_admission_context,
 )
 
 
@@ -1195,6 +1196,48 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "risk_conversion_rate_to_usd"):
             paper_portfolio_snapshot(self.state)
+
+
+
+    def test_same_bar_exit_cannot_release_cash_for_another_same_bar_entry(self):
+        existing = signal("existing-open")
+        existing["stop"] = 99.0
+        process_signal_bar(
+            self.state,
+            existing,
+            bar("2026-11-22T10:15:00+00:00", 100, 100.5, 99.5, 100),
+            risk_fraction=0.01,
+        )
+        self.assertEqual(self.state["trades"]["existing-open"]["status"], "OPEN")
+        self.assertAlmostEqual(self.state["trades"]["existing-open"]["cash_reserved_usd"], 1000.0)
+
+        same_bar = bar("2026-11-22T10:30:00+00:00", 100, 102.5, 99.5, 102)
+        context = new_bar_admission_context(
+            self.state, same_bar["timestamp"]
+        )
+        process_signal_bar(
+            self.state,
+            existing,
+            same_bar,
+            risk_fraction=0.01,
+            admission_context=context,
+        )
+        self.assertEqual(self.state["trades"]["existing-open"]["status"], "CLOSED")
+
+        newcomer = signal("same-candle-new-entry")
+        newcomer["stop"] = 99.0
+        process_signal_bar(
+            self.state,
+            newcomer,
+            same_bar,
+            risk_fraction=0.01,
+            admission_context=context,
+        )
+        self.assertEqual(
+            self.state["trades"]["same-candle-new-entry"]["status"],
+            "REJECTED_NO_LEVERAGE_CASH",
+        )
+        self.assertEqual(context["new_entry_cash_reserved_usd"], 0.0)
 
 
 if __name__ == "__main__":
