@@ -92,6 +92,36 @@ class ScheduledScanTests(unittest.TestCase):
             "results": [make_candidate(self.now)],
         }
 
+    def test_empty_legacy_bar_history_still_detects_missing_intermediate_bars(self):
+        cursor = self.now - timedelta(minutes=45)
+        signal = {
+            "signal_id": "empty-history-gap",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "data_timestamp": cursor.isoformat(),
+            "generated_at": cursor.isoformat(),
+        }
+        paper = new_paper_state()
+        current = {
+            "data_valid": True,
+            "data_timestamp": (cursor + timedelta(minutes=30)).isoformat(),
+            "paper_bars": [],
+        }
+
+        self.assertTrue(
+            scheduled_scan._paper_replay_has_history_gap(
+                signal, current, (paper, copy.deepcopy(paper)), "15m"
+            )
+        )
+
+        current["data_timestamp"] = (cursor + timedelta(minutes=15)).isoformat()
+        self.assertFalse(
+            scheduled_scan._paper_replay_has_history_gap(
+                signal, current, (paper, copy.deepcopy(paper)), "15m"
+            )
+        )
+
+
     def test_paper_bar_payload_keeps_all_available_history_for_restart_replay(self):
         index = scheduled_scan.Bot.pd.date_range(
             "2026-01-01T00:00:00Z", periods=125, freq="15min"
