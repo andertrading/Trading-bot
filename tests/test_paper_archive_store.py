@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from urllib.parse import unquote
@@ -7,8 +8,9 @@ from paper_archive import (
     build_archive_manifest,
     build_archive_record,
     build_archive_segment_manifest,
+    build_reconciled_archive_bundle,
 )
-from paper_archive_store import UpstashPaperArchiveStore
+from paper_archive_store import ArchiveFinalizeConflict, UpstashPaperArchiveStore
 
 
 class FakeResponse:
@@ -89,6 +91,127 @@ def fake_upstash(remote, *, fail_on_call=None, corrupt_read_key=None):
         if corrupt_read_key == key and value is not None:
             value = value + " "
         return FakeResponse({"result": value})
+
+    return fake_get, fake_post, state
+
+
+
+
+def empty_paper_state():
+    return {
+        "schema_version": 1,
+        "currency": "USD",
+        "initial_capital_usd": 1000.0,
+        "equity_usd": 1000.0,
+        "peak_equity_usd": 1000.0,
+        "realized_gross_pnl_usd": 0.0,
+        "realized_costs_usd": 0.0,
+        "realized_net_pnl_usd": 0.0,
+        "open_risk_usd": 0.0,
+        "trades": {},
+        "processed_bars": {},
+        "costs_status": "NOT_INCLUDED_UNVERIFIED",
+        "execution_mode": "PAPER_ONLY",
+    }
+
+
+def finalization_source():
+    trade = closed_trade("signal-1")
+    paper = empty_paper_state()
+    paper["trades"] = {"signal-1": trade}
+    paper["equity_usd"] = 1001.0
+    paper["peak_equity_usd"] = 1001.0
+    paper["realized_gross_pnl_usd"] = 1.0
+    return {
+        "schema_version": 1,
+        "signals": {"keep": {"signal_id": "keep", "status": "PENDING"}},
+        "paper_forward": paper,
+        "paper_forward_verified": empty_paper_state(),
+    }
+
+
+def fake_finalization_backend(remote, *, mutate_before_finalize=None, lose_response_once=False):
+    state = {"lost": False, "finalize_calls": 0}
+
+    def fake_get(url, **kwargs):
+        key = unquote(url.split("/get/", 1)[1])
+        return FakeResponse({"result": remote.get(key)})
+
+    def fake_post(url, data=None, **kwargs):
+        command = json.loads(data)
+        if command[0] != "EVAL":
+            raise AssertionError("only EVAL is expected")
+        script = command[1]
+        numkeys = command[2]
+        keys = command[3:3 + numkeys]
+        args = command[3 + numkeys:]
+
+        if "PAPER_ARCHIVE_FINALIZE_V1" not in script:
+            if len(keys) != 1 or len(args) != 1:
+                raise AssertionError("unexpected immutable put command")
+            key, raw_value = keys[0], args[0]
+            existing = remote.get(key)
+            if existing is None:
+                remote[key] = raw_value
+                return FakeResponse({"result": 1})
+            if existing == raw_value:
+                return FakeResponse({"result": 2})
+            return FakeResponse({"result": -1})
+
+        state["finalize_calls"] += 1
+        source_key, head_key, manifest_key, commit_key = keys[:4]
+        source_digest, expected_parent, manifest_digest, commit_raw, new_head, compacted_raw = args[:6]
+
+        prior_commit = remote.get(commit_key)
+        if prior_commit is not None:
+            if prior_commit == commit_raw:
+                return FakeResponse({"result": 2})
+            return FakeResponse({"result": -1})
+
+        if mutate_before_finalize is not None:
+            mutate_before_finalize(remote, source_key)
+
+        current_source = remote.get(source_key)
+        if (
+            current_source is None
+            or hashlib.sha1(current_source.encode("utf-8")).hexdigest() != source_digest
+        ):
+            return FakeResponse({"result": 0})
+
+        current_head = remote.get(head_key)
+        missing = "__TRADING_BOT_STATE_MISSING__"
+        if expected_parent == missing:
+            if current_head is not None:
+                return FakeResponse({"result": 0})
+        elif current_head != expected_parent:
+            return FakeResponse({"result": 0})
+
+        manifest_raw = remote.get(manifest_key)
+        if (
+            manifest_raw is None
+            or hashlib.sha1(manifest_raw.encode("utf-8")).hexdigest() != manifest_digest
+        ):
+            return FakeResponse({"result": -1})
+
+        record_keys = keys[4:]
+        record_digests = args[6:]
+        if len(record_keys) != len(record_digests):
+            raise AssertionError("record key/digest count mismatch")
+        for key, expected_digest in zip(record_keys, record_digests):
+            raw_record = remote.get(key)
+            if (
+                raw_record is None
+                or hashlib.sha1(raw_record.encode("utf-8")).hexdigest() != expected_digest
+            ):
+                return FakeResponse({"result": -1})
+
+        remote[head_key] = new_head
+        remote[source_key] = compacted_raw
+        remote[commit_key] = commit_raw
+        if lose_response_once and not state["lost"]:
+            state["lost"] = True
+            raise RuntimeError("simulated lost response after commit")
+        return FakeResponse({"result": 1})
 
     return fake_get, fake_post, state
 
@@ -228,6 +351,102 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
                 "records": [record],
             })
         self.assertEqual(receipt["manifest_id"], manifest["manifest_id"])
+
+
+class UpstashArchiveFinalizationTests(unittest.TestCase):
+    def test_finalize_atomically_updates_source_and_archive_head(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        remote = {"tradingbot:signals:v1": source_raw}
+        fake_get, fake_post, _ = fake_finalization_backend(remote)
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            receipt = store.finalize_bundle(
+                bundle, source_raw, "paper_forward"
+            )
+
+        self.assertEqual(receipt["status"], "COMMITTED")
+        self.assertEqual(
+            remote["tradingbot:paper-archive:v1:paper_forward:head"],
+            bundle["manifest"]["manifest_id"],
+        )
+        compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+        compacted = compacted_payload["paper_forward"]
+        self.assertTrue(compacted["trades"]["signal-1"]["archived"])
+        self.assertIn("signal_evidence", bundle["records"][0]["trade"])
+        self.assertEqual(
+            compacted_payload["paper_forward_verified"],
+            source["paper_forward_verified"],
+        )
+        self.assertEqual(compacted_payload["signals"], source["signals"])
+
+    def test_finalize_retries_safely_after_commit_response_is_lost(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        remote = {"tradingbot:signals:v1": source_raw}
+        fake_get, fake_post, state = fake_finalization_backend(
+            remote, lose_response_once=True
+        )
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            with self.assertRaisesRegex(RuntimeError, "lost response"):
+                store.finalize_bundle(bundle, source_raw, "paper_forward")
+            receipt = store.finalize_bundle(
+                bundle, source_raw, "paper_forward"
+            )
+
+        self.assertEqual(receipt["status"], "ALREADY_COMMITTED")
+        self.assertEqual(state["finalize_calls"], 2)
+        compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+        self.assertTrue(
+            compacted_payload["paper_forward"]["trades"]["signal-1"]["archived"]
+        )
+
+    def test_finalize_rejects_stale_source_without_compacting_it(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+
+        def mutate_source(remote, source_key):
+            changed = json.loads(remote[source_key])
+            changed["external_writer_marker"] = "preserved"
+            remote[source_key] = json.dumps(changed, sort_keys=True)
+
+        remote = {"tradingbot:signals:v1": source_raw}
+        fake_get, fake_post, _ = fake_finalization_backend(
+            remote, mutate_before_finalize=mutate_source
+        )
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            with self.assertRaises(ArchiveFinalizeConflict):
+                store.finalize_bundle(bundle, source_raw, "paper_forward")
+
+        changed_payload = json.loads(remote["tradingbot:signals:v1"])
+        self.assertEqual(changed_payload["external_writer_marker"], "preserved")
+        self.assertFalse(any(":head" in key for key in remote))
+        self.assertFalse(any(":commit:" in key for key in remote))
 
 
 if __name__ == "__main__":
