@@ -41,6 +41,54 @@ class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
 
+    def test_equity_drawdown_ignores_forged_equity_history_cache(self):
+        state = new_paper_state()
+        state["trades"] = {
+            "loss": {
+                "status": "CLOSED",
+                "gross_pnl_usd": -50.0,
+                "result_r": -1.0,
+                "risk_budget_usd": 50.0,
+                "cost_mode": "GROSS_DIAGNOSTIC",
+                "exit_timestamp": "2026-11-22T10:30:00+00:00",
+            },
+            "gain": {
+                "status": "CLOSED",
+                "gross_pnl_usd": 60.0,
+                "result_r": 1.2,
+                "risk_budget_usd": 50.0,
+                "cost_mode": "GROSS_DIAGNOSTIC",
+                "exit_timestamp": "2026-11-22T11:00:00+00:00",
+            },
+        }
+        state["realized_gross_pnl_usd"] = 10.0
+        state["equity_usd"] = 1010.0
+        state["equity_history"] = [
+            {"timestamp": None, "equity_usd": 1000.0},
+            {"timestamp": "2026-11-22T10:30:00+00:00", "equity_usd": 1500.0},
+            {"timestamp": "2026-11-22T11:00:00+00:00", "equity_usd": 1400.0},
+        ]
+
+        summary = paper_summary(state)
+
+        self.assertAlmostEqual(summary["max_drawdown_pct_equity"], 5.0)
+        self.assertAlmostEqual(
+            summary["max_drawdown_pct_equity_close_to_close"], 5.0
+        )
+
+        state["equity_history"] = [
+            {"timestamp": None, "equity_usd": 1000.0},
+            {"timestamp": "2026-11-22T10:30:00+00:00", "equity_usd": 1000.0},
+            {"timestamp": "2026-11-22T11:00:00+00:00", "equity_usd": 1010.0},
+        ]
+        self.assertAlmostEqual(
+            paper_summary(state)["max_drawdown_pct_equity"], 5.0
+        )
+        state.pop("equity_history")
+        self.assertAlmostEqual(
+            paper_summary(state)["max_drawdown_pct_equity"], 5.0
+        )
+
     def test_equity_history_cache_is_removed_without_touching_ledger(self):
         self.state["equity_history"] = [
             {"timestamp": None, "equity_usd": 1000.0},
