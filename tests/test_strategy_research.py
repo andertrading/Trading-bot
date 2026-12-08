@@ -7,6 +7,7 @@ from strategy_research import (
     _out_of_sample_trades,
     _research_window_trades,
     _truncate_history_to_validation,
+    _minimum_research_bars,
     _walk_forward_rows,
     _snapshot_coverage,
     _broker_cost_sensitivity_rows,
@@ -697,6 +698,12 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(development_end, start + (end - start) * 0.5)
         self.assertEqual(validation_end, start + (end - start) * 0.85)
         self.assertLess(validation_end, end)
+
+    def test_research_window_requires_indicator_warmup_and_forward_bars(self):
+        self.assertEqual(_minimum_research_bars("15m"), 253)
+        self.assertEqual(_minimum_research_bars("1d"), 281)
+        with self.assertRaisesRegex(ValueError, "Unsupported research timeframe"):
+            _minimum_research_bars("5m")
 
     def test_history_dataframe_is_truncated_before_locked_holdout(self):
         index = pd.date_range(
