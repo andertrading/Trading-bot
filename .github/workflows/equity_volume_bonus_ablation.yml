@@ -62,6 +62,7 @@ jobs:
               assert result["capture_github_run_id"] == "48180062966"
               assert result["same_ohlcv_snapshot_for_both_variants"] is True
               assert result["evaluation_period"] == "VALIDATION_ONLY"
+              assert result["validation_fold_count"] == 3
               assert result["final_holdout_used"] is False
               validation_start = pd.Timestamp(result["validation_start_utc"])
               holdout_start = pd.Timestamp(result["locked_holdout_start_utc"])
