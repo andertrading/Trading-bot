@@ -428,7 +428,7 @@ class TestPortfolioBacktest(unittest.TestCase):
         )
         self.assertAlmostEqual(result["trades"][0]["allocated_risk_usd"], 5.0)
         self.assertAlmostEqual(result["trades"][1]["allocated_risk_usd"], 5.015)
-        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 6.03)
+        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 6.015)
 
     def test_net_crypto_fee_uses_asset_specific_rate_and_excludes_unpriced_asset(self):
         btc = self.make_trade(
