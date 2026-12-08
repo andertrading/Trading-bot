@@ -278,7 +278,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             paper_assets.update(
                 str(trade.get("asset", "")).upper()
                 for trade in ledger.get("trades", {}).values()
-                if trade.get("status") == "OPEN" and trade.get("asset")
+                if trade.get("status") in {"WAITING", "OPEN"} and trade.get("asset")
             )
     paper_assets.discard("")
     if paper_state is None:
