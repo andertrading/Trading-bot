@@ -33,7 +33,7 @@ class UpstashPaperArchiveStore:
         "return -1"
     )
     _FINALIZE_SCRIPT = (
-        "-- PAPER_ARCHIVE_FINALIZE_V1\\n"
+        "-- PAPER_ARCHIVE_FINALIZE_V1\n"
         "local prior = redis.call('GET', KEYS[4]); "
         "if prior then if prior == ARGV[4] then return 2 else return -1 end end; "
         "local source = redis.call('GET', KEYS[1]); "
