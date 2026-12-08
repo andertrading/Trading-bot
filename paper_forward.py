@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 import math
 from typing import Any
 
+from data_engine import is_last_intraday_session_bar
+
 PAPER_SCHEMA_VERSION = 1
 DEFAULT_INITIAL_CAPITAL_USD = 1000.0
 DEFAULT_RISK_PER_TRADE = 0.0025
@@ -907,6 +909,19 @@ def process_signal_bar(
                 # A favorable gap is filled at the opening price.
                 exit_price = max(opening, target) if opening >= target else target
                 _finish_trade(state, trade, exit_price, timestamp.isoformat(), "TARGET", economic_registry=economic_registry, exit_bar=bar_evidence)
+            elif (
+                signal.get("timeframe") == "15m"
+                and is_last_intraday_session_bar(
+                    signal.get("asset"), timestamp.isoformat()
+                )
+            ):
+                # Match the backtest: stock/ETF intraday positions do not
+                # carry overnight risk. Stop/target touches above take priority.
+                _finish_trade(
+                    state, trade, close, timestamp.isoformat(), "SESSION_CLOSE",
+                    economic_registry=economic_registry,
+                    exit_bar=bar_evidence,
+                )
             else:
                 monitoring_expiry = signal.get("monitoring_expires_at")
                 if monitoring_expiry and timestamp >= _timestamp(
