@@ -234,6 +234,11 @@ class ScheduledScanTests(unittest.TestCase):
             "last_high": 100.5,
             "last_low": 99.5,
             "last_price": 100.0,
+            "entry_reference": 100.0,
+            "stop": 99.0,
+            "target": 102.0,
+            "score": 85,
+            "reasons": ["test candidate"],
             "paper_bars": bars,
         }
         scan = {
@@ -253,8 +258,6 @@ class ScheduledScanTests(unittest.TestCase):
             scheduled_scan, "STRATEGY_VALIDATED", True
         ), patch.object(
             scheduled_scan.Bot, "TELEGRAM_ENABLED", True
-        ), patch.object(
-            scheduled_scan, "build_signal_record", return_value=signal
         ), patch.object(
             scheduled_scan, "_send_signal_report", return_value=True
         ) as send_report:
