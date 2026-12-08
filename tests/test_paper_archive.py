@@ -47,6 +47,14 @@ class PaperArchiveEnvelopeTests(unittest.TestCase):
         self.assertEqual(first["trade"]["signal_evidence"]["score"], 82)
         self.assertTrue(verify_archive_record(first))
 
+    def test_record_supports_isolated_intraday_ledger_namespace(self):
+        trade = closed_trade()
+        record = build_archive_record(
+            "paper_forward_15m", "signal-1", trade
+        )
+        self.assertEqual(record["ledger"], "paper_forward_15m")
+        self.assertTrue(verify_archive_record(record))
+
     def test_record_detects_trade_tampering(self):
         record = build_archive_record("paper_forward", "signal-1", closed_trade())
         record["trade"]["gross_pnl_usd"] = 999.0
