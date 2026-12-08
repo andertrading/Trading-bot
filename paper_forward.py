@@ -31,6 +31,8 @@ TERMINAL_PAPER_TRADE_STATUSES = frozenset({
     "REJECTED_COSTS_UNVERIFIED",
     "REJECTED_PORTFOLIO_RISK",
     "REJECTED_NO_LEVERAGE_CASH",
+    "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+    "REJECTED_EXECUTION_RR",
 })
 
 
@@ -95,6 +97,8 @@ def _validate_state(state: dict) -> None:
         "REJECTED_COSTS_UNVERIFIED",
         "REJECTED_PORTFOLIO_RISK",
         "REJECTED_NO_LEVERAGE_CASH",
+        "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+        "REJECTED_EXECUTION_RR",
     }
     for signal_id, trade in state["trades"].items():
         if not isinstance(signal_id, str) or not signal_id.strip():
@@ -700,7 +704,47 @@ def process_signal_bar(
                     })
                 elif entry_touched:
                     fill = max(entry, opening)
+                    planned_risk = entry - stop
+                    actual_risk = fill - stop
+                    minimum_remaining = _number(
+                        signal.get("minimum_remaining_risk_fraction", 0.5),
+                        "signal.minimum_remaining_risk_fraction",
+                    )
+                    minimum_rr = _number(
+                        signal.get("minimum_risk_reward", 2.0),
+                        "signal.minimum_risk_reward",
+                    )
+                    if minimum_remaining > 1.0:
+                        raise ValueError(
+                            "signal.minimum_remaining_risk_fraction must be at most 1"
+                        )
+                    remaining_risk_fraction = (
+                        actual_risk / planned_risk if planned_risk > 0 else 0.0
+                    )
+                    actual_execution_rr = (
+                        (target - fill) / actual_risk if actual_risk > 0 else 0.0
+                    )
                     if (
+                        actual_risk <= 0
+                        or remaining_risk_fraction < minimum_remaining
+                    ):
+                        trade.update({
+                            "status": "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+                            "proposed_entry_price": fill,
+                            "remaining_risk_fraction": remaining_risk_fraction,
+                            "actual_execution_rr": actual_execution_rr,
+                            "completed_at": timestamp.isoformat(),
+                        })
+                    elif actual_execution_rr < (minimum_rr - 1e-6):
+                        trade.update({
+                            "status": "REJECTED_EXECUTION_RR",
+                            "proposed_entry_price": fill,
+                            "remaining_risk_fraction": remaining_risk_fraction,
+                            "actual_execution_rr": actual_execution_rr,
+                            "minimum_execution_rr": minimum_rr,
+                            "completed_at": timestamp.isoformat(),
+                        })
+                    elif (
                         isinstance(risk_fraction, bool)
                         or not math.isfinite(float(risk_fraction))
                         or float(risk_fraction) <= 0
@@ -862,6 +906,9 @@ def process_signal_bar(
                                         if cost_sizing else 1.0
                                     ),
                                     "risk_fraction": risk_fraction,
+                                    "remaining_risk_fraction": remaining_risk_fraction,
+                                    "actual_execution_rr": actual_execution_rr,
+                                    "minimum_execution_rr": minimum_rr,
                                     "risk_capital_base_usd": capital_base,
                                     "costs_usd": None, "net_pnl_usd": None,
                                     "cost_mode": (
