@@ -1,4 +1,5 @@
 name: Coinbase volume-bonus ablation (research only)
+# Workflow runner import-path fix is included in the paired ablation script.
 
 on:
   push:
