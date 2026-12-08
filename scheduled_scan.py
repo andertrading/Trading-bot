@@ -285,7 +285,14 @@ def _parse_utc_cursor(value, field):
 def _first_available_bar_timestamp(current):
     bars = current.get("paper_bars")
     if not isinstance(bars, list) or not bars:
-        return None
+        # Legacy adapters may expose only the latest completed candle. Use
+        # that timestamp for the same gap check rather than treating an empty
+        # history as proof that no gap exists.
+        fallback = current.get("data_timestamp")
+        return (
+            _parse_utc_cursor(fallback, "paper data timestamp")
+            if fallback else None
+        )
     timestamps = [
         _parse_utc_cursor(bar.get("timestamp"), "paper bar timestamp")
         for bar in bars
