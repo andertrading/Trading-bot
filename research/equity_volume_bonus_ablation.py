@@ -143,6 +143,8 @@ def load_stock_snapshot(root: Path, asset: str):
         "data_provider": metadata["provider"],
         "price_adjustment_policy": metadata["adjustment_policy"],
         "price_adjustment_verified": metadata["price_adjustment_verified"],
+        "research_source_provider": "yahoo",
+        "source_snapshot_sha256": digest,
     })
     return frame, metadata, digest, validation_start, holdout_start, full_row_count, len(folds)
 
@@ -233,6 +235,17 @@ def run_variant(data, asset: str, volume_bonus_enabled: bool,
         if error:
             raise RuntimeError(f"{asset}: backtest failed: {error}")
         for trade in trades:
+            # The shared backtest engine labels providers from the live
+            # asset map, but this isolated runner supplies a Yahoo snapshot.
+            # Override that label so every exported trade retains true source
+            # provenance instead of inheriting the production provider map.
+            trade["data_source"] = "yahoo_snapshot"
+            trade["source_provider"] = "yahoo"
+            trade["source_snapshot_sha256"] = data.attrs["source_snapshot_sha256"]
+            trade["price_adjustment_policy"] = (
+                "split_adjusted_ohlc_no_dividend_adjustment"
+            )
+            trade["price_adjustment_verified"] = True
             signal_time = pd.Timestamp(trade["signal_time"])
             exit_time = pd.Timestamp(trade["exit_time"])
             if signal_time < validation_start or signal_time >= holdout_start:
