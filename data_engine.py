@@ -1608,9 +1608,13 @@ def _download_twelvedata(
         "symbol": symbol,
         "interval": INTERVAL_MAP[interval],
         "timezone": "UTC",
-        # Explicitly pin the documented corporate-action policy:
-        # daily bars are split-adjusted; intraday bars remain raw.
-        "adjust": "splits" if interval == "1d" else "none",
+        # Crypto spot series have no stock-split adjustment; request raw OHLC.
+        # Equities use split-adjusted daily bars; intraday bars remain raw.
+        "adjust": (
+            "none"
+            if interval != "1d" or asset in CRYPTO_ASSETS
+            else "splits"
+        ),
         "apikey": api_key,
     }
     # Ask Twelve Data for the configured listing rather than relying on
@@ -2776,6 +2780,7 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     backtest_daily_yahoo_fallback = (
         interval == "1d"
         and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
         and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
     )
     provider = (
@@ -2793,6 +2798,8 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     )
     if interval == "15m":
         policy = "raw_unadjusted_intraday"
+    elif asset in CRYPTO_ASSETS:
+        policy = "raw_unadjusted_crypto_spot"
     else:
         policy = "split_adjusted_ohlc_no_dividend_adjustment"
 
@@ -2800,7 +2807,16 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     dataframe.attrs["data_provider"] = provider
     dataframe.attrs["price_adjustment_policy"] = policy
 
-    if provider == "twelvedata" and interval == "1d":
+    if asset in CRYPTO_ASSETS and interval == "1d":
+        # Crypto spot has no stock split/dividend corporate-action adjustment.
+        # Twelve Data is explicitly queried with adjust=none for these series.
+        dataframe.attrs["price_adjustment_verified"] = True
+        dataframe.attrs["price_adjustment_verification_status"] = (
+            "NOT_APPLICABLE_CRYPTO_SPOT"
+        )
+        dataframe.attrs["price_adjustment_verification_source"] = None
+        dataframe.attrs["price_adjustment_verified_at"] = None
+    elif provider == "twelvedata" and interval == "1d":
         # This flag may only be enabled for an asset after independent
         # corporate-action reconciliation has been completed and recorded.
         independently_verified = is_twelvedata_daily_adjustment_verified(asset)
@@ -2900,6 +2916,7 @@ def download_data(asset, interval="15m"):
     backtest_daily_yahoo_fallback = (
         interval == "1d"
         and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
         and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
     )
 
