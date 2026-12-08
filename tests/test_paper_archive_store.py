@@ -260,7 +260,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             estimate["estimated_archive_data_bytes"],
             estimate["record_data_bytes"] + estimate["manifest_data_bytes"],
         )
-        self.assertTrue(estimate["within_write_request_limit"])
+        self.assertTrue(estimate["within_stage_write_request_limit"])
 
         tiny_limit_store = UpstashPaperArchiveStore(
             "https://example.upstash.io",
@@ -268,7 +268,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             max_request_bytes=1,
         )
         tiny_estimate = tiny_limit_store.estimate_bundle(bundle)
-        self.assertFalse(tiny_estimate["within_write_request_limit"])
+        self.assertFalse(tiny_estimate["within_stage_write_request_limit"])
 
     def test_signal_state_budget_measurement_is_read_only(self):
         raw = json.dumps(
