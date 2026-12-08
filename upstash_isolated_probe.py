@@ -4,6 +4,7 @@
 The probe never reads or modifies the Trading Bot's production state keys.
 It creates one random diagnostic key with a 120-second TTL, reads it back,
 and deletes it immediately. If cleanup fails, the TTL is the fallback.
+CI credentials are read from environment variables and are never printed.
 """
 from __future__ import annotations
 
