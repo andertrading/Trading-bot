@@ -56,6 +56,20 @@ class PaperForwardTests(unittest.TestCase):
         self.assertNotIn("entry_fill_price", trade)
 
 
+    def test_paper_state_rejects_invalid_persisted_holding_counters(self):
+        invalid_trades = [
+            {"status": "OPEN", "max_hold_bars": 10, "bars_held": 11},
+            {"status": "OPEN", "max_hold_bars": 10, "bars_held": 0},
+            {"status": "OPEN", "max_hold_bars": True, "bars_held": 1},
+        ]
+        for trade in invalid_trades:
+            with self.subTest(trade=trade):
+                state = new_paper_state()
+                state["trades"]["invalid-counter"] = trade
+                with self.assertRaisesRegex(ValueError, "holding-bar counter|positive integer"):
+                    paper_summary(state)
+
+
     def test_paper_trade_exits_after_configured_max_hold_bars(self):
         item = signal("max-hold-two-bars")
         item["max_hold_bars"] = 2
