@@ -41,11 +41,7 @@ jobs:
           mkdir -p research_results
           for asset in BTC ETH SOL XLM XRP; do
             for timeframe in 15m 1d; do
-              python research/coinbase_volume_bonus_ablation.py \\
-                --csv "data/coinbase_only/$asset"_"$timeframe".csv \\
-                --manifest data/coinbase_only/manifest.json \\
-                --asset "$asset" --interval "$timeframe" \\
-                --output "research_results/$asset"_"$timeframe".json
+              python research/coinbase_volume_bonus_ablation.py --csv "data/coinbase_only/$asset"_"$timeframe".csv --manifest data/coinbase_only/manifest.json --asset "$asset" --interval "$timeframe" --output "research_results/$asset"_"$timeframe".json
             done
           done
           python - <<'PY'
