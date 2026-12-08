@@ -434,36 +434,36 @@ class TestPortfolioBacktest(unittest.TestCase):
             "crypto_rate_per_side": 0.01,
             "spread_bps": 100,
         }
-        at_target = self.make_trade(
+        target_exit = self.make_trade(
             asset="AAPL", entry=100.0, stop=90.0, target=110.0,
             result_R=1.0, exit_price=110.0,
         )
-        gap_above_target = self.make_trade(
+        stop_exit = self.make_trade(
             asset="AAPL", entry=100.0, stop=90.0, target=110.0,
-            result_R=2.0, exit_price=120.0,
+            result_R=-0.5, exit_price=95.0,
         )
 
-        first = simulate_portfolio(
-            [at_target], capital_usd=1000.0, execution_costs=execution_costs
+        target_result = simulate_portfolio(
+            [target_exit], capital_usd=1000.0, execution_costs=execution_costs
         )
-        second = simulate_portfolio(
-            [gap_above_target], capital_usd=1000.0, execution_costs=execution_costs
+        stop_result = simulate_portfolio(
+            [stop_exit], capital_usd=1000.0, execution_costs=execution_costs
         )
 
-        first_row = first["trades"][0]
-        second_row = second["trades"][0]
+        target_row = target_result["trades"][0]
+        stop_row = stop_result["trades"][0]
         self.assertAlmostEqual(
-            first_row["allocated_risk_usd"], second_row["allocated_risk_usd"]
+            target_row["allocated_risk_usd"], stop_row["allocated_risk_usd"]
         )
         self.assertAlmostEqual(
-            first_row["exit_cost_reserve_usd"],
-            second_row["exit_cost_reserve_usd"],
+            target_row["exit_cost_reserve_usd"],
+            stop_row["exit_cost_reserve_usd"],
         )
-        self.assertAlmostEqual(first_row["exit_cost_reserve_usd"], 1.275)
-        self.assertAlmostEqual(first_row["exit_cost_usd"], 1.275)
-        self.assertAlmostEqual(second_row["exit_cost_usd"], 1.3)
-        self.assertGreater(
-            second_row["exit_cost_usd"], second_row["exit_cost_reserve_usd"]
+        self.assertAlmostEqual(target_row["exit_cost_reserve_usd"], 1.275)
+        self.assertAlmostEqual(target_row["exit_cost_usd"], 1.275)
+        self.assertAlmostEqual(stop_row["exit_cost_usd"], 1.2375)
+        self.assertLess(
+            stop_row["exit_cost_usd"], stop_row["exit_cost_reserve_usd"]
         )
 
     def test_net_scenario_requires_a_known_target_for_exit_cost_reservation(self):
