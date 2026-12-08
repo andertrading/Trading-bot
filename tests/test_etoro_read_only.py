@@ -51,21 +51,14 @@ class EtoroReadOnlyClientTests(unittest.TestCase):
                 EtoroReadOnlyClient(session=session)
         session.request.assert_not_called()
 
-    def test_account_endpoint_uses_read_only_auth_headers(self):
-        self.session.request.return_value = FakeResponse(data={"credit": 100})
-        result = self.client.get_account_pnl()
-        self.assertEqual(result.data, {"credit": 100})
-        args, kwargs = self.session.request.call_args
-        self.assertEqual(args[0], "GET")
-        self.assertEqual(
-            args[1],
-            "https://public-api.etoro.com/api/v1/trading/info/real/pnl",
-        )
-        self.assertEqual(kwargs["headers"]["x-api-key"], "app-secret-test")
-        self.assertEqual(kwargs["headers"]["x-user-key"], "user-secret-test")
-        self.assertTrue(kwargs["headers"]["x-request-id"])
-        self.assertEqual(kwargs["timeout"], 10)
-        self.assertFalse(kwargs["allow_redirects"])
+    def test_personal_account_and_position_endpoints_are_disabled(self):
+        with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
+            self.client.get_rates([1])
+        with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
+            self.client.get_account_snapshot("USD")
+        with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
+            self.client.get_instrument_breakdown(12345)
+        self.session.request.assert_not_called()
 
     def test_partial_rates_are_exposed_not_misrepresented_as_complete(self):
         self.session.request.return_value = FakeResponse(
@@ -77,13 +70,15 @@ class EtoroReadOnlyClientTests(unittest.TestCase):
         args, _ = self.session.request.call_args
         self.assertTrue(args[1].endswith("/api/v1/market-data/instruments/rates"))
 
-    def test_partial_account_snapshot_fails_closed(self):
-        self.session.request.return_value = FakeResponse(
-            status_code=206,
-            data={"credit": 100},
-        )
-        with self.assertRaises(EtoroAPIError):
-            self.client.get_account_pnl()
+    def test_personal_account_endpoints_fail_before_any_network_request(self):
+        for call in (
+            self.client.get_account_pnl,
+            lambda: self.client.get_account_snapshot("USD"),
+            lambda: self.client.get_instrument_breakdown(12345),
+        ):
+            with self.assertRaises(EtoroAPIError):
+                call()
+        self.session.request.assert_not_called()
 
     def test_invalid_instrument_ids_are_rejected_without_request(self):
         with self.assertRaises(ValueError):
@@ -223,7 +218,7 @@ class EtoroReadOnlyClientTests(unittest.TestCase):
     def test_rate_limit_retries_are_bounded_and_honor_retry_after(self):
         self.session.request.side_effect = [
             FakeResponse(status_code=429, headers={"Retry-After": "0"}),
-            FakeResponse(data={"credit": 100}),
+            FakeResponse(data={"rates": []}),
         ]
         with patch("etoro_read_only.time.sleep") as sleep:
             result = self.client.get_account_pnl()
@@ -1073,24 +1068,19 @@ class AccountSnapshotTests(unittest.TestCase):
             }
         }
 
-    def test_client_snapshot_method_fetches_and_validates_in_one_step(self):
+    def test_client_snapshot_method_is_disabled_without_network(self):
         session = Mock()
-        session.request.return_value = FakeResponse(data=self.payload)
         client = EtoroReadOnlyClient("app-key", "user-key", session=session)
-        snapshot = client.get_account_snapshot("USD")
-        self.assertEqual(snapshot.account_currency, "USD")
-        self.assertEqual(snapshot.account_currency_source, "bot_configuration")
-        self.assertEqual(snapshot.client_id, 123)
-        self.assertEqual(snapshot.available_cash, 1000)
-        session.request.assert_called_once()
+        with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
+            client.get_account_snapshot("USD")
+        session.request.assert_not_called()
 
-    def test_client_snapshot_method_rejects_incomplete_account_response(self):
+    def test_client_snapshot_method_never_reads_account_payloads(self):
         session = Mock()
-        session.request.return_value = FakeResponse(data={"credit": 1000})
         client = EtoroReadOnlyClient("app-key", "user-key", session=session)
         with self.assertRaises(EtoroAPIError):
             client.get_account_snapshot("USD")
-        session.request.assert_called_once()
+        session.request.assert_not_called()
 
     def test_valid_official_nested_schema_preserves_positions_and_cash(self):
         snapshot = normalize_account_snapshot(self.payload, "USD")
