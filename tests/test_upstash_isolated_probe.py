@@ -1,7 +1,10 @@
+import contextlib
+import io
+import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from upstash_isolated_probe import UpstashProbeError, run_probe
+from upstash_isolated_probe import UpstashProbeError, main, run_probe
 
 
 class FakeResponse:
@@ -60,6 +63,17 @@ class UpstashIsolatedProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(UpstashProbeError, "no coincide"):
             run_probe("https://example.upstash.io", "test-token", post=post)
         self.assertEqual([command[0] for command in seen_commands], ["PING", "SET", "GET", "DEL"])
+
+
+    def test_noninteractive_mode_fails_closed_without_credentials(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, {"UPSTASH_PROBE_NONINTERACTIVE": "1"}, clear=True), patch(
+            "builtins.input"
+        ) as input_mock, patch("getpass.getpass") as getpass_mock, contextlib.redirect_stdout(output):
+            self.assertEqual(main(), 1)
+        input_mock.assert_not_called()
+        getpass_mock.assert_not_called()
+        self.assertIn("no se ha enviado ninguna petición", output.getvalue())
 
     def test_probe_rejects_non_https_before_network(self):
         post = Mock()
