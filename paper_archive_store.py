@@ -217,10 +217,6 @@ class UpstashPaperArchiveStore:
 
     def estimate_bundle(self, bundle: dict) -> dict:
         """Estimate archive bytes and Redis command count without network access."""
-        if allow_archive_writes is not True:
-            raise PermissionError(
-                "PAPER archive staging requires allow_archive_writes=True"
-            )
         manifest, records = self._verify_bundle(bundle)
         record_values = [
             (self._record_key(record), self._canonical_json(record))
@@ -274,6 +270,10 @@ class UpstashPaperArchiveStore:
         the same bundle is safe: byte-identical values are accepted, while a
         different value under an existing deterministic key fails closed.
         """
+        if allow_archive_writes is not True:
+            raise PermissionError(
+                "PAPER archive staging requires allow_archive_writes=True"
+            )
         manifest, records = self._verify_bundle(bundle)
         record_values = [
             (self._record_key(record), self._canonical_json(record))
