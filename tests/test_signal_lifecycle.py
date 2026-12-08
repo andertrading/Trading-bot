@@ -646,16 +646,17 @@ class SignalLifecycleTests(unittest.TestCase):
 
 
     def test_upstash_cas_retries_and_preserves_a_concurrent_writer(self):
-        remote = {
-            "state": json.dumps({"schema_version": 1, "signals": {}})
-        }
+        remote = {}
         race = {"injected": False}
 
         def inject_concurrent_update():
             if race["injected"]:
                 return
-            payload = json.loads(remote["state"])
-            payload["external_writer_marker"] = "preserved"
+            payload = {
+                "schema_version": 1,
+                "signals": {},
+                "external_writer_marker": "preserved",
+            }
             remote["state"] = json.dumps(payload, sort_keys=True)
             race["injected"] = True
 
