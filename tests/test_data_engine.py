@@ -1612,6 +1612,85 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                     expected_adjust,
                 )
 
+    def test_stock_symbol_404_retries_without_listing_filters_and_revalidates_metadata(self):
+        class ErrorResponse:
+            status_code = 404
+            reason = "Not Found"
+
+            @staticmethod
+            def json():
+                return {
+                    "code": 404,
+                    "message": "symbol or figi parameter is missing or invalid",
+                }
+
+        class SuccessResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        error = requests.HTTPError("404 Client Error")
+        error.response = ErrorResponse()
+        index = pd.date_range(
+            "2026-01-01T00:00:00Z",
+            periods=220,
+            freq="D",
+        )
+        values = [
+            {
+                "datetime": timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+                "open": "100",
+                "high": "102",
+                "low": "99",
+                "close": "101",
+                "volume": "1000",
+            }
+            for timestamp in index
+        ]
+        payload = {
+            "meta": {
+                "symbol": "TSLA",
+                "currency": "USD",
+                "exchange": "NASDAQ",
+                "mic_code": "XNAS",
+                "type": "Common Stock",
+                "exchange_timezone": "America/New_York",
+            },
+            "values": values,
+        }
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "test"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=[error, SuccessResponse(payload)],
+            ) as request,
+            patch.object(
+                engine,
+                "_remove_incomplete_candle",
+                side_effect=lambda frame, timeframe, asset: frame,
+            ),
+            patch.object(engine, "_has_daily_gaps", return_value=False),
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args[0]["exchange"], "NASDAQ")
+        self.assertEqual(request.call_args_list[0].args[0]["mic_code"], "XNAS")
+        self.assertNotIn("exchange", request.call_args_list[1].args[0])
+        self.assertNotIn("mic_code", request.call_args_list[1].args[0])
+
     def test_http_failure_logs_status_without_exposing_api_key(self):
         class Response:
             status_code = 401
