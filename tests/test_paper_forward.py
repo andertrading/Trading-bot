@@ -594,6 +594,21 @@ class PaperForwardTests(unittest.TestCase):
                 risk_fraction=0.011,
             )
 
+    def test_signal_cannot_open_on_exact_expiry_bar(self):
+        expiring = signal("exact-expiry")
+        expiring["expires_at"] = "2026-11-22T10:15:00+00:00"
+
+        process_signal_bar(
+            self.state,
+            expiring,
+            bar("2026-11-22T10:15:00+00:00", 99.0, 101.0, 98.0, 100.0),
+        )
+
+        trade = self.state["trades"]["exact-expiry"]
+        self.assertEqual(trade["status"], "NOT_FILLED_EXPIRED_OR_INVALID")
+        self.assertNotIn("entry_fill_price", trade)
+        self.assertEqual(self.state["open_risk_usd"], 0.0)
+
     def test_expired_signal_cannot_open(self):
         expired = signal()
         expired["expires_at"] = "2026-11-22T10:05:00+00:00"
