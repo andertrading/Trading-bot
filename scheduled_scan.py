@@ -26,6 +26,7 @@ from paper_forward import (
     process_signal_bar,
     new_bar_admission_context,
     prune_terminal_processed_bars,
+    TERMINAL_PAPER_TRADE_STATUSES,
 )
 
 
@@ -325,26 +326,14 @@ def run_scheduled_scan(timeframe: str) -> dict:
             raise ValueError("stored paper signal is missing signal_id")
         diagnostic_trade = paper_state.get("trades", {}).get(signal_id)
         verified_trade = verified_paper_state.get("trades", {}).get(signal_id)
-        terminal_statuses = {
-            "CLOSED",
-            "NO_FILL_AMBIGUOUS_ENTRY_STOP",
-            "NO_FILL_AMBIGUOUS_ENTRY_TARGET",
-            "NO_FILL_STOP_TOUCHED",
-            "NO_FILL_GAP_PAST_TARGET",
-            "NOT_FILLED_EXPIRED_OR_INVALID",
-            "REJECTED_INVALID_RISK_POLICY",
-            "REJECTED_COSTS_UNVERIFIED",
-            "REJECTED_PORTFOLIO_RISK",
-            "REJECTED_NO_LEVERAGE_CASH",
-        }
         # A signal is fully terminal only when both isolated ledgers agree
         # that no further bar can change its trade. Keep processing if either
         # ledger is missing or still WAITING/OPEN.
         if (
             isinstance(diagnostic_trade, dict)
             and isinstance(verified_trade, dict)
-            and diagnostic_trade.get("status") in terminal_statuses
-            and verified_trade.get("status") in terminal_statuses
+            and diagnostic_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+            and verified_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
         ):
             continue
         current = by_asset.get(stored_signal.get("asset"))
@@ -445,10 +434,19 @@ def run_scheduled_scan(timeframe: str) -> dict:
         ):
             verified_paper_bars_processed += 1
 
-    # Remove per-signal replay cursors after both ledgers reach terminal
-    # states. Closed trade evidence remains intact for all accounting metrics.
-    prune_terminal_processed_bars(paper_state)
-    prune_terminal_processed_bars(verified_paper_state)
+    # A cursor is removable only when the same signal is terminal in both
+    # isolated ledgers. Missing or still-active counterpart records are kept.
+    fully_terminal_signal_ids = {
+        signal_id
+        for signal_id, diagnostic_trade in paper_state.get("trades", {}).items()
+        if isinstance(diagnostic_trade, dict)
+        and diagnostic_trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+        and isinstance(verified_paper_state.get("trades", {}).get(signal_id), dict)
+        and verified_paper_state["trades"][signal_id].get("status")
+        in TERMINAL_PAPER_TRADE_STATUSES
+    }
+    prune_terminal_processed_bars(paper_state, fully_terminal_signal_ids)
+    prune_terminal_processed_bars(verified_paper_state, fully_terminal_signal_ids)
     store.update_paper_states(paper_state, verified_paper_state)
     transitions = 0
     retried_alerts = 0
