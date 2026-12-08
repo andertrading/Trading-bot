@@ -1,12 +1,17 @@
 import copy
+import json
 import unittest
 
 from paper_archive import (
     build_archive_manifest,
     build_archive_record,
+    build_archive_segment_manifest,
     build_reconciled_archive_bundle,
+    compact_reconciled_paper_state,
     verify_archive_manifest,
     verify_archive_record,
+    verify_archive_manifest_chain,
+    verify_archive_segment_manifest,
     verify_reconciled_archive_bundle,
 )
 
@@ -174,6 +179,163 @@ class ReconciledPaperArchiveTests(unittest.TestCase):
         missing = {"manifest": bundle["manifest"], "records": []}
         with self.assertRaisesRegex(ValueError, "does not match"):
             verify_reconciled_archive_bundle("paper_forward", state, missing)
+
+
+class PaperArchiveCompactionTests(unittest.TestCase):
+    def test_compaction_preserves_all_paper_metrics_and_keeps_fill_reconciliation(self):
+        from paper_forward import paper_portfolio_snapshot, paper_summary
+
+        state = reconciled_paper_state()
+        trade = state["trades"]["signal-1"]
+        trade["signal_evidence"]["large_original_payload"] = "x" * 3000
+        trade["entry_bar"]["provider_payload"] = "y" * 1500
+        trade["exit_bar"]["provider_payload"] = "z" * 1500
+        state["trades"]["waiting-1"] = {
+            "signal_id": "waiting-1",
+            "asset": "ETH",
+            "timeframe": "15m",
+            "status": "WAITING",
+        }
+        original = copy.deepcopy(state)
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+
+        compacted = compact_reconciled_paper_state(
+            "paper_forward", state, bundle
+        )
+
+        self.assertEqual(paper_summary(original), paper_summary(compacted))
+        self.assertEqual(
+            paper_portfolio_snapshot(original),
+            paper_portfolio_snapshot(compacted),
+        )
+        archived = compacted["trades"]["signal-1"]
+        self.assertTrue(archived["archived"])
+        self.assertEqual(archived["archive_id"], bundle["records"][0]["archive_id"])
+        self.assertEqual(archived["entry_fill_price"], 100.0)
+        self.assertEqual(archived["exit_fill_price"], 110.0)
+        self.assertEqual(archived["quantity"], 0.1)
+        self.assertNotIn("signal_evidence", archived)
+        self.assertNotIn("entry_bar", archived)
+        self.assertNotIn("exit_bar", archived)
+        self.assertIn("waiting-1", compacted["trades"])
+        self.assertEqual(
+            bundle["records"][0]["trade"]["signal_evidence"]["large_original_payload"],
+            "x" * 3000,
+        )
+        self.assertLess(
+            len(json.dumps(compacted, sort_keys=True)),
+            len(json.dumps(original, sort_keys=True)),
+        )
+        self.assertEqual(state, original, "compaction must not mutate its input")
+
+
+    def test_compaction_preserves_multi_trade_drawdown_and_timeframe_groups(self):
+        from paper_forward import paper_summary
+
+        first = closed_trade("signal-1")
+        second = closed_trade("signal-2")
+        second.update({
+            "asset": "ETH",
+            "timeframe": "1d",
+            "entry_fill_price": 200.0,
+            "exit_fill_price": 190.0,
+            "gross_pnl_usd": -1.0,
+            "result_r": -0.4,
+            "entry_timestamp": "2026-12-08T10:00:00+00:00",
+            "exit_timestamp": "2026-12-08T10:15:00+00:00",
+            "exit_reason": "STOP",
+        })
+        state = reconciled_paper_state(first)
+        state["trades"]["signal-2"] = second
+        state["realized_gross_pnl_usd"] = 0.0
+        state["equity_usd"] = 1000.0
+        state["peak_equity_usd"] = 1001.0
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+
+        compacted = compact_reconciled_paper_state(
+            "paper_forward", state, bundle
+        )
+
+        self.assertEqual(paper_summary(state), paper_summary(compacted))
+        self.assertEqual(len(bundle["records"]), 2)
+        self.assertEqual(
+            paper_summary(compacted)["by_timeframe"]["15m"]["closed_trades"], 1
+        )
+        self.assertEqual(
+            paper_summary(compacted)["by_timeframe"]["1d"]["closed_trades"], 1
+        )
+
+
+    def test_append_only_manifest_chain_verifies_parent_and_exact_segments(self):
+        first_record = build_archive_record(
+            "paper_forward", "signal-1", closed_trade("signal-1")
+        )
+        second_record = build_archive_record(
+            "paper_forward", "signal-2", closed_trade("signal-2")
+        )
+        with self.assertRaisesRegex(ValueError, "at least one record"):
+            build_archive_segment_manifest("paper_forward", None, 0, [])
+        first = build_archive_segment_manifest(
+            "paper_forward", None, 0, [first_record]
+        )
+        second = build_archive_segment_manifest(
+            "paper_forward", first["manifest_id"], 1, [second_record]
+        )
+        self.assertTrue(verify_archive_segment_manifest(first, [first_record]))
+        result = verify_archive_manifest_chain(
+            [first, second], [[first_record], [second_record]]
+        )
+        self.assertEqual(result["head_manifest_id"], second["manifest_id"])
+        self.assertEqual(result["record_count"], 2)
+        self.assertEqual(result["ledger"], "paper_forward")
+
+    def test_manifest_chain_rejects_bad_parent_duplicate_or_wrong_record(self):
+        first_record = build_archive_record(
+            "paper_forward", "signal-1", closed_trade("signal-1")
+        )
+        second_record = build_archive_record(
+            "paper_forward", "signal-2", closed_trade("signal-2")
+        )
+        first = build_archive_segment_manifest(
+            "paper_forward", None, 0, [first_record]
+        )
+        wrong_parent = build_archive_segment_manifest(
+            "paper_forward", "0" * 64, 1, [second_record]
+        )
+        with self.assertRaisesRegex(ValueError, "parent ID"):
+            verify_archive_manifest_chain(
+                [first, wrong_parent], [[first_record], [second_record]]
+            )
+
+        duplicate = build_archive_segment_manifest(
+            "paper_forward", first["manifest_id"], 1, [first_record]
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            verify_archive_manifest_chain(
+                [first, duplicate], [[first_record], [first_record]]
+            )
+
+        tampered = copy.deepcopy(second_record)
+        tampered["trade"]["gross_pnl_usd"] = 50
+        valid_second = build_archive_segment_manifest(
+            "paper_forward", first["manifest_id"], 1, [second_record]
+        )
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verify_archive_manifest_chain(
+                [first, valid_second], [[first_record], [tampered]]
+            )
+
+    def test_compaction_rejects_unverified_or_incomplete_archive_bundle(self):
+        state = reconciled_paper_state()
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+        tampered = copy.deepcopy(bundle)
+        tampered["records"][0]["trade"]["gross_pnl_usd"] = 99.0
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            compact_reconciled_paper_state("paper_forward", state, tampered)
+
+        missing = {"manifest": bundle["manifest"], "records": []}
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            compact_reconciled_paper_state("paper_forward", state, missing)
 
 
 if __name__ == "__main__":

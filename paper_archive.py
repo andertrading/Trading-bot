@@ -224,3 +224,243 @@ def verify_reconciled_archive_bundle(
         raise ValueError("paper archive bundle manifest does not match the source ledger")
     verify_archive_manifest(bundle["manifest"], records)
     return True
+
+
+_ARCHIVED_SUMMARY_FIELDS = (
+    "signal_id",
+    "asset",
+    "timeframe",
+    "status",
+    "entry_fill_price",
+    "exit_fill_price",
+    "quantity",
+    "entry_timestamp",
+    "exit_timestamp",
+    "exit_reason",
+    "gross_pnl_usd",
+    "result_r",
+    "risk_budget_usd",
+    "risk_conversion_rate_to_usd",
+    "cost_mode",
+    "costs_usd",
+    "net_pnl_usd",
+    "result_r_net",
+)
+
+
+def compact_archived_trade(record: dict, manifest: dict) -> dict:
+    """Replace bulky signal/bar evidence with a compact, reconciliable summary."""
+    verify_archive_record(record)
+    if not isinstance(manifest, dict) or manifest.get("ledger") != record["ledger"]:
+        raise ValueError("archive manifest ledger does not match the trade")
+    manifest_id = manifest.get("manifest_id")
+    if (
+        not isinstance(manifest_id, str)
+        or len(manifest_id) != 64
+        or any(char not in "0123456789abcdef" for char in manifest_id)
+    ):
+        raise ValueError("archive manifest ID is invalid")
+
+    descriptor = {
+        "archive_id": record["archive_id"],
+        "signal_id": record["signal_id"],
+        "checksum_sha256": record["checksum_sha256"],
+    }
+    if descriptor not in manifest.get("records", []):
+        raise ValueError("archive manifest does not contain this trade")
+
+    trade = record["trade"]
+    summary = {
+        field: trade[field]
+        for field in _ARCHIVED_SUMMARY_FIELDS
+        if field in trade
+    }
+    summary.update({
+        "archived": True,
+        "archive_id": record["archive_id"],
+        "archive_checksum_sha256": record["checksum_sha256"],
+        "archive_manifest_id": manifest_id,
+    })
+    return summary
+
+
+def compact_reconciled_paper_state(
+    ledger_name: str, paper_state: dict, bundle: dict
+) -> dict:
+    """Purely compact closed trades after exact archive/source reconciliation.
+
+    The caller must durably store and read back the archive bundle before
+    persisting this returned state. This function performs no I/O or mutation
+    of the supplied paper_state.
+    """
+    verify_reconciled_archive_bundle(ledger_name, paper_state, bundle)
+    from paper_forward import (
+        paper_portfolio_snapshot,
+        paper_summary,
+    )
+
+    source_copy = json.loads(_canonical_bytes(paper_state).decode("utf-8"))
+    compacted = json.loads(_canonical_bytes(paper_state).decode("utf-8"))
+    manifest = bundle["manifest"]
+
+    for record in bundle["records"]:
+        signal_id = record["signal_id"]
+        compacted["trades"][signal_id] = compact_archived_trade(
+            record, manifest
+        )
+
+    # Re-run the production paper-engine validators and compare every public
+    # accounting/statistics projection. Any metric drift blocks compaction.
+    before_summary = paper_summary(source_copy)
+    after_summary = paper_summary(compacted)
+    if before_summary != after_summary:
+        raise ValueError("paper summary changed after archive compaction")
+
+    before_snapshot = paper_portfolio_snapshot(
+        source_copy,
+        expected_initial_capital_usd=source_copy["initial_capital_usd"],
+    )
+    after_snapshot = paper_portfolio_snapshot(
+        compacted,
+        expected_initial_capital_usd=compacted["initial_capital_usd"],
+    )
+    if before_snapshot != after_snapshot:
+        raise ValueError("paper portfolio snapshot changed after archive compaction")
+    return compacted
+
+
+def _valid_sha256(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(char in "0123456789abcdef" for char in value)
+    )
+
+
+def build_archive_segment_manifest(
+    ledger_name: str,
+    parent_manifest_id: str | None,
+    parent_record_count: int,
+    records: Iterable[dict],
+) -> dict:
+    """Build a bounded immutable manifest segment linked to its prior segment."""
+    _validate_ledger_name(ledger_name)
+    if (
+        isinstance(parent_record_count, bool)
+        or not isinstance(parent_record_count, int)
+        or parent_record_count < 0
+    ):
+        raise ValueError("archive parent record count is invalid")
+    if parent_manifest_id is None:
+        if parent_record_count != 0:
+            raise ValueError("root archive segment cannot have a parent record count")
+    elif not _valid_sha256(parent_manifest_id):
+        raise ValueError("archive parent manifest ID is invalid")
+
+    descriptors = []
+    seen_ids = set()
+    for record in records:
+        verify_archive_record(record)
+        if record["ledger"] != ledger_name:
+            raise ValueError("archive segment cannot mix paper ledgers")
+        archive_id = record["archive_id"]
+        if archive_id in seen_ids:
+            raise ValueError("archive segment contains duplicate records")
+        seen_ids.add(archive_id)
+        descriptors.append({
+            "archive_id": archive_id,
+            "signal_id": record["signal_id"],
+            "checksum_sha256": record["checksum_sha256"],
+        })
+    if not descriptors:
+        raise ValueError("archive segment must contain at least one record")
+    descriptors.sort(key=lambda item: item["archive_id"])
+    body = {
+        "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
+        "ledger": ledger_name,
+        "parent_manifest_id": parent_manifest_id,
+        "parent_record_count": parent_record_count,
+        "segment_record_count": len(descriptors),
+        "total_record_count": parent_record_count + len(descriptors),
+        "records": descriptors,
+    }
+    return {
+        **body,
+        "manifest_id": _sha256({"kind": "paper_archive_segment", **body}),
+        "checksum_sha256": _sha256(body),
+    }
+
+
+def verify_archive_segment_manifest(manifest: dict, records: Iterable[dict]) -> bool:
+    """Verify one segment against its exact immutable record set."""
+    if not isinstance(manifest, dict) or set(manifest) != {
+        "archive_schema_version", "ledger", "parent_manifest_id",
+        "parent_record_count", "segment_record_count", "total_record_count",
+        "records", "manifest_id", "checksum_sha256",
+    }:
+        raise ValueError("archive segment manifest fields are invalid")
+    if (
+        type(manifest.get("archive_schema_version")) is not int
+        or manifest["archive_schema_version"] != ARCHIVE_SCHEMA_VERSION
+    ):
+        raise ValueError("unsupported archive segment schema")
+    expected = build_archive_segment_manifest(
+        manifest.get("ledger"),
+        manifest.get("parent_manifest_id"),
+        manifest.get("parent_record_count"),
+        records,
+    )
+    for field in (
+        "segment_record_count", "total_record_count", "records",
+        "manifest_id", "checksum_sha256",
+    ):
+        if manifest.get(field) != expected[field]:
+            raise ValueError(f"archive segment {field} does not match")
+    if type(manifest.get("segment_record_count")) is not int:
+        raise ValueError("archive segment record count is invalid")
+    if type(manifest.get("total_record_count")) is not int:
+        raise ValueError("archive total record count is invalid")
+    return True
+
+
+def verify_archive_manifest_chain(
+    manifests: Iterable[dict],
+    records_by_segment: Iterable[Iterable[dict]],
+) -> dict:
+    """Verify an ordered append-only chain and prevent cross-segment duplicates."""
+    manifest_list = list(manifests)
+    record_groups = [list(group) for group in records_by_segment]
+    if len(manifest_list) != len(record_groups):
+        raise ValueError("archive manifest chain segment count does not match")
+
+    parent_id = None
+    parent_count = 0
+    seen_archive_ids = set()
+    ledger_name = None
+    for manifest, records in zip(manifest_list, record_groups):
+        if not isinstance(manifest, dict):
+            raise ValueError("archive manifest chain contains an invalid segment")
+        if manifest.get("parent_manifest_id") != parent_id:
+            raise ValueError("archive manifest chain parent ID does not match")
+        if manifest.get("parent_record_count") != parent_count:
+            raise ValueError("archive manifest chain parent count does not match")
+        if ledger_name is None:
+            ledger_name = manifest.get("ledger")
+        elif manifest.get("ledger") != ledger_name:
+            raise ValueError("archive manifest chain cannot mix paper ledgers")
+
+        verify_archive_segment_manifest(manifest, records)
+        for record in records:
+            archive_id = record["archive_id"]
+            if archive_id in seen_archive_ids:
+                raise ValueError("archive manifest chain contains duplicate records")
+            seen_archive_ids.add(archive_id)
+
+        parent_id = manifest["manifest_id"]
+        parent_count = manifest["total_record_count"]
+
+    return {
+        "ledger": ledger_name,
+        "head_manifest_id": parent_id,
+        "record_count": parent_count,
+    }
