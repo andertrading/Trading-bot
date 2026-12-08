@@ -634,10 +634,11 @@ def process_signal_bar(
 ) -> dict:
     """Advance one signal by one *new completed* bar; mutate and return state.
 
-    Same-bar entry/stop ambiguity is resolved against the strategy: if both
-    entry and stop are touched, no fill is assumed (stop-first path). For an
-    already-open trade, if stop and target are both touched, stop wins. Stop
-    gaps fill at the bar open; favorable target gaps fill at the bar open.
+    If a bar opens below the entry reference and later touches both entry
+    and stop, OHLC cannot establish their order, so no fill is assumed. If it
+    opens at/above entry, the fill is established at the open and same-bar
+    stop/target touches are processed with stop priority. Stop gaps fill at
+    the bar open; favorable target gaps fill at the bar open.
     """
     _validate_state(state)
     if not isinstance(signal, dict) or not signal.get("signal_id"):
