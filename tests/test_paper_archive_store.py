@@ -498,6 +498,15 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         self.assertEqual(remote["tradingbot:signals:v1"], source_raw)
         self.assertEqual(remote[head_key], first_manifest_id)
 
+        remote[parent_commit_key] = json.dumps({"manifest_id": "0" * 64})
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            with self.assertRaisesRegex(ValueError, "missing or mismatched"):
+                store.finalize_bundle(
+                    second_bundle, source_raw, "paper_forward"
+                )
+
         remote[parent_commit_key] = json.dumps({"manifest_id": first_manifest_id})
         with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
             "paper_archive_store.requests.post", side_effect=fake_post
