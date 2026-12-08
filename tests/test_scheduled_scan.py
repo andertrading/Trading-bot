@@ -263,6 +263,8 @@ class ScheduledScanTests(unittest.TestCase):
 
         self.assertEqual(result["paper_replay_gaps"], 1)
         self.assertEqual(result["lifecycle_replay_gaps"], 1)
+        self.assertEqual(result["replay_gap_assets"], ["BTC"])
+        self.assertEqual(result["signals_created"], 0)
         self.assertEqual(
             store.state["paper_forward"]["processed_bars"]["history-gap-1"],
             cursor.isoformat(),
