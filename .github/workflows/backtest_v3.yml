@@ -511,12 +511,12 @@ jobs:
 
           sizing_sweep = data.get("strategy_research_net_sizing_sweep.csv")
           if sizing_sweep is not None:
-              report.append("\\n## Sensibilidad neta del riesgo por operación (validación; costes hipotéticos)\\n")
+              report.append("\n## Sensibilidad neta del riesgo por operación (validación; costes hipotéticos)\n")
               report.append(
                   "Cada fila vuelve a simular la cartera con el mismo conjunto de señales de entrada, "
                   "pero el motor aplica primero una validación/asignación bruta de candidatos. "
                   "Revisar gross_trades_accepted/rejected junto a trades_accepted/rejected; "
-                  "si difieren entre límites, la comparación de sizing no es plenamente equivalente.\\n"
+                  "si difieren entre límites, la comparación de sizing no es plenamente equivalente.\n"
               )
               report.append(markdown_table(sizing_sweep, 100))
 
