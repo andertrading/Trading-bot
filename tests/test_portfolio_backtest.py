@@ -384,6 +384,37 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertTrue(summary["costs_included"])
         self.assertFalse(summary["net_performance_validated"])
 
+    def test_net_scenario_reports_gross_stop_gap_overruns(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, result_R=-1.5,
+            exit_price=85.0,
+        )
+        result = simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        row = result["trades"][0]
+        summary = result["summary"]
+        self.assertTrue(row["exceeded_planned_gross_stop_risk"])
+        self.assertAlmostEqual(
+            row["loss_beyond_planned_gross_stop_risk_usd"], 2.5
+        )
+        self.assertEqual(
+            summary["trades_exceeding_planned_gross_stop_risk"], 1
+        )
+        self.assertAlmostEqual(
+            summary["total_loss_beyond_planned_gross_stop_risk_usd"], 2.5
+        )
+        self.assertAlmostEqual(
+            summary["max_loss_beyond_planned_gross_stop_risk_usd"], 2.5
+        )
+
     def test_net_scenario_charges_spread_once_across_both_execution_sides(self):
         trade = self.make_trade(
             asset="AAPL", entry=100.0, stop=90.0, result_R=1.0,
