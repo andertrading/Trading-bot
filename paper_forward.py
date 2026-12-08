@@ -13,7 +13,11 @@ from datetime import datetime, timezone
 import math
 from typing import Any
 
-from config import MIN_EXECUTION_RR, MIN_REMAINING_RISK_FRACTION
+from config import (
+    EXECUTION_RR_TOLERANCE,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
+)
 from data_engine import is_last_intraday_session_bar
 
 PAPER_SCHEMA_VERSION = 1
@@ -790,7 +794,7 @@ def process_signal_bar(
                             "actual_execution_rr": actual_execution_rr,
                             "completed_at": timestamp.isoformat(),
                         })
-                    elif actual_execution_rr < (minimum_rr - 1e-6):
+                    elif actual_execution_rr < (minimum_rr - EXECUTION_RR_TOLERANCE):
                         trade.update({
                             "status": "REJECTED_EXECUTION_RR",
                             "proposed_entry_price": fill,
