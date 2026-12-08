@@ -964,6 +964,18 @@ def process_signal_bar(
                                         economic_registry=economic_registry,
                                         exit_bar=bar_evidence,
                                     )
+                                elif (
+                                    signal.get("timeframe") == "15m"
+                                    and is_last_intraday_session_bar(
+                                        signal.get("asset"), timestamp.isoformat()
+                                    )
+                                ):
+                                    _finish_trade(
+                                        state, trade, close, timestamp.isoformat(),
+                                        "SESSION_CLOSE",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
             elif timestamp >= expiry or signal.get("status") != "PENDING":
                 trade.update({"status": "NOT_FILLED_EXPIRED_OR_INVALID",
                               "completed_at": timestamp.isoformat()})
