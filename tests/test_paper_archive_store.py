@@ -184,6 +184,19 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "read-back"):
                 store.stage_bundle(bundle)
 
+
+    def test_request_size_is_preflighted_before_any_write(self):
+        bundle = archive_bundle()
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=100,
+        )
+        with patch("paper_archive_store.requests.post") as post_mock:
+            with self.assertRaisesRegex(ValueError, "byte limit"):
+                store.stage_bundle(bundle)
+        post_mock.assert_not_called()
+
     def test_stage_supports_append_only_manifest_segments(self):
         record = build_archive_record(
             "paper_forward", "signal-1", closed_trade("signal-1")
