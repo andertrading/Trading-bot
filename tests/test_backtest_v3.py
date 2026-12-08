@@ -36,6 +36,21 @@ class TestBacktestV3(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(backtest_v3._provider_for_asset("AAPL", "1d"), "twelvedata")
 
+    def test_trade_price_adjustment_policy_matches_asset_and_timeframe(self):
+        for asset, timeframe, expected in (
+            ("BTC", "1d", "raw_unadjusted_crypto_spot"),
+            ("ETH", "1d", "raw_unadjusted_crypto_spot"),
+            ("AAPL", "1d", "split_adjusted_ohlc_no_dividend_adjustment"),
+            ("BTC", "15m", "raw_unadjusted_intraday"),
+        ):
+            with self.subTest(asset=asset, timeframe=timeframe):
+                self.assertEqual(
+                    backtest_v3._price_adjustment_policy_for_asset(
+                        asset, timeframe
+                    ),
+                    expected,
+                )
+
     def test_crypto_daily_twelvedata_history_uses_raw_policy_without_split_evidence(self):
         data = self.make_data()
         data.attrs.update({
