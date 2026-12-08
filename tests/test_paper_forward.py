@@ -56,7 +56,7 @@ class PaperForwardTests(unittest.TestCase):
         }
         original_trades = copy.deepcopy(self.state["trades"])
 
-        removed = prune_terminal_processed_bars(self.state)
+        removed = prune_terminal_processed_bars(self.state, {"closed", "rejected"})
 
         self.assertEqual(removed, 2)
         self.assertEqual(
@@ -68,7 +68,7 @@ class PaperForwardTests(unittest.TestCase):
             },
         )
         self.assertEqual(self.state["trades"], original_trades)
-        self.assertEqual(prune_terminal_processed_bars(self.state), 0)
+        self.assertEqual(prune_terminal_processed_bars(self.state, {"closed", "rejected"}), 0)
 
     def test_cost_status_does_not_claim_net_when_gross_trade_is_mixed_in(self):
         self.state["trades"] = {
