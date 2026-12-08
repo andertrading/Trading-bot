@@ -2266,7 +2266,7 @@ def calculate_metrics(trades):
     valid_trades = []
     valid_trade_records = []
 
-    for trade in valid_trade_records:
+    for trade in records:
         if not isinstance(trade, dict):
             continue
 
