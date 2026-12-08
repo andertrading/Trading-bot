@@ -3053,12 +3053,12 @@ class TestExtendedDailyHistoryIsBacktestOnly(unittest.TestCase):
         self.assertEqual(result.attrs["data_provider"], "yahoo")
         self.assertTrue(result.attrs["price_adjustment_verified"])
 
-    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "false"})
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "false", "BACKTEST_DAILY_YAHOO_FALLBACK": "true"})
     @patch.object(engine, "_get_cached_data", return_value=None)
     @patch.object(engine, "_download_yahoo")
     @patch.object(engine, "download_eodhd_daily")
     @patch.object(engine, "_save_cached_data")
-    def test_live_london_daily_keeps_eodhd(
+    def test_london_daily_keeps_eodhd_when_yahoo_fallback_is_enabled(
         self, save_cache, eodhd, yahoo, get_cache
     ):
         frame = make_ohlcv(pd.bdate_range("2025-01-01", periods=260, tz="UTC"))
