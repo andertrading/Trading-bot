@@ -1629,8 +1629,31 @@ def _download_twelvedata(
         raise ValueError("start_date and end_date must be supplied together")
 
     try:
-        response = _twelvedata_request(params)
-        response.raise_for_status()
+        try:
+            response = _twelvedata_request(params)
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            # Some provider listings reject an otherwise valid ticker when
+            # exchange/MIC filters are supplied. Retry symbol-only once on
+            # HTTP 404, then rely on the strict response-metadata checks below
+            # before accepting any data. Never relax identity validation.
+            failed_response = getattr(exc, "response", None)
+            if (
+                getattr(failed_response, "status_code", None) != 404
+                or not (params.get("exchange") or params.get("mic_code"))
+            ):
+                raise
+
+            fallback_params = dict(params)
+            fallback_params.pop("exchange", None)
+            fallback_params.pop("mic_code", None)
+            logger.warning(
+                "Twelve Data 404 con filtros de listing; reintentando "
+                "solo por símbolo y validando metadata estricta | %s",
+                asset,
+            )
+            response = _twelvedata_request(fallback_params)
+            response.raise_for_status()
 
         payload = response.json()
 
