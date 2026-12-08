@@ -453,6 +453,7 @@ def _simulate_portfolio_gross(
             "score": position["score"],
             "entry": position["entry"],
             "stop": position["stop"],
+            "target": position.get("target"),
             "exit_price": exit_price,
             "result_R": position["result_R"],
             "exit_reason": position["exit_reason"],
