@@ -654,8 +654,31 @@ class UpstashSignalStateStore:
             removed = 0
             terminal = []
 
+            # A signal record is still required while either isolated paper
+            # ledger has a WAITING or OPEN trade. In particular, an expired
+            # signal can have an OPEN paper position that needs later bars for
+            # its stop/target/time exit monitoring.
+            active_paper_signal_ids = set()
+            for ledger_key in ("paper_forward", "paper_forward_verified"):
+                ledger = payload.get(ledger_key)
+                if ledger is None:
+                    continue
+                if not isinstance(ledger, dict) or not isinstance(
+                    ledger.get("trades"), dict
+                ):
+                    raise ValueError(f"{ledger_key} paper ledger is invalid")
+                for signal_id, trade in ledger["trades"].items():
+                    if not isinstance(trade, dict):
+                        raise ValueError(
+                            f"{ledger_key} trade {signal_id} is invalid"
+                        )
+                    if trade.get("status") in {"WAITING", "OPEN"}:
+                        active_paper_signal_ids.add(signal_id)
+
             for signal_id, signal in list(signals.items()):
                 if signal.get("status") not in TERMINAL_STATUSES:
+                    continue
+                if signal_id in active_paper_signal_ids:
                     continue
                 # An undelivered lifecycle alert is still operationally
                 # important. Keep it until Telegram delivery succeeds.
