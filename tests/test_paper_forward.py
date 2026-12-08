@@ -12,6 +12,7 @@ from paper_forward import (
     process_signal_bar,
     new_bar_admission_context,
     prune_terminal_processed_bars,
+    discard_equity_history_cache,
 )
 
 
@@ -39,6 +40,21 @@ def bar(ts, opening, high, low, close):
 class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
+
+    def test_equity_history_cache_is_removed_without_touching_ledger(self):
+        self.state["equity_history"] = [
+            {"timestamp": None, "equity_usd": 1000.0},
+            {"timestamp": "2026-12-08T10:00:00+00:00", "equity_usd": 1200.0},
+        ]
+        original = copy.deepcopy(self.state["trades"])
+
+        self.assertTrue(discard_equity_history_cache(self.state))
+        self.assertNotIn("equity_history", self.state)
+        self.assertEqual(self.state["trades"], original)
+        self.assertFalse(discard_equity_history_cache(self.state))
+
+    def test_new_paper_state_does_not_create_equity_history_cache(self):
+        self.assertNotIn("equity_history", self.state)
 
     def test_prune_terminal_processed_bars_preserves_trade_ledger(self):
         self.state["trades"] = {
