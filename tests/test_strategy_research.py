@@ -705,8 +705,10 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         )
         _, early_end, _, _ = bounds
         trades = [
-            {"entry_time": "2025-01-02T00:00:00Z", "result_R": 1.0},
-            {"entry_time": "2025-12-30T00:00:00Z", "result_R": -1.0},
+            {"entry_time": "2025-01-02T00:00:00Z",
+             "exit_time": "2025-01-03T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-12-30T00:00:00Z",
+             "exit_time": "2025-12-31T00:00:00Z", "result_R": -1.0},
         ]
         selected = _out_of_sample_trades(
             trades, "2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"
