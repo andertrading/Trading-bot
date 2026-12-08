@@ -648,6 +648,37 @@ class TestIncompleteCandles(unittest.TestCase):
 # FRESCURA DE DATOS DIARIOS
 # ---------------------------------------------------------------------
 
+class TestNextExpectedCompletedBars(unittest.TestCase):
+
+    def test_next_expected_completed_crypto_bar_timestamp(self):
+        expected = engine.next_expected_completed_bar_timestamp(
+            "BTC", "15m", "2026-12-08T10:00:00+00:00"
+        )
+        self.assertEqual(expected.isoformat(), "2026-12-08T10:15:00+00:00")
+
+        daily = engine.next_expected_completed_bar_timestamp(
+            "BTC", "1d", "2026-12-07T00:00:00+00:00"
+        )
+        self.assertEqual(daily.isoformat(), "2026-12-08T00:00:00+00:00")
+
+    def test_next_expected_completed_equity_bar_respects_exchange_sessions(self):
+        intraday = engine.next_expected_completed_bar_timestamp(
+            "AAPL", "15m", "2026-12-04T20:45:00+00:00"
+        )
+        self.assertEqual(intraday.isoformat(), "2026-12-07T14:30:00+00:00")
+
+        daily = engine.next_expected_completed_bar_timestamp(
+            "AAPL", "1d", "2026-12-04T00:00:00+00:00"
+        )
+        self.assertEqual(daily.isoformat(), "2026-12-07T00:00:00+00:00")
+
+    def test_next_expected_completed_bar_rejects_naive_cursor(self):
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            engine.next_expected_completed_bar_timestamp(
+                "BTC", "15m", "2026-12-08T10:00:00"
+            )
+
+
 class TestDailyDataFreshness(unittest.TestCase):
 
     def setUp(self):
