@@ -888,7 +888,7 @@ def process_signal_bar(
                                         economic_registry=economic_registry,
                                         exit_bar=bar_evidence,
                                     )
-            elif timestamp > expiry or signal.get("status") != "PENDING":
+            elif timestamp >= expiry or signal.get("status") != "PENDING":
                 trade.update({"status": "NOT_FILLED_EXPIRED_OR_INVALID",
                               "completed_at": timestamp.isoformat()})
 
