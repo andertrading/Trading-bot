@@ -13,6 +13,7 @@ on:
       - fix/paper-ledger-drawdown-compaction-20261208
       - research/paper-archive-envelope-ci2-20261208
       - fix/upstash-paper-state-cas-ci-20261208
+      - feat/paper-archive-compact-ledger-20261208
 
   workflow_dispatch:
 
