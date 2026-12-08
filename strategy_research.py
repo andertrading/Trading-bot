@@ -756,11 +756,12 @@ def _history_calendar_coverage(history_bounds, assets, timeframes):
 
 
 def _synchronized_oos_trades(trades, timeframe, history_start, history_end):
-    """Select only trades in the second half of one shared timeframe window."""
+    """Select validation-only trades, excluding the locked final 15% holdout."""
     bounds = _chronological_period_bounds(history_start, history_end)
     if bounds is None:
         return []
-    _, oos_start, window_end, _ = bounds
+    _, development_end, _, folds = bounds
+    validation_end = folds[-1][1]
     selected = []
     for trade in trades or []:
         if str(trade.get("timeframe", "")).lower() != str(timeframe).lower():
@@ -770,8 +771,12 @@ def _synchronized_oos_trades(trades, timeframe, history_start, history_end):
             exit_time = _utc_timestamp(trade["exit_time"])
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        # Do not include outcomes that resolve after the shared calendar window.
-        if oos_start < entry_time and entry_time <= exit_time <= window_end:
+        # Validation is half-open at its end: no outcome may borrow a bar
+        # from the locked final holdout, even if it exits exactly on the boundary.
+        if (
+            development_end < entry_time < validation_end
+            and entry_time <= exit_time < validation_end
+        ):
             selected.append(dict(trade))
     return selected
 
@@ -844,7 +849,7 @@ def _utc_timestamp(value):
 
 
 def _chronological_period_bounds(history_start, history_end):
-    """Return common calendar-based early/OOS boundaries for one data series."""
+    """Return 50% development, 35% validation folds, and a locked final 15%."""
     if history_start is None or history_end is None:
         return None
     try:
@@ -855,22 +860,29 @@ def _chronological_period_bounds(history_start, history_end):
     if end_time <= start_time:
         return None
 
-    early_end = start_time + (end_time - start_time) * 0.5
-    oos_duration = (end_time - early_end) / 3
+    total_duration = end_time - start_time
+    development_end = start_time + total_duration * 0.50
+    validation_end = start_time + total_duration * 0.85
+    validation_duration = (validation_end - development_end) / 3
     folds = []
     for fold in range(1, 4):
-        fold_start = early_end + oos_duration * (fold - 1)
-        fold_end = end_time if fold == 3 else early_end + oos_duration * fold
+        fold_start = development_end + validation_duration * (fold - 1)
+        fold_end = (
+            validation_end
+            if fold == 3
+            else development_end + validation_duration * fold
+        )
         folds.append((fold_start, fold_end))
-    return start_time, early_end, end_time, folds
+    return start_time, development_end, end_time, folds
 
 
 def _out_of_sample_trades(trades, history_start, history_end):
-    """Select trades after the shared first-half calendar cutoff."""
+    """Select validation trades only; the final 15% remains locked and unscored."""
     bounds = _chronological_period_bounds(history_start, history_end)
     if bounds is None:
         return []
-    _, early_end, _, _ = bounds
+    _, development_end, _, folds = bounds
+    validation_end = folds[-1][1]
     selected = []
     for trade in trades or []:
         try:
@@ -881,8 +893,11 @@ def _out_of_sample_trades(trades, history_start, history_end):
             exit_time = _utc_timestamp(trade["exit_time"])
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        # A trade must be fully resolved inside the historical window.
-        if early_end < entry_time and entry_time <= exit_time <= bounds[2]:
+        # The validation interval is half-open at the locked holdout boundary.
+        if (
+            development_end < entry_time < validation_end
+            and entry_time <= exit_time < validation_end
+        ):
             selected.append(dict(trade))
     return selected
 
@@ -890,11 +905,12 @@ def _out_of_sample_trades(trades, history_start, history_end):
 def _walk_forward_rows(
     strategy_name, trades, asset, timeframe, history_start, history_end
 ):
-    """Early diagnostic plus three fixed calendar-based chronological OOS windows.
+    """Development diagnostic, three validation folds, and an unscored holdout marker.
 
-    Boundaries come from the complete price history, not the first/last trade.
-    This keeps the same asset/timeframe split identical across all strategies,
-    including strategies that generate very few trades.
+    The first 50% is diagnostic development history. The next 35% is divided
+    into three chronological validation folds. The final 15% is deliberately
+    not evaluated for any candidate strategy; it is reserved for a later,
+    separately locked single-strategy test.
     """
     bounds = _chronological_period_bounds(history_start, history_end)
     if bounds is None:
@@ -903,11 +919,18 @@ def _walk_forward_rows(
             "OUT_OF_SAMPLE_FOLD_1",
             "OUT_OF_SAMPLE_FOLD_2",
             "OUT_OF_SAMPLE_FOLD_3",
+            "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED",
         ]
         rows = [
             _metrics_row(strategy_name, asset, timeframe, period, [])
-            for period in periods
+            for period in periods[:-1]
         ]
+        rows.append({
+            "strategy": strategy_name,
+            "asset": asset,
+            "timeframe": timeframe,
+            "period": periods[-1],
+        })
         for row in rows:
             row.update({
                 "fold_start_utc": None,
@@ -915,10 +938,13 @@ def _walk_forward_rows(
                 "sample_size_sufficient": False,
                 "probability_calibrated": False,
                 "history_bounds_valid": False,
+                "evaluation_status": "INVALID_HISTORY_BOUNDS",
+                "holdout_locked": row["period"] == periods[-1],
             })
         return rows
 
-    start_time, early_end, end_time, folds = bounds
+    start_time, development_end, end_time, folds = bounds
+    validation_end = folds[-1][1]
     frame = pd.DataFrame(trades or [])
     if not frame.empty and "entry_time" in frame:
         frame["_entry_time"] = pd.to_datetime(
@@ -938,8 +964,8 @@ def _walk_forward_rows(
 
     early = (
         frame.loc[
-            (frame["_entry_time"] <= early_end)
-            & (frame["_exit_time"] <= early_end)
+            (frame["_entry_time"] <= development_end)
+            & (frame["_exit_time"] <= development_end)
         ]
         .drop(columns=["_entry_time", "_exit_time"], errors="ignore")
         .to_dict("records")
@@ -949,10 +975,12 @@ def _walk_forward_rows(
     )]
     rows[0].update({
         "fold_start_utc": start_time.isoformat(),
-        "fold_end_utc": early_end.isoformat(),
+        "fold_end_utc": development_end.isoformat(),
         "sample_size_sufficient": len(early) >= 100,
         "probability_calibrated": False,
         "history_bounds_valid": True,
+        "evaluation_status": "DEVELOPMENT_DIAGNOSTIC",
+        "holdout_locked": False,
     })
 
     for fold_number, (fold_start, fold_end) in enumerate(folds, start=1):
@@ -960,15 +988,13 @@ def _walk_forward_rows(
             fold_trades = []
         else:
             mask = (
-                (frame["_entry_time"] > early_end)
+                (frame["_entry_time"] > development_end)
                 & (frame["_entry_time"] >= fold_start)
-                & (
-                    (frame["_entry_time"] <= fold_end)
-                    if fold_number == 3
-                    else (frame["_entry_time"] < fold_end)
-                )
-                # Do not let a fold borrow an outcome from a later fold.
-                & (frame["_exit_time"] <= fold_end)
+                & (frame["_entry_time"] < fold_end)
+                # A fold cannot borrow an outcome from a later fold or the
+                # reserved final holdout; boundary timestamps are excluded.
+                & (frame["_exit_time"] >= frame["_entry_time"])
+                & (frame["_exit_time"] < fold_end)
             )
             fold_trades = frame.loc[mask].drop(
                 columns=["_entry_time", "_exit_time"], errors="ignore"
@@ -983,10 +1009,27 @@ def _walk_forward_rows(
             "sample_size_sufficient": len(fold_trades) >= 100,
             "probability_calibrated": False,
             "history_bounds_valid": True,
+            "evaluation_status": "VALIDATION_FOLD",
+            "holdout_locked": False,
         })
         rows.append(row)
-    return rows
 
+    # Do not calculate any metric on this period for the candidate strategies.
+    # A later final-holdout run must receive one already-selected locked strategy.
+    rows.append({
+        "strategy": strategy_name,
+        "asset": asset,
+        "timeframe": timeframe,
+        "period": "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED",
+        "fold_start_utc": validation_end.isoformat(),
+        "fold_end_utc": end_time.isoformat(),
+        "sample_size_sufficient": False,
+        "probability_calibrated": False,
+        "history_bounds_valid": True,
+        "evaluation_status": "LOCKED_NOT_EVALUATED",
+        "holdout_locked": True,
+    })
+    return rows
 
 def main():
     assets = bt.get_assets()
