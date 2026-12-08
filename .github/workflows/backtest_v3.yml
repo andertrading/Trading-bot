@@ -514,9 +514,9 @@ jobs:
               report.append("\n## Sensibilidad neta del riesgo por operación (validación; costes hipotéticos)\n")
               report.append(
                   "Cada fila vuelve a simular la cartera con el mismo conjunto de señales de entrada, "
-                  "pero el motor aplica primero una validación/asignación bruta de candidatos. "
-                  "Revisar gross_trades_accepted/rejected junto a trades_accepted/rejected; "
-                  "si difieren entre límites, la comparación de sizing no es plenamente equivalente.\n"
+                  "la asignación bruta se calcula por separado como referencia y no filtra las señales que recibe el motor neto. "
+                  "net_candidates_validated debe coincidir entre escenarios del mismo periodo y estrategia. gross_trades_accepted/rejected describen la referencia bruta; "
+                  "trades_accepted/rejected describen la asignación neta.\n"
               )
               report.append(markdown_table(sizing_sweep, 100))
 
