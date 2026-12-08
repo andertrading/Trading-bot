@@ -375,10 +375,6 @@ class UpstashPaperArchiveStore:
             "total_record_count": manifest["total_record_count"],
         })
 
-        # Ensure staged immutable records and manifest exist and read back
-        # exactly before attempting the single atomic source/head transition.
-        self.stage_bundle(bundle)
-
         keys = [
             source_state_key,
             head_key,
@@ -404,6 +400,10 @@ class UpstashPaperArchiveStore:
             raise ValueError(
                 "archive finalization exceeds the configured Upstash request byte limit"
             )
+
+        # Preflight the final atomic request before staging anything. If it is
+        # too large, fail without consuming archive storage or leaving orphans.
+        self.stage_bundle(bundle)
 
         response = requests.post(
             self.url,
