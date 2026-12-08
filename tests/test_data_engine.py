@@ -1555,7 +1555,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
         self.assertEqual(request.call_args.args[0]["exchange"], "NASDAQ")
         self.assertEqual(request.call_args.args[0]["mic_code"], "XNAS")
 
-    def test_daily_requests_explicit_split_adjustment_and_intraday_raw(self):
+    def test_crypto_requests_raw_adjustment_for_daily_and_intraday(self):
         class Response:
             def __init__(self, payload):
                 self.payload = payload
@@ -1566,7 +1566,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
             def json(self):
                 return self.payload
 
-        for interval, expected_adjust in (("1d", "splits"), ("15m", "none")):
+        for interval, expected_adjust in (("1d", "none"), ("15m", "none")):
             with self.subTest(interval=interval):
                 if interval == "1d":
                     index = pd.date_range(
