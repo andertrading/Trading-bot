@@ -948,6 +948,9 @@ def _simulate_portfolio_net(
                 gross_pnl - float(position["entry_cost_usd"]) - exit_cost
             )
             position["gross_realized_pnl_usd"] = gross_pnl
+            # Preserve the per-position exit fee; several trades may close
+            # together with different fee schedules and exit notionals.
+            position["exit_cost_usd"] = exit_cost
             position["realized_pnl_usd"] = net_trade_pnl
             position["status"] = "CLOSED"
             position["loss_beyond_planned_gross_stop_risk_usd"] = max(
@@ -983,7 +986,9 @@ def _simulate_portfolio_net(
                 position["entry_cost_usd"] = round(
                     float(position["entry_cost_usd"]), 8
                 )
-                position["exit_cost_usd"] = round(exit_cost, 8)
+                position["exit_cost_usd"] = round(
+                    float(position["exit_cost_usd"]), 8
+                )
                 position["exit_cost_reserve_usd"] = round(
                     float(position["exit_cost_reserve_usd"]), 8
                 )
