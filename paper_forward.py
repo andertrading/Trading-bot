@@ -303,6 +303,20 @@ def _open_cash_reserved(state: dict) -> float:
     return total
 
 
+def new_bar_admission_context(state: dict, bar_timestamp: str) -> dict:
+    """Freeze pre-bar exposure so same-candle exits cannot fund new entries."""
+    _validate_state(state)
+    timestamp = _timestamp(bar_timestamp, "bar_timestamp")
+    return {
+        "bar_timestamp": timestamp.isoformat(),
+        "initial_open_risk_usd": _open_risk(state),
+        "initial_cash_reserved_usd": _open_cash_reserved(state),
+        "initial_unreconciled_open_risk_positions": _unreconciled_open_risk_count(state),
+        "new_entry_risk_usd": 0.0,
+        "new_entry_cash_reserved_usd": 0.0,
+    }
+
+
 def paper_portfolio_snapshot(
     state: dict,
     expected_initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD,
@@ -571,6 +585,7 @@ def process_signal_bar(
     max_portfolio_risk: float = MAX_PORTFOLIO_RISK,
     require_verified_costs: bool = False,
     economic_registry: dict | None = None,
+    admission_context: dict | None = None,
 ) -> dict:
     """Advance one signal by one *new completed* bar; mutate and return state.
 
@@ -671,7 +686,62 @@ def process_signal_bar(
                             float(state["initial_capital_usd"]),
                         )
                         risk_budget = capital_base * risk_fraction
-                        reserved = _open_risk(state, require_reconciled=True)
+                        if admission_context is None:
+                            reserved = _open_risk(state, require_reconciled=True)
+                            cash_reserved_before = _open_cash_reserved(state)
+                        else:
+                            if not isinstance(admission_context, dict):
+                                raise ValueError("admission_context must be a dictionary")
+                            context_timestamp = _timestamp(
+                                admission_context.get("bar_timestamp"),
+                                "admission_context.bar_timestamp",
+                            )
+                            if context_timestamp != timestamp:
+                                raise ValueError(
+                                    "admission_context timestamp does not match completed bar"
+                                )
+                            raw_unreconciled = admission_context.get(
+                                "initial_unreconciled_open_risk_positions", 0
+                            )
+                            if (
+                                isinstance(raw_unreconciled, bool)
+                                or not isinstance(raw_unreconciled, int)
+                                or raw_unreconciled < 0
+                            ):
+                                raise ValueError(
+                                    "admission_context unreconciled position count is invalid"
+                                )
+                            if raw_unreconciled:
+                                raise ValueError(
+                                    "unreconciled legacy open risk blocks new paper entries"
+                                )
+
+                            def context_amount(field):
+                                raw = admission_context.get(field)
+                                if isinstance(raw, bool):
+                                    raise ValueError(
+                                        f"admission_context.{field} must be finite and non-negative"
+                                    )
+                                try:
+                                    value = float(raw)
+                                except (TypeError, ValueError, OverflowError) as exc:
+                                    raise ValueError(
+                                        f"admission_context.{field} must be finite and non-negative"
+                                    ) from exc
+                                if not math.isfinite(value) or value < 0:
+                                    raise ValueError(
+                                        f"admission_context.{field} must be finite and non-negative"
+                                    )
+                                return value
+
+                            reserved = (
+                                context_amount("initial_open_risk_usd")
+                                + context_amount("new_entry_risk_usd")
+                            )
+                            cash_reserved_before = (
+                                context_amount("initial_cash_reserved_usd")
+                                + context_amount("new_entry_cash_reserved_usd")
+                            )
                         cost_sizing = None
                         if require_verified_costs:
                             cost_sizing = calculate_verified_cost_aware_quantity(
@@ -707,9 +777,9 @@ def process_signal_bar(
                             if reserved + risk_to_reserve > capital_base * max_portfolio_risk + 1e-9:
                                 trade.update({"status": "REJECTED_PORTFOLIO_RISK",
                                               "completed_at": timestamp.isoformat()})
-                            elif _open_cash_reserved(state) + cash_reserved > capital_base + 1e-9:
+                            elif cash_reserved_before + cash_reserved > capital_base + 1e-9:
                                 available_cash = max(
-                                    0.0, capital_base - _open_cash_reserved(state)
+                                    0.0, capital_base - cash_reserved_before
                                 )
                                 trade.update({
                                     "status": "REJECTED_NO_LEVERAGE_CASH",
@@ -751,6 +821,15 @@ def process_signal_bar(
                                         if cost_sizing else None
                                     ),
                                 })
+                                if admission_context is not None:
+                                    admission_context["new_entry_risk_usd"] = (
+                                        float(admission_context["new_entry_risk_usd"])
+                                        + risk_to_reserve
+                                    )
+                                    admission_context["new_entry_cash_reserved_usd"] = (
+                                        float(admission_context["new_entry_cash_reserved_usd"])
+                                        + cash_reserved
+                                    )
                                 _refresh_costs_status(state)
                                 # If target is touched after entry and stop is not,
                                 # the same candle can close at the target.
