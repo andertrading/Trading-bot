@@ -1,6 +1,9 @@
 name: Coinbase 1h/4h shadow walk-forward (retained data only)
 
 on:
+  push:
+    branches:
+      - research/per-asset-net-validation-20261208
   workflow_dispatch:
 
 permissions:
