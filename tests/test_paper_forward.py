@@ -842,6 +842,40 @@ class PaperForwardTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["capital_usd"], 997.5)
         self.assertAlmostEqual(snapshot["available_capital_usd"], 997.5)
 
+    def test_depleted_paper_equity_remains_reportable_and_blocks_new_entries(self):
+        state = new_paper_state()
+        state["trades"]["catastrophic-stop-gap"] = {
+            "status": "CLOSED",
+            "gross_pnl_usd": -1100.0,
+            "result_r": -110.0,
+            "risk_budget_usd": 10.0,
+            "cost_mode": "GROSS_DIAGNOSTIC",
+            "exit_timestamp": "2026-11-22T10:30:00+00:00",
+        }
+        state["realized_gross_pnl_usd"] = -1100.0
+        state["equity_usd"] = -100.0
+
+        summary = paper_summary(state)
+        snapshot = paper_portfolio_snapshot(state)
+        self.assertAlmostEqual(summary["equity_usd"], -100.0)
+        self.assertAlmostEqual(summary["max_drawdown_pct_equity"], 110.0)
+        self.assertAlmostEqual(snapshot["equity_usd"], -100.0)
+        self.assertAlmostEqual(snapshot["capital_usd"], 0.0)
+        self.assertAlmostEqual(snapshot["available_capital_usd"], 0.0)
+        self.assertAlmostEqual(snapshot["cash_reserve_shortfall_usd"], 0.0)
+
+        item = signal("blocked-after-equity-depletion")
+        process_signal_bar(
+            state,
+            item,
+            bar("2026-11-22T10:45:00+00:00", 99, 101, 98, 100),
+        )
+        trade = state["trades"]["blocked-after-equity-depletion"]
+        self.assertEqual(trade["status"], "REJECTED_NO_LEVERAGE_CASH")
+        self.assertEqual(trade["rejection_reason"], "paper_equity_depleted")
+        self.assertNotIn("entry_fill_price", trade)
+        self.assertEqual(state["open_risk_usd"], 0.0)
+
     def test_gross_profit_does_not_increase_paper_risk_or_cash_limit(self):
         first = signal("profit-first")
         process_signal_bar(
