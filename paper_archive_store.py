@@ -475,6 +475,7 @@ class UpstashPaperArchiveStore:
             not isinstance(source_payload, dict)
             or source_payload.get("schema_version") != 1
             or not isinstance(source_payload.get("signals"), dict)
+            or not isinstance(ledger_name, str)
             or ledger_name not in {"paper_forward", "paper_forward_verified"}
             or ledger_name not in source_payload
         ):
