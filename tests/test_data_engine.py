@@ -3277,7 +3277,8 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
         )
         download_yahoo.return_value = frame
 
-        result = engine.download_data("AAPL", "1d")
+        with patch.object(engine, "_has_daily_gaps", return_value=False):
+            result = engine.download_data("AAPL", "1d")
 
         self.assertIsNotNone(result)
         self.assertEqual(result.attrs["data_provider"], "yahoo")
