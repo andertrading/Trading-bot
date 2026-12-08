@@ -1,10 +1,12 @@
 import copy
+import json
 import unittest
 
 from paper_archive import (
     build_archive_manifest,
     build_archive_record,
     build_reconciled_archive_bundle,
+    compact_reconciled_paper_state,
     verify_archive_manifest,
     verify_archive_record,
     verify_reconciled_archive_bundle,
@@ -174,6 +176,66 @@ class ReconciledPaperArchiveTests(unittest.TestCase):
         missing = {"manifest": bundle["manifest"], "records": []}
         with self.assertRaisesRegex(ValueError, "does not match"):
             verify_reconciled_archive_bundle("paper_forward", state, missing)
+
+
+class PaperArchiveCompactionTests(unittest.TestCase):
+    def test_compaction_preserves_all_paper_metrics_and_keeps_fill_reconciliation(self):
+        from paper_forward import paper_portfolio_snapshot, paper_summary
+
+        state = reconciled_paper_state()
+        trade = state["trades"]["signal-1"]
+        trade["signal_evidence"]["large_original_payload"] = "x" * 3000
+        trade["entry_bar"]["provider_payload"] = "y" * 1500
+        trade["exit_bar"]["provider_payload"] = "z" * 1500
+        state["trades"]["waiting-1"] = {
+            "signal_id": "waiting-1",
+            "asset": "ETH",
+            "timeframe": "15m",
+            "status": "WAITING",
+        }
+        original = copy.deepcopy(state)
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+
+        compacted = compact_reconciled_paper_state(
+            "paper_forward", state, bundle
+        )
+
+        self.assertEqual(paper_summary(original), paper_summary(compacted))
+        self.assertEqual(
+            paper_portfolio_snapshot(original),
+            paper_portfolio_snapshot(compacted),
+        )
+        archived = compacted["trades"]["signal-1"]
+        self.assertTrue(archived["archived"])
+        self.assertEqual(archived["archive_id"], bundle["records"][0]["archive_id"])
+        self.assertEqual(archived["entry_fill_price"], 100.0)
+        self.assertEqual(archived["exit_fill_price"], 110.0)
+        self.assertEqual(archived["quantity"], 0.1)
+        self.assertNotIn("signal_evidence", archived)
+        self.assertNotIn("entry_bar", archived)
+        self.assertNotIn("exit_bar", archived)
+        self.assertIn("waiting-1", compacted["trades"])
+        self.assertEqual(
+            bundle["records"][0]["trade"]["signal_evidence"]["large_original_payload"],
+            "x" * 3000,
+        )
+        self.assertLess(
+            len(json.dumps(compacted, sort_keys=True)),
+            len(json.dumps(original, sort_keys=True)),
+        )
+        self.assertEqual(state, original, "compaction must not mutate its input")
+
+    def test_compaction_rejects_unverified_or_incomplete_archive_bundle(self):
+        state = reconciled_paper_state()
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+        tampered = copy.deepcopy(bundle)
+        tampered["records"][0]["trade"]["gross_pnl_usd"] = 99.0
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            compact_reconciled_paper_state("paper_forward", state, tampered)
+
+        missing = {"manifest": bundle["manifest"], "records": []}
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            compact_reconciled_paper_state("paper_forward", state, missing)
 
 
 if __name__ == "__main__":
