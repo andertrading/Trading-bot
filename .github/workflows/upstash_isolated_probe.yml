@@ -34,9 +34,30 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check requests==2.32.4
 
-      - name: Execute one-key isolated probe
+      - name: Check whether Upstash credentials are configured
+        id: credentials
         env:
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
           UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
         run: |
+          if [ -n "$UPSTASH_REDIS_REST_URL" ] && [ -n "$UPSTASH_REDIS_REST_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Upstash credentials are available to this workflow."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Upstash credentials are not configured for this workflow. No Redis commands were sent."
+          fi
+
+      - name: Execute one-key isolated probe
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          UPSTASH_PROBE_NONINTERACTIVE: "1"
+        run: |
           python upstash_isolated_probe.py
+
+      - name: Report safe skip
+        if: steps.credentials.outputs.available != 'true'
+        run: |
+          echo "SKIPPED: add the two repository Actions secrets and rerun this workflow."
