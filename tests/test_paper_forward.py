@@ -1273,5 +1273,31 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
             )
 
 
+
+    def test_bar_admission_context_cannot_understate_existing_open_cash(self):
+        existing = signal("existing-cash")
+        existing["stop"] = 99.0
+        process_signal_bar(
+            self.state,
+            existing,
+            bar("2026-11-22T10:15:00+00:00", 100, 100.5, 99.5, 100),
+            risk_fraction=0.01,
+        )
+        context = new_bar_admission_context(
+            self.state, "2026-11-22T10:30:00+00:00"
+        )
+        context["initial_cash_reserved_usd"] = 0.0
+
+        with self.assertRaisesRegex(
+            ValueError, "understates current paper cash reserves"
+        ):
+            process_signal_bar(
+                self.state,
+                signal("forged-context-entry"),
+                bar("2026-11-22T10:30:00+00:00", 100, 101, 99.5, 100),
+                admission_context=context,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
