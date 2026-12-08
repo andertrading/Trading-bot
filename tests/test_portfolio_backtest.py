@@ -599,7 +599,7 @@ class TestPortfolioBacktest(unittest.TestCase):
         # instrument, that price quantization can exceed 0.00005 R.
         rounded = self.make_trade(
             asset="AAPL", entry=0.1, stop=0.0995,
-            result_R=1.0, exit_price=0.10000015,
+            result_R=0.0003, exit_price=0.1,
         )
         result = simulate_portfolio(
             [rounded],
