@@ -181,6 +181,44 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["verified_paper_bars_processed"], 1)
         self.assertFalse(result["paper_forward_verified"]["costs_included"])
 
+    def test_paper_replay_cursor_uses_slower_ledger_after_both_advance(self):
+        baseline = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+        slower = baseline + timedelta(minutes=45)
+        faster = baseline + timedelta(minutes=60)
+        signal = {
+            "signal_id": "advanced-cursors",
+            "asset": "BTC",
+            "data_timestamp": baseline.isoformat(),
+        }
+        paper = new_paper_state()
+        verified = new_paper_state()
+        paper["processed_bars"]["advanced-cursors"] = slower.isoformat()
+        verified["processed_bars"]["advanced-cursors"] = faster.isoformat()
+
+        cursor = scheduled_scan._paper_replay_cursor(
+            signal, (paper, verified)
+        )
+
+        self.assertEqual(cursor, slower)
+
+    def test_paper_replay_cursor_falls_back_to_baseline_if_one_ledger_lags(self):
+        baseline = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+        advanced = baseline + timedelta(minutes=45)
+        signal = {
+            "signal_id": "one-ledger-lags",
+            "asset": "BTC",
+            "data_timestamp": baseline.isoformat(),
+        }
+        paper = new_paper_state()
+        verified = new_paper_state()
+        paper["processed_bars"]["one-ledger-lags"] = advanced.isoformat()
+
+        cursor = scheduled_scan._paper_replay_cursor(
+            signal, (paper, verified)
+        )
+
+        self.assertEqual(cursor, baseline)
+
     def test_provider_history_gap_holds_paper_and_lifecycle_replay(self):
         store = MemoryStore("url", "token")
         cursor = self.now - timedelta(minutes=45)
