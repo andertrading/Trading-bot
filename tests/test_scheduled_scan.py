@@ -266,12 +266,12 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(paper["execution_mode"], "PAPER_ONLY")
         self.assertEqual(paper["trades"]["paper-fill-1"]["status"], "OPEN")
         self.assertEqual(result["paper_bars_processed"], 1)
-        self.assertEqual(result["paper_forward_15m"]["open_trades"], 1)
-        self.assertFalse(result["paper_forward_15m"]["costs_included"])
+        self.assertEqual(result["paper_forward"]["open_trades"], 1)
+        self.assertFalse(result["paper_forward"]["costs_included"])
         verified = store.state["paper_forward_15m_verified"]
         self.assertEqual(verified["trades"]["paper-fill-1"]["status"], "REJECTED_COSTS_UNVERIFIED")
         self.assertEqual(result["verified_paper_bars_processed"], 1)
-        self.assertFalse(result["paper_forward_15m_verified"]["costs_included"])
+        self.assertFalse(result["paper_forward_verified"]["costs_included"])
 
     def test_paper_replay_cursor_uses_slower_ledger_after_both_advance(self):
         baseline = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
@@ -1197,6 +1197,7 @@ class ScheduledScanTests(unittest.TestCase):
         verified["trades"]["verified-open"] = {
             "status": "OPEN",
             "asset": "BTC",
+            "timeframe": "15m",
             "risk_reserved_usd": 2.5,
             "risk_budget_usd": 2.5,
             "entry_fill_price": 100.0,
@@ -1207,6 +1208,7 @@ class ScheduledScanTests(unittest.TestCase):
         verified["trades"]["verified-waiting"] = {
             "status": "WAITING",
             "asset": "ETH",
+            "timeframe": "15m",
         }
         store.state["paper_forward_15m_verified"] = verified
         store.state["signals"]["verified-waiting"] = {
