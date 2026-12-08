@@ -21,6 +21,17 @@ class TestBacktestV3(unittest.TestCase):
         with patch.dict("os.environ", {}, clear=True):
             self.assertEqual(backtest_v3._provider_for_asset("CSPX", "1d"), "eodhd")
 
+    def test_opt_in_daily_yahoo_fallback_is_backtest_only(self):
+        with patch.dict(
+            os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"}
+        ):
+            for asset in ("TSLA", "NVDA", "AAPL", "MSFT", "TTWO", "BTC", "ETH", "SOL", "XLM", "XRP"):
+                self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "yahoo")
+            self.assertEqual(backtest_v3._provider_for_asset("AAPL", "15m"), "twelvedata")
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(backtest_v3._provider_for_asset("AAPL", "1d"), "twelvedata")
+
     def test_daily_lookback_reads_environment_value(self):
         with patch.dict(os.environ, {"BACKTEST_DAILY_LOOKBACK_DAYS": "1825"}):
             self.assertEqual(backtest_v3._parse_daily_lookback_days(), 1825)
