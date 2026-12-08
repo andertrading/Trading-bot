@@ -99,6 +99,13 @@ jobs:
                       )
                       assert trade["verified_net_pnl_usd"] is None
                       assert trade["verified_result_R"] is None
+                      assert trade["data_source"] == "yahoo_snapshot"
+                      assert trade["source_provider"] == "yahoo"
+                      assert trade["source_snapshot_sha256"] == result["source_snapshot_sha256"]
+                      assert trade["price_adjustment_policy"] == (
+                          "split_adjusted_ohlc_no_dividend_adjustment"
+                      )
+                      assert trade["price_adjustment_verified"] is True
                   assert math.isfinite(metrics["total_R"])
                   keyed = {(row["signal_time"], row["entry_time"]): row for row in rows}
                   assert len(keyed) == len(rows), f"{path}: duplicate signal/entry key"
