@@ -481,6 +481,39 @@ class TestPortfolioBacktest(unittest.TestCase):
                 },
             )
 
+    def test_simultaneous_net_exits_preserve_each_trade_exit_cost(self):
+        trades = [
+            self.make_trade(
+                asset="AAPL", result_R=1.0, exit_price=110.0,
+            ),
+            self.make_trade(
+                asset="BTC", result_R=1.0, exit_price=110.0,
+            ),
+        ]
+        result = simulate_portfolio(
+            trades,
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+
+        rows = {row["asset"]: row for row in result["trades"]}
+        self.assertEqual(set(rows), {"AAPL", "BTC"})
+        self.assertAlmostEqual(rows["AAPL"]["exit_cost_usd"], 1.0)
+        self.assertAlmostEqual(rows["BTC"]["exit_cost_usd"], 0.55)
+        self.assertAlmostEqual(
+            sum(row["exit_cost_usd"] for row in rows.values()),
+            result["summary"]["exit_costs_usd"],
+        )
+        self.assertAlmostEqual(
+            sum(row["total_cost_usd"] for row in rows.values()),
+            result["summary"]["net_costs_total_usd"],
+        )
+
     def test_net_scenario_deducts_fixed_stock_commission_once_per_side(self):
         trade = self.make_trade(
             asset="AAPL", entry=100.0, stop=90.0, result_R=1.0,
