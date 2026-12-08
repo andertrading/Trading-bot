@@ -9,6 +9,15 @@ class ArchiveStoreStub:
     def __init__(self, error=None):
         self.error = error
         self.calls = []
+        self.chain_calls = []
+
+    def verify_committed_archive_chain(self, ledger_key, head_manifest_id):
+        self.chain_calls.append((ledger_key, head_manifest_id))
+        if self.error:
+            raise self.error
+        if head_manifest_id is not None:
+            raise AssertionError("missing-ledger audit must not assume a manifest head")
+        return {"segment_count": 0, "record_count": 0}
 
     def verify_paper_state_archive(self, ledger_key, ledger):
         self.calls.append(ledger_key)
@@ -111,6 +120,25 @@ class PaperLedgerMigrationAuditTests(unittest.TestCase):
         self.assertEqual(result["archive"]["status"], "INVALID")
         self.assertIn("archive_chain_invalid:ValueError", result["blockers"])
         self.assertNotEqual(report["migration_readiness"], "NO_LEGACY_PAPER_HISTORY")
+
+    def test_missing_legacy_ledger_still_checks_for_orphan_archive_head(self):
+        state = {"schema_version": 1, "signals": {}}
+        archive = ArchiveStoreStub(error=ValueError("archive head exists"))
+
+        report = audit_legacy_state(state, archive)
+
+        self.assertEqual(
+            report["migration_readiness"],
+            "BLOCKED_REQUIRES_MANUAL_RECONCILIATION",
+        )
+        self.assertEqual(
+            archive.chain_calls,
+            [("paper_forward", None), ("paper_forward_verified", None)],
+        )
+        self.assertIn(
+            "orphan_or_invalid_archive_chain:ValueError",
+            report["legacy_ledgers"]["paper_forward"]["blockers"],
+        )
 
     def test_audit_does_not_mutate_loaded_state(self):
         ledger = new_paper_state()
