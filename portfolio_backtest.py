@@ -723,6 +723,9 @@ def _simulate_portfolio_net(
                 "NET_SCENARIO_BLOCKED: target ausente o inválido para "
                 + str(row.get("asset"))
             )
+        # The target is known at entry and is the maximum exit fill in
+        # backtest_v3 (target gaps fill at target; stop/time exits are lower).
+        # Never use the realized future exit_price to size or admit this entry.
         candidates.append({
             **row,
             "exit_cost_reserve_price": max(
