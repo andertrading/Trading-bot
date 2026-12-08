@@ -42,12 +42,14 @@ class UpstashPaperArchiveStore:
         "local parent = ARGV[2]; "
         "if parent == '" + _MISSING_VALUE + "' then "
         "if head then return 0 end; "
-        "else if (not head) or head ~= parent then return 0 end; end; "
+        "else if (not head) or head ~= parent then return 0 end; "
+        "local parent_commit = redis.call('GET', KEYS[5]); "
+        "if not parent_commit then return -1 end; end; "
         "local manifest = redis.call('GET', KEYS[3]); "
         "if (not manifest) or redis.sha1hex(manifest) ~= ARGV[3] then return -1 end; "
-        "for i = 5, #KEYS do "
+        "for i = 6, #KEYS do "
         "local record = redis.call('GET', KEYS[i]); "
-        "if (not record) or redis.sha1hex(record) ~= ARGV[i + 2] then return -1 end; "
+        "if (not record) or redis.sha1hex(record) ~= ARGV[i + 1] then return -1 end; "
         "end; "
         "redis.call('SET', KEYS[2], ARGV[5]); "
         "redis.call('SET', KEYS[1], ARGV[6]); "
@@ -326,6 +328,11 @@ class UpstashPaperArchiveStore:
         commit_key = (
             f"{self.namespace}:{ledger_name}:commit:{manifest['manifest_id']}"
         )
+        parent_commit_key = (
+            f"{self.namespace}:{ledger_name}:commit:{parent_manifest_id}"
+            if parent_manifest_id is not None
+            else f"{self.namespace}:{ledger_name}:commit:root"
+        )
         compacted_digest = hashlib.sha1(
             compacted_state_raw.encode("utf-8")
         ).hexdigest()
@@ -349,6 +356,7 @@ class UpstashPaperArchiveStore:
             head_key,
             manifest_key,
             commit_key,
+            parent_commit_key,
             *[key for key, _ in record_values],
         ]
         args = [
