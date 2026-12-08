@@ -217,7 +217,7 @@ class ScheduledScanTests(unittest.TestCase):
         run_scan.assert_called_once()
         self.assertEqual(run_scan.call_args.kwargs["timeframes"], ["15m"])
         self.assertTrue(run_scan.call_args.kwargs["include_paper_bars"])
-        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC"])
+        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC", "ETH"])
         self.assertEqual(
             run_scan.call_args.kwargs["paper_portfolio_state"]["execution_mode"],
             "PAPER_ONLY",
@@ -699,7 +699,20 @@ class ScheduledScanTests(unittest.TestCase):
             "quantity": 0.5,
             "notional_usd": 50.0,
         }
+        verified["trades"]["verified-waiting"] = {
+            "status": "WAITING",
+            "asset": "ETH",
+        }
         store.state["paper_forward_verified"] = verified
+        store.state["signals"]["verified-waiting"] = {
+            "signal_id": "verified-waiting",
+            "asset": "ETH",
+            "timeframe": "15m",
+            "status": "EXPIRED",
+            "monitor_status": "STOP_TOUCHED",
+            "generated_at": self.now.isoformat(),
+            "expires_at": self.now.isoformat(),
+        }
         scan = {
             "timeframes": ["15m"],
             "analyses_completed": 0,
