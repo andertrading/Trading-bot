@@ -558,5 +558,54 @@ class SignalLifecycleTests(unittest.TestCase):
             UpstashSignalStateStore("", "")
 
 
+
+    def test_upstash_updates_both_paper_ledgers_with_one_atomic_write(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {"keep": {"signal_id": "keep", "status": "PENDING"}},
+            })
+        }
+        writes = []
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        def fake_post(url, data=None, **kwargs):
+            writes.append(data.decode("utf-8"))
+            remote["state"] = writes[-1]
+            return FakeResponse({"result": "OK"})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post", side_effect=fake_post
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            diagnostic = {
+                "execution_mode": "PAPER_ONLY",
+                "trades": {"a": {"status": "OPEN"}},
+            }
+            verified = {
+                "execution_mode": "PAPER_ONLY",
+                "trades": {"b": {"status": "CLOSED"}},
+            }
+            store.update_paper_states(diagnostic, verified)
+
+        self.assertEqual(len(writes), 1)
+        loaded = json.loads(remote["state"])
+        self.assertIn("keep", loaded["signals"])
+        self.assertEqual(loaded["paper_forward"]["trades"]["a"]["status"], "OPEN")
+        self.assertEqual(
+            loaded["paper_forward_verified"]["trades"]["b"]["status"], "CLOSED"
+        )
+
+    def test_upstash_atomic_paper_update_rejects_live_ledger(self):
+        store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+        with self.assertRaisesRegex(ValueError, "PAPER_ONLY"):
+            store.update_paper_states(
+                {"execution_mode": "LIVE"},
+                {"execution_mode": "PAPER_ONLY"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
