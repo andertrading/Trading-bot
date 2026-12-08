@@ -245,11 +245,12 @@ class UpstashPaperArchiveStore:
             "manifest_data_bytes": manifest_bytes,
             "estimated_archive_data_bytes": sum(record_bytes) + manifest_bytes,
             "largest_record_bytes": max(record_bytes, default=0),
-            "largest_write_request_bytes": max(request_sizes, default=0),
+            "largest_stage_write_request_bytes": max(request_sizes, default=0),
             "max_request_bytes": self.max_request_bytes,
-            "within_write_request_limit": (
+            "within_stage_write_request_limit": (
                 max(request_sizes, default=0) <= self.max_request_bytes
             ),
+            "finalization_request_size_requires_source_snapshot": True,
             "estimated_stage_commands": 2 * record_count + 2,
             "estimated_finalize_commands": 4,
             "estimated_source_snapshot_commands": 1,
