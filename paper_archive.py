@@ -65,7 +65,7 @@ def verify_archive_record(record: dict) -> bool:
         "signal_id", "trade", "checksum_sha256",
     }:
         raise ValueError("archive record fields are invalid")
-    if record.get("archive_schema_version") != ARCHIVE_SCHEMA_VERSION:
+    if type(record.get("archive_schema_version")) is not int or record["archive_schema_version"] != ARCHIVE_SCHEMA_VERSION:
         raise ValueError("unsupported paper archive record schema")
     ledger_name = record.get("ledger")
     _validate_ledger_name(ledger_name)
@@ -137,10 +137,10 @@ def verify_archive_manifest(manifest: dict, records: Iterable[dict]) -> bool:
         "records", "manifest_id", "checksum_sha256",
     }:
         raise ValueError("archive manifest fields are invalid")
-    if manifest.get("archive_schema_version") != ARCHIVE_SCHEMA_VERSION:
+    if type(manifest.get("archive_schema_version")) is not int or manifest["archive_schema_version"] != ARCHIVE_SCHEMA_VERSION:
         raise ValueError("unsupported paper archive manifest schema")
     expected = build_archive_manifest(manifest.get("ledger"), records)
-    if manifest.get("record_count") != expected["record_count"]:
+    if type(manifest.get("record_count")) is not int or manifest["record_count"] != expected["record_count"]:
         raise ValueError("paper archive manifest record count does not match")
     if manifest.get("records") != expected["records"]:
         raise ValueError("paper archive manifest membership does not match")
