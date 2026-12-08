@@ -156,37 +156,70 @@ def verify_archive_manifest(manifest: dict, records: Iterable[dict]) -> bool:
 
 
 def build_reconciled_archive_bundle(ledger_name: str, paper_state: dict) -> dict:
-    """Build an archive bundle only after the authoritative paper ledger reconciles.
-
-    The caller remains responsible for durable storage and read-back verification.
-    This function is deliberately pure and does not mutate or persist the ledger.
-    """
+    """Build the next archive segment from newly closed, not-yet-archived trades."""
     _validate_ledger_name(ledger_name)
     if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
         raise ValueError("archive source must be a PAPER_ONLY ledger")
 
-    # Reuse the paper engine's authoritative schema and accounting validators;
-    # do not duplicate or weaken its reconciliation rules in this module.
-    from paper_forward import _validate_realized_ledger, _validate_state
+    from paper_forward import _validate_realized_ledger, _validate_state, _timestamp
 
     _validate_state(paper_state)
     closed_trades = []
+    archived_trades = []
+    new_closed_trades = []
     for signal_id, trade in paper_state["trades"].items():
         if trade.get("status") != "CLOSED":
             continue
         if trade.get("signal_id") != signal_id:
             raise ValueError("paper ledger trade key does not match signal_id")
         closed_trades.append(trade)
+        if trade.get("archived") is True:
+            archived_trades.append(trade)
+        elif "archived" in trade or any(
+            field in trade for field in (
+                "archive_id", "archive_checksum_sha256", "archive_manifest_id"
+            )
+        ):
+            raise ValueError("uncommitted archive references on a non-archived trade")
+        else:
+            new_closed_trades.append(trade)
 
+    # Reconcile the complete realized ledger, including compact summaries from
+    # earlier archive segments, before selecting only newly closed trades.
     _validate_realized_ledger(paper_state, closed_trades)
-    from paper_forward import _timestamp
+
+    parent_manifest_id = paper_state.get("archive_manifest_id")
+    parent_record_count = paper_state.get("archive_record_count", 0)
+    if (
+        isinstance(parent_record_count, bool)
+        or not isinstance(parent_record_count, int)
+        or parent_record_count != len(archived_trades)
+    ):
+        raise ValueError("paper archive record count does not match archived summaries")
+    if archived_trades:
+        if not _valid_sha256(parent_manifest_id):
+            raise ValueError("paper archive head manifest ID is missing or invalid")
+    elif parent_manifest_id is not None or parent_record_count != 0:
+        raise ValueError("paper archive head exists without archived trade summaries")
+
+    for trade in archived_trades:
+        expected_archive_id = _sha256({
+            "ledger": ledger_name,
+            "signal_id": trade["signal_id"],
+        })
+        if trade.get("archive_id") != expected_archive_id:
+            raise ValueError("archived paper trade ID does not match its signal")
+        if not _valid_sha256(trade.get("archive_checksum_sha256")):
+            raise ValueError("archived paper trade checksum is missing or invalid")
+        if not _valid_sha256(trade.get("archive_manifest_id")):
+            raise ValueError("archived paper trade manifest reference is invalid")
 
     required_evidence = (
         "entry_fill_price", "exit_fill_price", "quantity", "risk_budget_usd",
         "gross_pnl_usd", "result_r", "entry_timestamp", "exit_timestamp",
         "exit_reason", "signal_evidence", "entry_bar", "exit_bar",
     )
-    for trade in closed_trades:
+    for trade in new_closed_trades:
         missing = [field for field in required_evidence if field not in trade]
         if missing:
             raise ValueError(
@@ -203,17 +236,22 @@ def build_reconciled_archive_bundle(ledger_name: str, paper_state: dict) -> dict
 
     records = [
         build_archive_record(ledger_name, trade["signal_id"], trade)
-        for trade in closed_trades
+        for trade in new_closed_trades
     ]
     records.sort(key=lambda item: item["archive_id"])
-    manifest = build_archive_manifest(ledger_name, records)
+    manifest = (
+        build_archive_segment_manifest(
+            ledger_name, parent_manifest_id, parent_record_count, records
+        )
+        if records else None
+    )
     return {"manifest": manifest, "records": records}
 
 
 def verify_reconciled_archive_bundle(
     ledger_name: str, paper_state: dict, bundle: dict
 ) -> bool:
-    """Verify exact archive contents against a freshly reconciled source ledger."""
+    """Verify exact membership of the next segment against the source ledger."""
     if not isinstance(bundle, dict) or set(bundle) != {"manifest", "records"}:
         raise ValueError("paper archive bundle fields are invalid")
     expected = build_reconciled_archive_bundle(ledger_name, paper_state)
@@ -222,9 +260,12 @@ def verify_reconciled_archive_bundle(
         raise ValueError("paper archive bundle does not match the reconciled source ledger")
     if bundle.get("manifest") != expected["manifest"]:
         raise ValueError("paper archive bundle manifest does not match the source ledger")
-    verify_archive_manifest(bundle["manifest"], records)
+    if expected["manifest"] is None:
+        if records:
+            raise ValueError("empty archive segment unexpectedly contains records")
+        return True
+    verify_archive_segment_manifest(bundle["manifest"], records)
     return True
-
 
 _ARCHIVED_SUMMARY_FIELDS = (
     "signal_id",
@@ -301,6 +342,9 @@ def compact_reconciled_paper_state(
 
     source_copy = json.loads(_canonical_bytes(paper_state).decode("utf-8"))
     compacted = json.loads(_canonical_bytes(paper_state).decode("utf-8"))
+    if not bundle["records"]:
+        return compacted
+
     manifest = bundle["manifest"]
 
     for record in bundle["records"]:
@@ -308,6 +352,8 @@ def compact_reconciled_paper_state(
         compacted["trades"][signal_id] = compact_archived_trade(
             record, manifest
         )
+    compacted["archive_manifest_id"] = manifest["manifest_id"]
+    compacted["archive_record_count"] = manifest["total_record_count"]
 
     # Re-run the production paper-engine validators and compare every public
     # accounting/statistics projection. Any metric drift blocks compaction.
