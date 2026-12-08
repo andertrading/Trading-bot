@@ -52,34 +52,17 @@ LEGACY_SHARED_PAPER_LEDGER_KEYS = (
 
 
 def _legacy_shared_paper_has_history(state: dict) -> bool:
-    """Refuse to split an old blended ledger without a verified migration."""
+    """Refuse to split any non-pristine legacy book without verified migration."""
     for ledger_key in LEGACY_SHARED_PAPER_LEDGER_KEYS:
         ledger = state.get(ledger_key)
         if ledger is None:
             continue
         if not isinstance(ledger, dict):
             return True
-        if ledger.get("trades") or ledger.get("processed_bars"):
-            return True
-        if ledger.get("archive_manifest_id") or ledger.get("archive_record_count", 0):
-            return True
-        for field in (
-            "realized_gross_pnl_usd",
-            "realized_costs_usd",
-            "realized_net_pnl_usd",
-            "open_risk_usd",
-        ):
-            try:
-                if abs(float(ledger.get(field, 0.0))) > 1e-12:
-                    return True
-            except (TypeError, ValueError, OverflowError):
-                return True
-        try:
-            initial = float(ledger.get("initial_capital_usd", Bot.INITIAL_CAPITAL_USD))
-            equity = float(ledger.get("equity_usd", initial))
-            if abs(equity - initial) > 1e-9:
-                return True
-        except (TypeError, ValueError, OverflowError):
+        # Compare the complete object, not just known accounting fields. This
+        # also catches older caches, changed peak equity, unknown metadata and
+        # archive references that a narrower field-by-field check could miss.
+        if ledger != new_paper_state(Bot.INITIAL_CAPITAL_USD):
             return True
     return False
 
