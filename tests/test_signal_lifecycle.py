@@ -266,6 +266,7 @@ class SignalLifecycleTests(unittest.TestCase):
 
     def test_replay_skips_bars_at_or_behind_persisted_cursor(self):
         signal = build_signal_record(candidate(), NOW, 30)
+        signal["expires_at"] = (NOW + timedelta(hours=1)).isoformat()
         signal["last_market_data_timestamp"] = "2026-11-21T12:15:00+00:00"
         bars = [
             {
