@@ -902,6 +902,27 @@ def _out_of_sample_trades(trades, history_start, history_end):
     return selected
 
 
+def _truncate_history_to_validation(data):
+    """Return a frame ending before the locked holdout plus full source bounds."""
+    if data is None or not isinstance(data, pd.DataFrame) or data.empty:
+        return data, None, None
+    valid_index = pd.to_datetime(data.index, utc=True, errors="coerce")
+    valid_index = pd.DatetimeIndex(valid_index)
+    valid_index = valid_index[~valid_index.isna()]
+    if valid_index.empty:
+        return data.iloc[0:0].copy(), None, None
+    history_start = valid_index.min()
+    history_end = valid_index.max()
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return data.iloc[0:0].copy(), (history_start, history_end), None
+    validation_end = bounds[3][-1][1]
+    full_index = pd.to_datetime(data.index, utc=True, errors="coerce")
+    mask = (~pd.isna(full_index)) & (full_index < validation_end)
+    truncated = data.iloc[list(pd.RangeIndex(len(data))[mask])].copy()
+    return truncated, (history_start, history_end), validation_end
+
+
 def _research_window_trades(trades, history_start, history_end):
     """Keep only development/validation outcomes; discard the locked final 15%."""
     bounds = _chronological_period_bounds(history_start, history_end)
@@ -1117,13 +1138,9 @@ def main():
     def download_history_with_daily_trend(ticker, interval, asset=None):
         data = original_download_history(ticker, interval, asset=asset)
         if data is not None and not data.empty and asset is not None:
-            valid_index = pd.to_datetime(data.index, utc=True, errors="coerce")
-            valid_index = valid_index[~valid_index.isna()]
-            if len(valid_index):
-                history_bounds.setdefault(
-                    (asset, interval),
-                    (valid_index.min(), valid_index.max()),
-                )
+            data, source_bounds, _ = _truncate_history_to_validation(data)
+            if source_bounds is not None:
+                history_bounds.setdefault((asset, interval), source_bounds)
         if data is None or interval != "15m" or asset is None:
             return data
 
