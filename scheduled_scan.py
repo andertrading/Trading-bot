@@ -24,6 +24,7 @@ from paper_forward import (
     paper_summary,
     paper_portfolio_snapshot,
     process_signal_bar,
+    new_bar_admission_context,
 )
 
 
@@ -311,9 +312,10 @@ def run_scheduled_scan(timeframe: str) -> dict:
     paper_bars_processed = 0
     verified_paper_bars_processed = 0
 
-    # Process the latest completed OHLC bar for each existing signal before
-    # lifecycle monitoring can invalidate it. The signal's own creation candle
-    # is ignored by the paper engine; only later bars can produce a fill.
+    # Collect every signal/bar pair first. Replaying all bars for one signal
+    # before moving to the next can let a later exit release capital for an
+    # earlier entry on another signal (look-ahead across the portfolio).
+    paper_bar_events = []
     for stored_signal in list(state["signals"].values()):
         if stored_signal.get("timeframe") != timeframe:
             continue
@@ -325,11 +327,6 @@ def run_scheduled_scan(timeframe: str) -> dict:
         )
         if not all(current.get(field) is not None for field in required_bar_fields):
             continue
-        paper_risk = stored_signal.get("provisional_risk_pct")
-        try:
-            paper_risk = float(paper_risk) if paper_risk is not None else 0.0
-        except (TypeError, ValueError, OverflowError):
-            paper_risk = 0.0
 
         bars = current.get("paper_bars")
         if not isinstance(bars, list) or not bars:
@@ -341,42 +338,86 @@ def run_scheduled_scan(timeframe: str) -> dict:
                 "low": current["last_low"],
                 "close": current["last_price"],
             }]
-
+        signal_id = str(stored_signal.get("signal_id") or "")
+        if not signal_id:
+            raise ValueError("stored paper signal is missing signal_id")
         for completed_bar in bars:
-            previous_bar = paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            )
-            process_signal_bar(
-                paper_state,
+            if not isinstance(completed_bar, dict):
+                raise ValueError("completed paper bar must be a dictionary")
+            raw_timestamp = completed_bar.get("timestamp")
+            if not isinstance(raw_timestamp, str) or not raw_timestamp.strip():
+                raise ValueError("completed paper bar is missing its timestamp")
+            try:
+                parsed_timestamp = datetime.fromisoformat(
+                    raw_timestamp.strip().replace("Z", "+00:00")
+                )
+            except ValueError as exc:
+                raise ValueError("completed paper bar timestamp is invalid") from exc
+            if parsed_timestamp.tzinfo is None:
+                raise ValueError("completed paper bar timestamp must include a timezone")
+            paper_bar_events.append((
+                parsed_timestamp.astimezone(timezone.utc),
+                signal_id,
                 stored_signal,
                 completed_bar,
-                risk_fraction=paper_risk,
-            )
-            if paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            ) != previous_bar:
-                paper_bars_processed += 1
+            ))
 
-            previous_verified_bar = verified_paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            )
-            process_signal_bar(
-                verified_paper_state,
-                stored_signal,
-                completed_bar,
-                risk_fraction=paper_risk,
-                require_verified_costs=True,
-            )
-            if verified_paper_state.get("processed_bars", {}).get(
-                stored_signal.get("signal_id")
-            ) != previous_verified_bar:
-                verified_paper_bars_processed += 1
+    # Stable signal-ID tie-breaker makes same-candle admission deterministic.
+    paper_bar_events.sort(key=lambda event: (event[0], event[1]))
+    current_bar_timestamp = None
+    paper_admission_context = None
+    verified_admission_context = None
 
-    store.update_paper_state(paper_state)
-    store.update_paper_state(
-        verified_paper_state,
-        ledger_key="paper_forward_verified",
-    )
+    for bar_timestamp, signal_id, stored_signal, completed_bar in paper_bar_events:
+        if bar_timestamp != current_bar_timestamp:
+            current_bar_timestamp = bar_timestamp
+            timestamp_text = bar_timestamp.isoformat()
+            # Freeze pre-bar risk and cash for the whole candle batch. Positions
+            # that close on this candle cannot fund another entry on that same
+            # candle; newly opened positions also consume capacity until the
+            # next completed bar, even if they hit target intrabar.
+            paper_admission_context = new_bar_admission_context(
+                paper_state, timestamp_text
+            )
+            verified_admission_context = new_bar_admission_context(
+                verified_paper_state, timestamp_text
+            )
+
+        paper_risk = stored_signal.get("provisional_risk_pct")
+        try:
+            paper_risk = float(paper_risk) if paper_risk is not None else 0.0
+        except (TypeError, ValueError, OverflowError):
+            paper_risk = 0.0
+
+        previous_bar = paper_state.get("processed_bars", {}).get(signal_id)
+        process_signal_bar(
+            paper_state,
+            stored_signal,
+            completed_bar,
+            risk_fraction=paper_risk,
+            admission_context=paper_admission_context,
+        )
+        if paper_state.get("processed_bars", {}).get(signal_id) != previous_bar:
+            paper_bars_processed += 1
+
+        previous_verified_bar = verified_paper_state.get("processed_bars", {}).get(
+            signal_id
+        )
+        process_signal_bar(
+            verified_paper_state,
+            stored_signal,
+            completed_bar,
+            risk_fraction=paper_risk,
+            require_verified_costs=True,
+            admission_context=verified_admission_context,
+        )
+        if (
+            verified_paper_state.get("processed_bars", {}).get(signal_id)
+            != previous_verified_bar
+        ):
+            verified_paper_bars_processed += 1
+
+    store.update_paper_states(paper_state, verified_paper_state)
     transitions = 0
     retried_alerts = 0
 
