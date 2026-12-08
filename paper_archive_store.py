@@ -141,6 +141,8 @@ class UpstashPaperArchiveStore:
         records = bundle["records"]
         if not isinstance(manifest, dict) or not isinstance(records, list):
             raise ValueError("archive bundle manifest or records are invalid")
+        if not records:
+            raise ValueError("archive bundle must contain at least one record")
         if "parent_manifest_id" in manifest:
             verify_archive_segment_manifest(manifest, records)
         else:
