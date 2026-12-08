@@ -721,6 +721,7 @@ class TestBotValidation(unittest.TestCase):
         self.assertEqual(len(messages), 2)
         self.assertIn("SEÑAL TÉCNICA", messages[1])
         self.assertIn("CONFIRMA COSTES", messages[1])
+        self.assertIn("Probabilidad histórica: <b>NO VALIDADA</b>", messages[1])
 
 
 
