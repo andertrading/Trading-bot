@@ -94,6 +94,11 @@ jobs:
                       assert exit_time < holdout_start, (
                           f"{path}: trade exit entered locked final holdout"
                       )
+                      assert trade["costs_complete"] is False, (
+                          f"{path}: unexpected complete-cost status requires review"
+                      )
+                      assert trade["verified_net_pnl_usd"] is None
+                      assert trade["verified_result_R"] is None
                   assert math.isfinite(metrics["total_R"])
                   keyed = {(row["signal_time"], row["entry_time"]): row for row in rows}
                   assert len(keyed) == len(rows), f"{path}: duplicate signal/entry key"
