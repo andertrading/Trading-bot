@@ -1240,5 +1240,36 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         self.assertEqual(context["new_entry_cash_reserved_usd"], 0.0)
 
 
+
+    def test_bar_admission_context_rejects_a_different_bar_timestamp(self):
+        context = new_bar_admission_context(
+            self.state, "2026-11-22T10:30:00+00:00"
+        )
+        with self.assertRaisesRegex(ValueError, "timestamp does not match"):
+            process_signal_bar(
+                self.state,
+                signal("wrong-context-bar"),
+                bar("2026-11-22T10:15:00+00:00", 99.5, 101, 99.5, 100),
+                admission_context=context,
+            )
+
+    def test_bar_admission_context_keeps_legacy_open_risk_blocking_entries(self):
+        self.state["trades"]["legacy-open"] = {
+            "status": "OPEN",
+            "risk_reserved_usd": 5.0,
+            "notional_usd": 100.0,
+            "cash_reserved_usd": 100.0,
+        }
+        timestamp = "2026-11-22T10:15:00+00:00"
+        context = new_bar_admission_context(self.state, timestamp)
+        with self.assertRaisesRegex(ValueError, "unreconciled legacy open risk"):
+            process_signal_bar(
+                self.state,
+                signal("new-entry-with-legacy-open"),
+                bar(timestamp, 99.5, 101, 99.5, 100),
+                admission_context=context,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
