@@ -563,7 +563,7 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
                 ],
             )
 
-    def test_net_portfolio_hybrid_uses_verified_bitvavo_pair_fee_tiers(self):
+    def test_net_portfolio_hybrid_uses_usdc_only_fee_tiers(self):
         scenarios = {
             name: (model, note)
             for name, model, note in _net_portfolio_cost_scenarios()
@@ -574,10 +574,10 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             {
                 "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
                 "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT",
-                "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER",
-                "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER_STOCK_2USD",
-                "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER",
-                "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER_STOCK_2USD",
+                "ETORO_STOCKS_BITVAVO_USDC_MAKER",
+                "ETORO_STOCKS_BITVAVO_USDC_MAKER_STOCK_2USD",
+                "ETORO_STOCKS_BITVAVO_USDC_TAKER",
+                "ETORO_STOCKS_BITVAVO_USDC_TAKER_STOCK_2USD",
             },
         )
         low_stock, low_note = scenarios[
@@ -586,17 +586,13 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         high_stock, high_note = scenarios[
             "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT"
         ]
-        maker, maker_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER"
-        ]
+        maker, maker_note = scenarios["ETORO_STOCKS_BITVAVO_USDC_MAKER"]
         maker_high, maker_high_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER_STOCK_2USD"
+            "ETORO_STOCKS_BITVAVO_USDC_MAKER_STOCK_2USD"
         ]
-        taker, taker_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER"
-        ]
+        taker, taker_note = scenarios["ETORO_STOCKS_BITVAVO_USDC_TAKER"]
         taker_high, taker_high_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER_STOCK_2USD"
+            "ETORO_STOCKS_BITVAVO_USDC_TAKER_STOCK_2USD"
         ]
         self.assertEqual(low_stock["stock_fee_per_side_usd"], 1.0)
         self.assertEqual(high_stock["stock_fee_per_side_usd"], 2.0)
@@ -611,12 +607,10 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(maker["crypto_rate_by_asset"]["ETH"], 0.0005)
         self.assertEqual(maker["crypto_rate_by_asset"]["SOL"], 0.0005)
         self.assertEqual(maker["crypto_rate_by_asset"]["XRP"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["XLM"], 0.0015)
-        self.assertEqual(taker["crypto_rate_by_asset"]["XLM"], 0.0025)
-        self.assertIn("FX", maker_note)
-        self.assertIn("FX", maker_high_note)
-        self.assertIn("FX", taker_note)
-        self.assertIn("FX", taker_high_note)
+        self.assertNotIn("XLM", maker["crypto_rate_by_asset"])
+        self.assertNotIn("EUR", " ".join(scenarios))
+        for _, note in scenarios.values():
+            self.assertNotIn("EUR", note)
 
     def test_broker_cost_sensitivity_models_published_fee_scenarios(self):
         assets = {
@@ -649,10 +643,9 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(lookup[("AAPL", "ETORO_REAL", "published_fee_scenario_upper_bound")]["commission_scenario_usd"], 4.0)
         self.assertEqual(lookup[("AAPL", "XTB_OMI", "zero_commission_conditional")]["commission_scenario_usd"], 0.0)
         self.assertEqual(lookup[("AAPL", "XTB_OMI", "zero_commission_conditional")]["broker_symbol"], "AAPL.US")
-        self.assertEqual(lookup[("BTC", "BITVAVO_SPOT", "maker")]["broker_symbol"], "BTC/EUR")
         self.assertEqual(lookup[("BTC", "ETORO_REAL", "published_fee_scenario")]["commission_scenario_usd"], 2.1)
-        self.assertAlmostEqual(lookup[("BTC", "BITVAVO_SPOT", "maker")]["commission_scenario_usd"], 0.315)
-        self.assertAlmostEqual(lookup[("BTC", "BITVAVO_SPOT", "taker")]["commission_scenario_usd"], 0.525)
+        self.assertTrue(all(row["venue"] != "BITVAVO_SPOT" for row in rows))
+        self.assertTrue(all("/EUR" not in str(row["broker_symbol"]) for row in rows))
 
     def test_broker_cost_sensitivity_spread_is_separate_and_xtb_threshold_fails_closed(self):
         assets = {"AAPL": {"type": "STOCK", "currency": "USD"}}
