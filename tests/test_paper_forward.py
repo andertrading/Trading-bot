@@ -11,6 +11,7 @@ from paper_forward import (
     paper_portfolio_snapshot,
     process_signal_bar,
     new_bar_admission_context,
+    prune_terminal_processed_bars,
 )
 
 
@@ -38,6 +39,36 @@ def bar(ts, opening, high, low, close):
 class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
+
+    def test_prune_terminal_processed_bars_preserves_trade_ledger(self):
+        self.state["trades"] = {
+            "closed": {"status": "CLOSED", "gross_pnl_usd": 12.0},
+            "rejected": {"status": "REJECTED_COSTS_UNVERIFIED"},
+            "waiting": {"status": "WAITING"},
+            "open": {"status": "OPEN"},
+        }
+        self.state["processed_bars"] = {
+            "closed": "2026-12-08T10:00:00+00:00",
+            "rejected": "2026-12-08T10:00:00+00:00",
+            "waiting": "2026-12-08T10:00:00+00:00",
+            "open": "2026-12-08T10:00:00+00:00",
+            "orphan": "2026-12-08T10:00:00+00:00",
+        }
+        original_trades = copy.deepcopy(self.state["trades"])
+
+        removed = prune_terminal_processed_bars(self.state)
+
+        self.assertEqual(removed, 2)
+        self.assertEqual(
+            self.state["processed_bars"],
+            {
+                "waiting": "2026-12-08T10:00:00+00:00",
+                "open": "2026-12-08T10:00:00+00:00",
+                "orphan": "2026-12-08T10:00:00+00:00",
+            },
+        )
+        self.assertEqual(self.state["trades"], original_trades)
+        self.assertEqual(prune_terminal_processed_bars(self.state), 0)
 
     def test_cost_status_does_not_claim_net_when_gross_trade_is_mixed_in(self):
         self.state["trades"] = {
