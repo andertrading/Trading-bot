@@ -473,6 +473,21 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         self.assertEqual(get_mock.call_count, len(isolated_keys))
         post_mock.assert_not_called()
 
+    def test_archive_staging_is_denied_without_explicit_opt_in(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get") as get_mock, patch(
+            "paper_archive_store.requests.post"
+        ) as post_mock:
+            with self.assertRaisesRegex(
+                PermissionError, "allow_archive_writes=True"
+            ):
+                store.stage_bundle({})
+
+        get_mock.assert_not_called()
+        post_mock.assert_not_called()
+
     def test_source_compaction_is_denied_without_explicit_opt_in(self):
         store = UpstashPaperArchiveStore(
             "https://example.upstash.io", "test-token"
@@ -497,7 +512,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
-            first = store.stage_bundle(archive_bundle(2))
+            first = store.stage_bundle(archive_bundle(2), allow_archive_writes=True)
             created_after_first = state["created"]
             second = store.stage_bundle(archive_bundle(2))
 
@@ -528,7 +543,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
             with self.assertRaisesRegex(ValueError, "different content"):
-                store.stage_bundle(bundle)
+                store.stage_bundle(bundle, allow_archive_writes=True)
 
         self.assertEqual(set(remote), {key})
 
@@ -587,7 +602,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         )
         with patch("paper_archive_store.requests.post") as post_mock:
             with self.assertRaisesRegex(ValueError, "at least one record"):
-                store.stage_bundle({"manifest": manifest, "records": []})
+                store.stage_bundle({"manifest": manifest, "records": []}, allow_archive_writes=True)
         post_mock.assert_not_called()
 
     def test_request_size_is_preflighted_before_any_write(self):
@@ -620,7 +635,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             receipt = store.stage_bundle({
                 "manifest": manifest,
                 "records": [record],
-            })
+            }, allow_archive_writes=True)
         self.assertEqual(receipt["manifest_id"], manifest["manifest_id"])
 
 
