@@ -244,7 +244,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         )
         with patch.object(store, "stage_bundle") as stage_mock:
             with self.assertRaisesRegex(ValueError, "finalization exceeds"):
-                store.finalize_bundle(bundle, source_raw, "paper_forward")
+                store.finalize_bundle(bundle, source_raw, "paper_forward", allow_source_compaction=True)
         stage_mock.assert_not_called()
 
 
@@ -473,6 +473,21 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         self.assertEqual(get_mock.call_count, len(isolated_keys))
         post_mock.assert_not_called()
 
+    def test_source_compaction_is_denied_without_explicit_opt_in(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get") as get_mock, patch(
+            "paper_archive_store.requests.post"
+        ) as post_mock:
+            with self.assertRaisesRegex(
+                PermissionError, "allow_source_compaction=True"
+            ):
+                store.finalize_bundle({}, "{}", "paper_forward")
+
+        get_mock.assert_not_called()
+        post_mock.assert_not_called()
+
     def test_stage_bundle_writes_records_before_manifest_and_is_idempotent(self):
         remote = {}
         fake_get, fake_post, state = fake_upstash(remote)
@@ -628,7 +643,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             self.assertEqual(store.read_source_state_raw(), source_raw)
             receipt = store.finalize_bundle(
                 bundle, source_raw, "paper_forward"
-            )
+            , allow_source_compaction=True)
             compacted_payload = json.loads(remote["tradingbot:signals:v1"])
             audit = store.verify_paper_state_archive(
                 "paper_forward", compacted_payload["paper_forward"]
@@ -666,7 +681,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
-            store.finalize_bundle(bundle, source_raw, "paper_forward")
+            store.finalize_bundle(bundle, source_raw, "paper_forward", allow_source_compaction=True)
             compacted_payload = json.loads(remote["tradingbot:signals:v1"])
             bad_paper_state = copy.deepcopy(compacted_payload["paper_forward"])
             bad_paper_state["trades"]["signal-1"]["archive_checksum_sha256"] = "0" * 64
@@ -704,7 +719,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
             with self.assertRaisesRegex(RuntimeError, "lost response"):
-                store.finalize_bundle(bundle, source_raw, "paper_forward")
+                store.finalize_bundle(bundle, source_raw, "paper_forward", allow_source_compaction=True)
             later_state = json.loads(remote["tradingbot:signals:v1"])
             later_state["later_scheduler_update"] = "preserved"
             remote["tradingbot:signals:v1"] = json.dumps(
@@ -713,7 +728,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             remote["tradingbot:paper-archive:v1:paper_forward:head"] = "later-head"
             receipt = store.finalize_bundle(
                 bundle, source_raw, "paper_forward"
-            )
+            , allow_source_compaction=True)
 
         self.assertEqual(receipt["status"], "ALREADY_COMMITTED")
         self.assertEqual(state["finalize_calls"], 2)
@@ -743,7 +758,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         ):
             first_receipt = store.finalize_bundle(
                 first_bundle, first_source_raw, "paper_forward"
-            )
+            , allow_source_compaction=True)
             first_payload = json.loads(remote["tradingbot:signals:v1"])
             second_paper = copy.deepcopy(first_payload["paper_forward"])
             second_trade = closed_trade("signal-2")
@@ -783,7 +798,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing or mismatched"):
                 store.finalize_bundle(
                     second_bundle, second_source_raw, "paper_forward"
-                )
+                , allow_source_compaction=True)
             self.assertEqual(
                 remote["tradingbot:signals:v1"], second_source_raw
             )
@@ -792,7 +807,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             remote[parent_commit_key] = parent_commit_raw
             second_receipt = store.finalize_bundle(
                 second_bundle, second_source_raw, "paper_forward"
-            )
+            , allow_source_compaction=True)
             updated = json.loads(remote["tradingbot:signals:v1"])
             audit = store.verify_paper_state_archive(
                 "paper_forward", updated["paper_forward"]
@@ -834,12 +849,12 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "lost response"):
                 store.finalize_bundle(
                     first_bundle, first_source_raw, "paper_forward"
-                )
+                , allow_source_compaction=True)
 
             # The first atomic commit succeeded despite the lost response.
             retry_receipt = store.finalize_bundle(
                 first_bundle, first_source_raw, "paper_forward"
-            )
+            , allow_source_compaction=True)
             first_payload = json.loads(remote["tradingbot:signals:v1"])
             self.assertEqual(
                 paper_summary(first_payload["paper_forward"]),
@@ -880,7 +895,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             )
             second_receipt = store.finalize_bundle(
                 plan["bundle"], second_source_raw, "paper_forward"
-            )
+            , allow_source_compaction=True)
 
             final_payload = json.loads(remote["tradingbot:signals:v1"])
             audit = store.verify_paper_state_archive(
@@ -923,7 +938,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
             with self.assertRaises(ArchiveFinalizeConflict):
-                store.finalize_bundle(bundle, source_raw, "paper_forward")
+                store.finalize_bundle(bundle, source_raw, "paper_forward", allow_source_compaction=True)
 
         changed_payload = json.loads(remote["tradingbot:signals:v1"])
         self.assertEqual(changed_payload["external_writer_marker"], "preserved")
