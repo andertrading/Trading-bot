@@ -43,14 +43,35 @@ def _audit_ledger(
     archive_store,
 ) -> dict:
     if ledger is None:
+        blockers = []
+        try:
+            # Even without a source ledger, check that no committed archive head
+            # exists orphaned under the legacy namespace.
+            archive = archive_store.verify_committed_archive_chain(
+                ledger_key, None
+            )
+            archive_result = {
+                "status": "EMPTY_VERIFIED",
+                "segment_count": archive.get("segment_count", 0),
+                "record_count": archive.get("record_count", 0),
+            }
+        except Exception as exc:
+            archive_result = {
+                "status": "INVALID",
+                "segment_count": None,
+                "record_count": None,
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+            }
+            blockers.append("orphan_or_invalid_archive_chain:" + type(exc).__name__)
         return {
-            "status": "MISSING",
-            "pristine": True,
+            "status": "MISSING" if not blockers else "BLOCKED",
+            "pristine": not blockers,
             "trade_count": 0,
             "processed_cursor_count": 0,
             "timeframes": {},
-            "blockers": [],
-            "archive": {"status": "NOT_APPLICABLE", "segment_count": 0, "record_count": 0},
+            "blockers": blockers,
+            "archive": archive_result,
         }
     if not isinstance(ledger, dict):
         return {
@@ -183,7 +204,7 @@ def _audit_ledger(
     }
 
 
-def audit_legacy_state(state: dict, archive_store) -> dict:
+def audit_legacy_state(state: dict, archive_store, state_metadata: dict | None = None) -> dict:
     """Produce a non-mutating report; never split or rewrite the shared book."""
     if not isinstance(state, dict) or not isinstance(state.get("signals"), dict):
         raise ValueError("Upstash signal-state payload is invalid")
@@ -222,10 +243,10 @@ def audit_legacy_state(state: dict, archive_store) -> dict:
     if unclassified_signals:
         blockers.append("signals:unclassified_signal_records")
 
-    if all(result["pristine"] for result in legacy.values()):
-        readiness = "NO_LEGACY_PAPER_HISTORY"
-    elif blockers:
+    if blockers:
         readiness = "BLOCKED_REQUIRES_MANUAL_RECONCILIATION"
+    elif all(result["pristine"] for result in legacy.values()):
+        readiness = "NO_LEGACY_PAPER_HISTORY"
     else:
         readiness = "ATTRIBUTION_AUDITED_MANUAL_ACCOUNTING_DECISION_REQUIRED"
 
@@ -234,6 +255,7 @@ def audit_legacy_state(state: dict, archive_store) -> dict:
         "audit_mode": "READ_ONLY",
         "writes_performed": False,
         "source_state_key": "tradingbot:signals:v1",
+        "source_state_metadata": state_metadata or {"state_exists": None, "state_bytes": None},
         "legacy_ledgers": legacy,
         "isolated_ledger_keys_present": {
             key: key in state for key in ISOLATED_LEDGER_KEYS
@@ -263,7 +285,16 @@ def main() -> int:
     state_store = UpstashSignalStateStore(url, token)
     archive_store = UpstashPaperArchiveStore(url, token)
     state = state_store.load()
-    report = audit_legacy_state(state, archive_store)
+    budget = state_store.measure_state_write_budget()
+    report = audit_legacy_state(
+        state,
+        archive_store,
+        state_metadata={
+            "state_exists": budget["state_exists"],
+            "state_bytes": budget["state_bytes"],
+            "max_request_bytes": budget["max_request_bytes"],
+        },
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
