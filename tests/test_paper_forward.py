@@ -308,6 +308,23 @@ class PaperForwardTests(unittest.TestCase):
         self.assertEqual(self.state["costs_status"], "NOT_INCLUDED_UNVERIFIED")
         self.assertEqual(snapshot["portfolio_basis"], "PAPER_GROSS_CONSERVATIVE_CAPITAL")
 
+    def test_closed_trade_with_unknown_cost_mode_fails_closed(self):
+        self.state["trades"] = {
+            "unknown-cost-mode": {
+                "status": "CLOSED",
+                "cost_mode": "UNRECOGNIZED",
+                "gross_pnl_usd": 5.0,
+                "result_r": 1.0,
+            }
+        }
+        self.state.update({
+            "realized_gross_pnl_usd": 5.0,
+            "equity_usd": 1005.0,
+        })
+
+        with self.assertRaisesRegex(ValueError, "closed trade cost mode is invalid"):
+            paper_summary(self.state)
+
     def test_unresolved_close_costs_cannot_be_overwritten_by_later_verified_close(self):
         self.state["trades"] = {
             "unresolved": {
