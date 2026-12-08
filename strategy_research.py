@@ -875,7 +875,12 @@ def _out_of_sample_trades(trades, history_start, history_end):
             entry_time = _utc_timestamp(trade["entry_time"])
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        if entry_time > early_end:
+        try:
+            exit_time = _utc_timestamp(trade["exit_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        # A trade must be fully resolved inside the historical window.
+        if early_end < entry_time and entry_time <= exit_time <= bounds[2]:
             selected.append(dict(trade))
     return selected
 
@@ -917,13 +922,24 @@ def _walk_forward_rows(
         frame["_entry_time"] = pd.to_datetime(
             frame["entry_time"], utc=True, errors="coerce"
         )
-        frame = frame.dropna(subset=["_entry_time"]).sort_values("_entry_time")
+        if "exit_time" in frame:
+            frame["_exit_time"] = pd.to_datetime(
+                frame["exit_time"], utc=True, errors="coerce"
+            )
+        else:
+            frame["_exit_time"] = pd.NaT
+        frame = frame.dropna(
+            subset=["_entry_time", "_exit_time"]
+        ).sort_values("_entry_time")
     else:
-        frame = pd.DataFrame(columns=["_entry_time"])
+        frame = pd.DataFrame(columns=["_entry_time", "_exit_time"])
 
     early = (
-        frame.loc[frame["_entry_time"] <= early_end]
-        .drop(columns=["_entry_time"], errors="ignore")
+        frame.loc[
+            (frame["_entry_time"] <= early_end)
+            & (frame["_exit_time"] <= early_end)
+        ]
+        .drop(columns=["_entry_time", "_exit_time"], errors="ignore")
         .to_dict("records")
     )
     rows = [_metrics_row(
@@ -949,9 +965,11 @@ def _walk_forward_rows(
                     if fold_number == 3
                     else (frame["_entry_time"] < fold_end)
                 )
+                # Do not let a fold borrow an outcome from a later fold.
+                & (frame["_exit_time"] <= fold_end)
             )
             fold_trades = frame.loc[mask].drop(
-                columns=["_entry_time"], errors="ignore"
+                columns=["_entry_time", "_exit_time"], errors="ignore"
             ).to_dict("records")
         row = _metrics_row(
             strategy_name, asset, timeframe,
