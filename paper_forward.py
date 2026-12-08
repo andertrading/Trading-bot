@@ -64,7 +64,6 @@ def new_paper_state(initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD) ->
         "realized_gross_pnl_usd": 0.0,
         "realized_costs_usd": 0.0,
         "realized_net_pnl_usd": 0.0,
-        "equity_history": [{"timestamp": None, "equity_usd": capital}],
         "open_risk_usd": 0.0,
         "trades": {},
         "processed_bars": {},
@@ -327,6 +326,12 @@ def new_bar_admission_context(state: dict, bar_timestamp: str) -> dict:
         "new_entry_risk_usd": 0.0,
         "new_entry_cash_reserved_usd": 0.0,
     }
+
+
+def discard_equity_history_cache(state: dict) -> bool:
+    """Remove the obsolete, non-authoritative equity-history cache."""
+    _validate_state(state)
+    return state.pop("equity_history", None) is not None
 
 
 def prune_terminal_processed_bars(
@@ -605,10 +610,6 @@ def _finish_trade(
     _refresh_costs_status(state)
     state["realized_gross_pnl_usd"] += pnl
     state["peak_equity_usd"] = max(state["peak_equity_usd"], state["equity_usd"])
-    state.setdefault("equity_history", []).append({
-        "timestamp": exit_timestamp,
-        "equity_usd": state["equity_usd"],
-    })
 
 
 def process_signal_bar(
@@ -1142,25 +1143,31 @@ def paper_summary(state: dict) -> dict:
         gross_grouped
     )
 
-    # The persisted equity history can contain multiple closes at the same
-    # timestamp. Retain only the final portfolio equity for each timestamp.
-    equity_by_timestamp = {}
-    for point in state.get("equity_history", []):
-        if not isinstance(point, dict) or point.get("equity_usd") is None:
-            continue
-        timestamp_value = point.get("timestamp")
-        if timestamp_value is None:
-            continue
-        timestamp = _timestamp(timestamp_value, "equity_history.timestamp")
-        equity_value = float(point["equity_usd"])
-        if not math.isfinite(equity_value):
-            raise ValueError("equity history values must be finite")
-        equity_by_timestamp[timestamp] = equity_value
-    equity_curve = [initial_capital] + [
-        equity_by_timestamp[timestamp]
-        for timestamp in sorted(equity_by_timestamp)
-    ]
-    max_drawdown_pct_equity = _drawdown_pct(equity_curve)
+    # Rebuild equity drawdown from the validated closed-trade ledger.
+    # Persisted equity_history was only a cache and is intentionally ignored.
+    equity_grouped = {}
+    for trade in closed:
+        exit_time = _timestamp(
+            trade.get("exit_timestamp"),
+            "closed_trade.exit_timestamp",
+        )
+        gross_pnl = _finite_amount(
+            trade.get("gross_pnl_usd"),
+            "closed_trade.gross_pnl_usd",
+        )
+        if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+            if trade.get("costs_usd") is not None and trade.get("net_pnl_usd") is not None:
+                equity_pnl = _finite_amount(
+                    trade.get("net_pnl_usd"),
+                    "closed_trade.net_pnl_usd",
+                )
+            else:
+                # Match conservative equity booking when close costs are unresolved.
+                equity_pnl = min(gross_pnl, 0.0)
+        else:
+            equity_pnl = gross_pnl
+        equity_grouped.setdefault(exit_time, []).append(equity_pnl)
+    max_drawdown_pct_equity = _close_to_close_drawdown(equity_grouped)
 
     net_complete = bool(closed) and all(
         trade.get("cost_mode") == "VERIFIED_REGISTRY"

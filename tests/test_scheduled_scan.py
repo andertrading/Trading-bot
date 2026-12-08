@@ -699,7 +699,20 @@ class ScheduledScanTests(unittest.TestCase):
             "quantity": 0.5,
             "notional_usd": 50.0,
         }
+        verified["trades"]["verified-waiting"] = {
+            "status": "WAITING",
+            "asset": "ETH",
+        }
         store.state["paper_forward_verified"] = verified
+        store.state["signals"]["verified-waiting"] = {
+            "signal_id": "verified-waiting",
+            "asset": "ETH",
+            "timeframe": "15m",
+            "status": "EXPIRED",
+            "monitor_status": "STOP_TOUCHED",
+            "generated_at": self.now.isoformat(),
+            "expires_at": self.now.isoformat(),
+        }
         scan = {
             "timeframes": ["15m"],
             "analyses_completed": 0,
@@ -721,7 +734,7 @@ class ScheduledScanTests(unittest.TestCase):
         portfolio_state = run_scan.call_args.kwargs["paper_portfolio_state"]
         self.assertIn("verified-open", portfolio_state["trades"])
         self.assertNotIn("verified-open", store.state["paper_forward"]["trades"])
-        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC"])
+        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC", "ETH"])
 
     def test_invalid_timeframe_is_rejected_before_network_access(self):
         with self.assertRaises(ValueError):

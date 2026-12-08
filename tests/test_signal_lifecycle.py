@@ -526,6 +526,30 @@ class SignalLifecycleTests(unittest.TestCase):
                         "status": "PENDING",
                         "generated_at": "2026-01-01T00:00:00Z",
                     },
+                    "open_trade": {
+                        "signal_id": "open_trade",
+                        "status": "EXPIRED",
+                        "generated_at": "2026-01-01T00:00:00Z",
+                        "last_checked_at": "2026-01-02T00:00:00Z",
+                    },
+                    "waiting_trade": {
+                        "signal_id": "waiting_trade",
+                        "status": "INVALIDATED",
+                        "generated_at": "2026-01-01T00:00:00Z",
+                        "last_checked_at": "2026-01-02T00:00:00Z",
+                    },
+                },
+                "paper_forward": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {
+                        "open_trade": {"status": "OPEN"},
+                    },
+                },
+                "paper_forward_verified": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {
+                        "waiting_trade": {"status": "WAITING"},
+                    },
                 },
             })
         }
@@ -552,6 +576,8 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertIn("pending", loaded["signals"])
         self.assertIn("pending_notification", loaded["signals"])
         self.assertIn("pending_notification_queue", loaded["signals"])
+        self.assertIn("open_trade", loaded["signals"])
+        self.assertIn("waiting_trade", loaded["signals"])
 
     def test_upstash_store_requires_credentials(self):
         with self.assertRaises(ValueError):
