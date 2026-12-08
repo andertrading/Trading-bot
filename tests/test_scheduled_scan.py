@@ -358,11 +358,15 @@ class ScheduledScanTests(unittest.TestCase):
                 })
             latest = bars[-1]
             return {
-                "action": "NO TRADE",
+                "action": "BUY CANDIDATE" if asset == "ETH" else "NO TRADE",
                 "asset": asset,
                 "timeframe": "15m",
                 "data_valid": True,
                 "data_timestamp": latest["timestamp"],
+                "direction": "LONG",
+                "entry_reference": 100.0,
+                "stop": 99.0,
+                "target": 102.0,
                 "last_open": 100.0,
                 "last_high": 100.5,
                 "last_low": 99.5,
@@ -396,6 +400,8 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["replay_gap_assets"], ["BTC"])
         self.assertEqual(result["paper_bars_processed"], 0)
         self.assertEqual(result["verified_paper_bars_processed"], 0)
+        self.assertEqual(result["signals_created"], 0)
+        self.assertEqual(set(store.state["signals"]), {"gap-btc", "current-eth"})
         self.assertNotIn(
             "current-eth",
             store.state["paper_forward"]["processed_bars"],
