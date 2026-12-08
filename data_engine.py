@@ -2029,9 +2029,11 @@ def _download_twelvedata_extended(asset, config, interval):
 # YAHOO FINANCE
 # ---------------------------------------------------------------------
 
-def _yahoo_repair_enabled(interval):
+def _yahoo_repair_enabled(interval, asset=None):
+    """Enable same-ISIN SIX listing repairs only for the London ETFs they cover."""
     return (
         interval == "1d"
+        and asset in LONDON_ASSETS
         and os.getenv(
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
@@ -2430,7 +2432,12 @@ def _download_yahoo(asset, config, interval):
 
     if interval == "15m":
         start = now - timedelta(days=60)
-    elif _yahoo_repair_enabled(interval):
+    elif (
+        interval == "1d"
+        and os.getenv(
+            "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
         try:
             start = _extended_daily_yahoo_start(now)
         except ValueError as error:
@@ -2574,7 +2581,7 @@ def _download_yahoo(asset, config, interval):
             return None
 
         repair_metadata = None
-        if _yahoo_repair_enabled(interval):
+        if _yahoo_repair_enabled(interval, asset):
             df = _download_yahoo_daily_history(
                 ticker,
                 start,
