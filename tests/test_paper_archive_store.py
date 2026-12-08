@@ -369,6 +369,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
+            self.assertEqual(store.read_source_state_raw(), source_raw)
             receipt = store.finalize_bundle(
                 bundle, source_raw, "paper_forward"
             )
