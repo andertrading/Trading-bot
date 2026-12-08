@@ -459,6 +459,7 @@ class TestPortfolioBacktest(unittest.TestCase):
             "asset_not_in_scenario_crypto_fee_schedule",
             [row["reason"] for row in result["rejections"]],
         )
+        self.assertEqual(result["summary"]["trades_rejected"], 1)
 
     def test_net_scenario_fails_closed_when_exit_price_is_missing_or_inconsistent(self):
         missing = self.make_trade(asset="AAPL")
