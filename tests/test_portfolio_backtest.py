@@ -574,6 +574,26 @@ class TestPortfolioBacktest(unittest.TestCase):
         )
         self.assertEqual(result["summary"]["trades_rejected"], 1)
 
+    def test_net_scenario_accepts_four_decimal_result_r_rounding(self):
+        # The backtest stores result_R to four decimals; a small exact-price
+        # difference inside half a unit of that precision is not corruption.
+        rounded = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0,
+            result_R=1.0, exit_price=110.0004,
+        )
+        result = simulate_portfolio(
+            [rounded],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertEqual(result["summary"]["trades_accepted"], 1)
+        self.assertEqual(result["trades"][0]["asset"], "AAPL")
+
     def test_net_scenario_fails_closed_when_exit_price_is_missing_or_inconsistent(self):
         missing = self.make_trade(asset="AAPL")
         with self.assertRaisesRegex(ValueError, "NET_SCENARIO_BLOCKED"):
