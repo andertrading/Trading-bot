@@ -54,6 +54,18 @@ def _policy_number(value: Any, field: str, *, maximum: float | None = None) -> f
     return number
 
 
+def _positive_integer(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a positive integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a positive integer") from exc
+    if not math.isfinite(number) or number < 1 or not number.is_integer():
+        raise ValueError(f"{field} must be a positive integer")
+    return int(number)
+
+
 def make_signal_id(asset: str, timeframe: str, candle_timestamp: str,
                    direction: str = "LONG") -> str:
     """Stable ID: rerunning the same candle cannot create a new signal."""
@@ -125,6 +137,11 @@ def build_signal_record(result: dict, generated_at: datetime | str,
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
+    timeframe = str(result.get("timeframe", ""))
+    max_hold_bars = _positive_integer(
+        result.get("max_hold_bars", 32 if timeframe == "15m" else 60),
+        "max_hold_bars",
+    )
 
     signal_bar_fields = {
         "open": result.get("last_open"),
@@ -174,6 +191,7 @@ def build_signal_record(result: dict, generated_at: datetime | str,
             )
         ).isoformat(),
         "validity_minutes": effective_validity_minutes,
+        "max_hold_bars": max_hold_bars,
         "minimum_risk_reward": minimum_rr,
         "minimum_remaining_risk_fraction": minimum_remaining,
         "data_timestamp": _as_utc(candle_timestamp).isoformat(),
