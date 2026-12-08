@@ -36,6 +36,13 @@ class TestBotValidation(unittest.TestCase):
         self.assertFalse(result["tradable"])
         self.assertTrue(result["validation_reasons"])
 
+    def test_active_asset_universe_is_usd_only(self):
+        self.assertTrue(Bot.ASSETS)
+        self.assertEqual(
+            {str(config.get("currency", "")).upper() for config in Bot.ASSETS.values()},
+            {"USD"},
+        )
+
     def test_strategy_validation_label_comes_only_from_global_gate(self):
         candidate = {**self.candidate, "strategy_validated": True}
         with patch.object(Bot, "STRATEGY_VALIDATED", False):
