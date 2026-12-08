@@ -594,6 +594,25 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertEqual(result["summary"]["trades_accepted"], 1)
         self.assertEqual(result["trades"][0]["asset"], "AAPL")
 
+    def test_net_scenario_allows_six_decimal_price_quantization_for_low_price_asset(self):
+        # Entry/stop/exit are serialized to six decimals. For a low-priced
+        # instrument, that price quantization can exceed 0.00005 R.
+        rounded = self.make_trade(
+            asset="AAPL", entry=0.1, stop=0.0995,
+            result_R=1.0, exit_price=0.10000015,
+        )
+        result = simulate_portfolio(
+            [rounded],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertEqual(result["summary"]["trades_accepted"], 1)
+
     def test_net_scenario_fails_closed_when_exit_price_is_missing_or_inconsistent(self):
         missing = self.make_trade(asset="AAPL")
         with self.assertRaisesRegex(ValueError, "NET_SCENARIO_BLOCKED"):
