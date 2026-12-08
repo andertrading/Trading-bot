@@ -23,7 +23,9 @@ def closed_trade(signal_id="signal-1"):
         "gross_pnl_usd": 1.0,
         "result_r": 0.4,
         "risk_budget_usd": 2.5,
+        "entry_timestamp": "2026-12-08T10:00:00+00:00",
         "exit_timestamp": "2026-12-08T10:15:00+00:00",
+        "exit_reason": "TARGET",
         "signal_evidence": {"score": 82},
         "entry_bar": {"timestamp": "2026-12-08T10:00:00+00:00"},
         "exit_bar": {"timestamp": "2026-12-08T10:15:00+00:00"},
@@ -143,6 +145,24 @@ class ReconciledPaperArchiveTests(unittest.TestCase):
         state["trades"]["signal-1"]["signal_id"] = "forged"
         with self.assertRaisesRegex(ValueError, "key does not match"):
             build_reconciled_archive_bundle("paper_forward", state)
+
+
+    def test_bundle_rejects_missing_entry_or_exit_evidence(self):
+        state = reconciled_paper_state()
+        del state["trades"]["signal-1"]["exit_bar"]
+        with self.assertRaisesRegex(ValueError, "missing archival evidence"):
+            build_reconciled_archive_bundle("paper_forward", state)
+
+    def test_archive_rejects_boolean_schema_and_manifest_count(self):
+        record = build_archive_record("paper_forward", "signal-1", closed_trade())
+        record["archive_schema_version"] = True
+        with self.assertRaisesRegex(ValueError, "schema"):
+            verify_archive_record(record)
+        record = build_archive_record("paper_forward", "signal-1", closed_trade())
+        manifest = build_archive_manifest("paper_forward", [record])
+        manifest["record_count"] = True
+        with self.assertRaisesRegex(ValueError, "count"):
+            verify_archive_manifest(manifest, [record])
 
     def test_bundle_verification_rejects_missing_or_tampered_records(self):
         state = reconciled_paper_state()
