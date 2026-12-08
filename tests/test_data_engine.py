@@ -1611,6 +1611,36 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                     expected_adjust,
                 )
 
+    def test_http_failure_logs_status_without_exposing_api_key(self):
+        class Response:
+            status_code = 401
+            reason = "Unauthorized"
+
+        error = requests.HTTPError("401 Client Error")
+        error.response = Response()
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret-test-key"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        output = "\\n".join(captured.output)
+        self.assertIn("exception=HTTPError", output)
+        self.assertIn("status=401", output)
+        self.assertIn("reason=Unauthorized", output)
+        self.assertNotIn("secret-test-key", output)
+
 
 # ---------------------------------------------------------------------
 # HUECOS EN HISTÓRICOS DIARIOS
