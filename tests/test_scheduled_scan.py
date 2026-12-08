@@ -181,6 +181,91 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["verified_paper_bars_processed"], 1)
         self.assertFalse(result["paper_forward_verified"]["costs_included"])
 
+    def test_provider_history_gap_holds_paper_and_lifecycle_replay(self):
+        store = MemoryStore("url", "token")
+        cursor = self.now - timedelta(minutes=45)
+        signal = {
+            "schema_version": 1,
+            "signal_id": "history-gap-1",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "status": "PENDING",
+            "monitor_status": "ACTIVE",
+            "generated_at": cursor.isoformat(),
+            "data_timestamp": cursor.isoformat(),
+            "last_market_data_timestamp": cursor.isoformat(),
+            "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+            "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+            "direction": "LONG",
+            "entry_reference": 100.0,
+            "stop": 99.0,
+            "target": 102.0,
+            "provisional_risk_pct": 0.0025,
+            "alert_sent": False,
+            "position_status": "UNKNOWN",
+        }
+        store.upsert(signal)
+        paper = new_paper_state()
+        verified = new_paper_state()
+        paper["processed_bars"]["history-gap-1"] = cursor.isoformat()
+        verified["processed_bars"]["history-gap-1"] = cursor.isoformat()
+        store.state["paper_forward"] = paper
+        store.state["paper_forward_verified"] = verified
+
+        first_available = cursor + timedelta(minutes=30)
+        latest = cursor + timedelta(minutes=45)
+        bars = [
+            {
+                "timestamp": first_available.isoformat(),
+                "open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0,
+            },
+            {
+                "timestamp": latest.isoformat(),
+                "open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0,
+            },
+        ]
+        current = {
+            "action": "NO TRADE",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "data_valid": True,
+            "data_timestamp": latest.isoformat(),
+            "last_open": 100.0,
+            "last_high": 100.5,
+            "last_low": 99.5,
+            "last_price": 100.0,
+            "paper_bars": bars,
+        }
+        scan = {
+            "timeframes": ["15m"], "analyses_completed": 1,
+            "technical_candidates_found": 0, "candidates_blocked": 0,
+            "validated_candidates": 0, "no_trade_count": 1,
+            "results": [current],
+        }
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            result = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(result["paper_replay_gaps"], 1)
+        self.assertEqual(result["lifecycle_replay_gaps"], 1)
+        self.assertEqual(
+            store.state["paper_forward"]["processed_bars"]["history-gap-1"],
+            cursor.isoformat(),
+        )
+        self.assertEqual(
+            store.state["paper_forward_verified"]["processed_bars"]["history-gap-1"],
+            cursor.isoformat(),
+        )
+        self.assertEqual(
+            store.state["signals"]["history-gap-1"]["last_market_data_timestamp"],
+            cursor.isoformat(),
+        )
+
+
     def test_signal_lifecycle_captures_intermediate_stop_during_delayed_replay(self):
         store = MemoryStore("url", "token")
         signal_time = self.now - timedelta(minutes=45)
