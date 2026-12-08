@@ -33,6 +33,7 @@ class UpstashPaperArchiveStore:
         token: str,
         namespace: str = "tradingbot:paper-archive:v1",
         timeout: int = 10,
+        max_request_bytes: int = 8_000_000,
     ):
         if not url or not token:
             raise ValueError("Upstash REST URL and token are required")
@@ -41,7 +42,15 @@ class UpstashPaperArchiveStore:
         self.url = url.rstrip("/")
         self.token = token
         self.namespace = namespace.strip(":")
+        if (
+            isinstance(max_request_bytes, bool)
+            or not isinstance(max_request_bytes, int)
+            or max_request_bytes <= 0
+            or max_request_bytes > 10_000_000
+        ):
+            raise ValueError("archive request byte limit must be between 1 and 10 MB")
         self.timeout = timeout
+        self.max_request_bytes = max_request_bytes
         self._headers = {
             "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json",
@@ -72,7 +81,7 @@ class UpstashPaperArchiveStore:
             f"{manifest['manifest_id']}"
         )
 
-    def _immutable_put(self, key: str, raw_value: str) -> str:
+    def _immutable_command_body(self, key: str, raw_value: str) -> bytes:
         command = [
             "EVAL",
             self._IMMUTABLE_PUT_SCRIPT,
@@ -80,9 +89,20 @@ class UpstashPaperArchiveStore:
             key,
             raw_value,
         ]
+        body = json.dumps(
+            command, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        if len(body) > self.max_request_bytes:
+            raise ValueError(
+                "archive write exceeds the configured Upstash request byte limit"
+            )
+        return body
+
+    def _immutable_put(self, key: str, raw_value: str) -> str:
+        body = self._immutable_command_body(key, raw_value)
         response = requests.post(
             self.url,
-            data=json.dumps(command, ensure_ascii=False, separators=(",", ":")),
+            data=body,
             headers=self._headers,
             timeout=self.timeout,
         )
@@ -145,6 +165,11 @@ class UpstashPaperArchiveStore:
         ]
         manifest_key = self._manifest_key(manifest)
         manifest_value = self._canonical_json(manifest)
+
+        # Preflight every request before writing anything. A manifest that is
+        # too large must not leave a partially staged batch behind.
+        for key, raw_value in record_values + [(manifest_key, manifest_value)]:
+            self._immutable_command_body(key, raw_value)
 
         # Stage all trade records before publishing their manifest.
         write_results = []
