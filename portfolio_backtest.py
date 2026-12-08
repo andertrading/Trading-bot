@@ -70,12 +70,49 @@ def _empty_result(capital):
             "trades_exceeding_planned_gross_stop_risk": 0,
             "total_loss_beyond_planned_gross_stop_risk_usd": 0.0,
             "max_loss_beyond_planned_gross_stop_risk_usd": 0.0,
+            "stop_gap_trades": 0,
+            "stop_gap_trade_pct": 0.0,
+            "stop_gap_worst_result_R": None,
+            "stop_gap_total_loss_R": 0.0,
+            "stop_gap_realized_loss_usd": 0.0,
             "peak_open_notional_usd": 0.0,
             "portfolio_risk_limit_pct": 0.0,
             "costs_included": False,
         },
         "trades": [],
         "rejections": [],
+    }
+
+
+def _stop_gap_metrics(rows):
+    """Summarize realized STOP_GAP outcomes without implying a maximum loss."""
+    gap_rows = [
+        row for row in rows
+        if str(row.get("exit_reason", "")).strip().upper() == "STOP_GAP"
+    ]
+    gap_results = [
+        float(row["result_R"])
+        for row in gap_rows
+        if _finite(row.get("result_R"))
+    ]
+    gap_loss_r = sum(max(0.0, -value) for value in gap_results)
+    gap_loss_usd = sum(
+        float(row.get("allocated_risk_usd", 0.0)) * max(
+            0.0, -float(row["result_R"])
+        )
+        for row in gap_rows
+        if _finite(row.get("allocated_risk_usd")) and _finite(row.get("result_R"))
+    )
+    return {
+        "stop_gap_trades": len(gap_rows),
+        "stop_gap_trade_pct": round(
+            len(gap_rows) / len(rows) * 100, 6
+        ) if rows else 0.0,
+        "stop_gap_worst_result_R": (
+            round(min(gap_results), 8) if gap_results else None
+        ),
+        "stop_gap_total_loss_R": round(gap_loss_r, 8),
+        "stop_gap_realized_loss_usd": round(gap_loss_usd, 8),
     }
 
 
@@ -186,6 +223,7 @@ def _simulate_portfolio_gross(
                     "stop": stop,
                     "score": score,
                     "result_R": result_r,
+                    "exit_reason": str(trade.get("exit_reason", "UNKNOWN")).strip().upper(),
                     "exit_price": exit_price,
                     "requested_risk_pct": requested_pct,
                     "risk_per_unit": entry - stop,
@@ -405,6 +443,7 @@ def _simulate_portfolio_gross(
             "stop": position["stop"],
             "exit_price": exit_price,
             "result_R": position["result_R"],
+            "exit_reason": position["exit_reason"],
             "requested_risk_pct": position["requested_risk_pct"],
             "allocated_risk_usd": round(position["allocated_risk_usd"], 8),
             "planned_gross_stop_risk_usd": round(position["allocated_risk_usd"], 8),
@@ -499,6 +538,7 @@ def _simulate_portfolio_gross(
         "peak_open_risk_usd": round(peak_open_risk, 8),
         "peak_open_risk_pct_of_equity": round(peak_open_risk_pct, 6),
         "risk_limit_breach_events": risk_limit_breach_events,
+        **_stop_gap_metrics(accepted_rows),
         "trades_exceeding_planned_gross_stop_risk": sum(
             row["exceeded_planned_gross_stop_risk"] for row in accepted_rows
         ),
@@ -909,6 +949,7 @@ def _simulate_portfolio_net(
                     "stop": position["stop"],
                     "exit_price": position["exit_price"],
                     "result_R": position["result_R"],
+                    "exit_reason": position["exit_reason"],
                     "requested_risk_pct": position["requested_risk_pct"],
                     "allocated_risk_usd": round(position["allocated_risk_usd"], 8),
                     "quantity": round(position["quantity"], 10),
@@ -980,6 +1021,7 @@ def _simulate_portfolio_net(
         "peak_open_risk_usd": round(peak_open_risk, 8),
         "peak_open_risk_pct_of_equity": round(peak_open_risk_pct, 6),
         "risk_limit_breach_events": risk_limit_breach_events,
+        **_stop_gap_metrics(accepted_rows),
         "trades_exceeding_planned_gross_stop_risk": sum(
             row["exceeded_planned_gross_stop_risk"] for row in accepted_rows
         ),
