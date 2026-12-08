@@ -158,6 +158,74 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["verified_paper_bars_processed"], 1)
         self.assertFalse(result["paper_forward_verified"]["costs_included"])
 
+    def test_signal_lifecycle_captures_intermediate_stop_during_delayed_replay(self):
+        store = MemoryStore("url", "token")
+        signal_time = self.now - timedelta(minutes=45)
+        first_bar_time = self.now - timedelta(minutes=30)
+        latest_bar_time = self.now - timedelta(minutes=15)
+        store.upsert({
+            "schema_version": 1,
+            "signal_id": "delayed-stop-1",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "status": "PENDING",
+            "monitor_status": "ACTIVE",
+            "generated_at": signal_time.isoformat(),
+            "data_timestamp": signal_time.isoformat(),
+            "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+            "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+            "direction": "LONG",
+            "entry_reference": 100.0,
+            "stop": 99.0,
+            "target": 102.0,
+            "provisional_risk_pct": 0.0025,
+            "alert_sent": False,
+            "position_status": "UNKNOWN",
+        })
+        bars = [
+            {
+                "timestamp": first_bar_time.isoformat(),
+                "open": 100.0, "high": 100.5, "low": 98.8, "close": 99.5,
+            },
+            {
+                "timestamp": latest_bar_time.isoformat(),
+                "open": 99.5, "high": 100.5, "low": 99.2, "close": 100.0,
+            },
+        ]
+        current = {
+            "action": "NO TRADE",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "data_valid": True,
+            "data_timestamp": latest_bar_time.isoformat(),
+            "last_open": 99.5,
+            "last_high": 100.5,
+            "last_low": 99.2,
+            "last_price": 100.0,
+            "paper_bars": copy.deepcopy(bars),
+        }
+        scan = {
+            "timeframes": ["15m"], "analyses_completed": 1,
+            "technical_candidates_found": 0, "candidates_blocked": 0,
+            "validated_candidates": 0, "no_trade_count": 1,
+            "results": [current],
+        }
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            scheduled_scan.run_scheduled_scan("15m")
+
+        updated = store.state["signals"]["delayed-stop-1"]
+        self.assertEqual(updated["status"], "INVALIDATED")
+        self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            first_bar_time.isoformat(),
+        )
+
     def test_replays_all_intermediate_completed_bars_for_open_and_exit(self):
         store = MemoryStore("url", "token")
         signal = {
