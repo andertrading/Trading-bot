@@ -275,15 +275,15 @@ class SignalLifecycleTests(unittest.TestCase):
             },
             {
                 "timestamp": "2026-11-21T12:30:00+00:00",
-                "open": 180.0, "high": 181.0, "low": 179.5, "close": 180.5,
+                "open": 180.0, "high": 180.5, "low": 179.5, "close": 180.0,
             },
         ]
 
         updated, event = advance_signal(
             signal,
             NOW + timedelta(minutes=45),
-            latest_price=180.5,
-            latest_high=181.0,
+            latest_price=180.0,
+            latest_high=180.5,
             latest_low=179.5,
             latest_data_timestamp=bars[-1]["timestamp"],
             completed_bars=bars,
