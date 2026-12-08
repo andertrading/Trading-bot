@@ -17,6 +17,7 @@ class FakeResponse:
 
 class UpstashIsolatedProbeTests(unittest.TestCase):
     def test_probe_uses_only_unique_temporary_key_and_deletes_it(self):
+        seen_commands = []
         # Capture the generated nonce from SET and return it for GET.
         set_value = None
 
