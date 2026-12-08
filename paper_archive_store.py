@@ -240,6 +240,15 @@ class UpstashPaperArchiveStore:
         }
 
 
+
+    def read_source_state_raw(
+        self, source_state_key: str = "tradingbot:signals:v1"
+    ) -> str | None:
+        """Read the exact source JSON needed for a later digest-guarded finalize."""
+        if not isinstance(source_state_key, str) or not source_state_key.strip():
+            raise ValueError("source state key is required")
+        return self._get(source_state_key)
+
     def finalize_bundle(
         self,
         bundle: dict,
