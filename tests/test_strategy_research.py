@@ -6,6 +6,7 @@ from strategy_research import (
     _chronological_period_bounds,
     _out_of_sample_trades,
     _research_window_trades,
+    _truncate_history_to_validation,
     _walk_forward_rows,
     _snapshot_coverage,
     _broker_cost_sensitivity_rows,
@@ -697,6 +698,23 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(validation_end, start + (end - start) * 0.85)
         self.assertLess(validation_end, end)
 
+    def test_history_dataframe_is_truncated_before_locked_holdout(self):
+        index = pd.date_range(
+            "2025-01-01T00:00:00Z", periods=100, freq="D"
+        )
+        frame = pd.DataFrame({"Close": range(100)}, index=index)
+
+        truncated, source_bounds, validation_end = (
+            _truncate_history_to_validation(frame)
+        )
+
+        self.assertEqual(source_bounds, (index[0], index[-1]))
+        self.assertEqual(validation_end, index[0] + (index[-1] - index[0]) * 0.85)
+        self.assertGreater(len(truncated), 0)
+        self.assertLess(len(truncated), len(frame))
+        self.assertLess(truncated.index[-1], validation_end)
+        self.assertEqual(truncated.index[0], index[0])
+
     def test_oos_cutoff_uses_full_history_not_first_or_last_trade(self):
         bounds = _chronological_period_bounds(
             "2025-01-01T00:00:00Z",
@@ -771,6 +789,9 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             {"entry_time": (fold2_start + pd.Timedelta(days=1)).isoformat(),
              "exit_time": (fold2_end - pd.Timedelta(days=1)).isoformat(),
              "result_R": -1.0, "duration_bars": 2},
+            {"entry_time": (fold2_end + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (fold2_end + pd.Timedelta(days=2)).isoformat(),
+             "result_R": 999.0, "duration_bars": 2},
         ]
         rows = _walk_forward_rows(
             "test", trades, "AAPL", "1d", start, end
