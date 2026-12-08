@@ -221,6 +221,26 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertEqual(result["alerts_sent"], 0)
         send_message.assert_not_called()
 
+    def test_legacy_shared_paper_nondefault_peak_equity_blocks_split(self):
+        store = MemoryStore("url", "token")
+        legacy = new_paper_state()
+        legacy["peak_equity_usd"] = 1010.0
+        store.state["paper_forward"] = copy.deepcopy(legacy)
+
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=self.scan
+        ) as run_scan:
+            with self.assertRaisesRegex(
+                RuntimeError, "LEGACY_SHARED_PAPER_MIGRATION_REQUIRED"
+            ):
+                scheduled_scan.run_scheduled_scan("1d")
+
+        run_scan.assert_not_called()
+        self.assertEqual(store.state["paper_forward"], legacy)
+        self.assertNotIn("paper_forward_1d", store.state)
+
     def test_new_candidate_is_persisted_without_sending_when_alerts_disabled(self):
         with patch.object(scheduled_scan, "UpstashSignalStateStore", MemoryStore), patch.object(
             scheduled_scan.Bot, "run_scan", return_value=self.scan
