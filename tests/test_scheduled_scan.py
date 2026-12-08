@@ -958,7 +958,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(
             scheduled_scan.Bot, "send_telegram_message", return_value=True
         ) as send_message:
-            result = scheduled_scan.run_scheduled_scan("15m")
+            result = scheduled_scan.run_scheduled_scan("1d")
 
         self.assertTrue(result["alerts_enabled"])
         self.assertEqual(result["alerts_sent"], 0)
@@ -1274,7 +1274,7 @@ class ScheduledScanTests(unittest.TestCase):
             "schema_version": 1,
             "signal_id": "ordered-signal",
             "asset": "BTC",
-            "timeframe": "15m",
+            "timeframe": "1d",
             "status": "PENDING",
             "monitor_status": "ACTIVE",
             "generated_at": (self.now - timedelta(minutes=30)).isoformat(),
@@ -1293,7 +1293,7 @@ class ScheduledScanTests(unittest.TestCase):
         current = {
             "action": "NO TRADE",
             "asset": "BTC",
-            "timeframe": "15m",
+            "timeframe": "1d",
             "data_valid": True,
             "last_price": 98.8,
             "last_high": 100.0,
@@ -1301,7 +1301,7 @@ class ScheduledScanTests(unittest.TestCase):
             "data_timestamp": (self.now - timedelta(minutes=15)).isoformat(),
         }
         scan = {
-            "timeframes": ["15m"],
+            "timeframes": ["1d"],
             "analyses_completed": 1,
             "technical_candidates_found": 0,
             "candidates_blocked": 0,
@@ -1321,7 +1321,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(
             scheduled_scan.Bot, "TELEGRAM_ENABLED", True
         ):
-            scheduled_scan.run_scheduled_scan("15m")
+            scheduled_scan.run_scheduled_scan("1d")
 
         updated = store.state["signals"]["ordered-signal"]
         self.assertEqual(send.call_count, 1)
@@ -1413,7 +1413,7 @@ class ScheduledScanTests(unittest.TestCase):
         signal = {
             "signal_id": "retry-metric",
             "asset": "BTC",
-            "timeframe": "15m",
+            "timeframe": "1d",
             "status": "EXPIRED",
             "monitor_status": "ENDED",
             "expires_at": "2026-11-21T12:30:00+00:00",
@@ -1423,7 +1423,7 @@ class ScheduledScanTests(unittest.TestCase):
         }
         store.upsert(signal)
         scan = {
-            "timeframes": ["15m"],
+            "timeframes": ["1d"],
             "analyses_completed": 1,
             "technical_candidates_found": 0,
             "candidates_blocked": 0,
@@ -1432,7 +1432,7 @@ class ScheduledScanTests(unittest.TestCase):
             "results": [{
                 "action": "NO TRADE",
                 "asset": "BTC",
-                "timeframe": "15m",
+                "timeframe": "1d",
                 "data_valid": False,
             }],
         }
@@ -1448,7 +1448,7 @@ class ScheduledScanTests(unittest.TestCase):
         ), patch.object(
             scheduled_scan.Bot, "TELEGRAM_ENABLED", True
         ):
-            result = scheduled_scan.run_scheduled_scan("15m")
+            result = scheduled_scan.run_scheduled_scan("1d")
 
         self.assertEqual(result["lifecycle_notifications_retried"], 1)
         self.assertEqual(send.call_count, 1)
