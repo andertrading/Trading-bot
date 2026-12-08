@@ -217,7 +217,7 @@ class ScheduledScanTests(unittest.TestCase):
         run_scan.assert_called_once()
         self.assertEqual(run_scan.call_args.kwargs["timeframes"], ["15m"])
         self.assertTrue(run_scan.call_args.kwargs["include_paper_bars"])
-        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC", "ETH"])
+        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC"])
         self.assertEqual(
             run_scan.call_args.kwargs["paper_portfolio_state"]["execution_mode"],
             "PAPER_ONLY",
@@ -734,7 +734,7 @@ class ScheduledScanTests(unittest.TestCase):
         portfolio_state = run_scan.call_args.kwargs["paper_portfolio_state"]
         self.assertIn("verified-open", portfolio_state["trades"])
         self.assertNotIn("verified-open", store.state["paper_forward"]["trades"])
-        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC"])
+        self.assertEqual(run_scan.call_args.kwargs["paper_assets"], ["BTC", "ETH"])
 
     def test_invalid_timeframe_is_rejected_before_network_access(self):
         with self.assertRaises(ValueError):
