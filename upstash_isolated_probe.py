@@ -111,7 +111,8 @@ def main() -> int:
     print("Prueba aislada Upstash — no toca tradingbot:signals:v1 ni libros PAPER.")
     env_url = os.getenv("UPSTASH_REDIS_REST_URL")
     env_token = os.getenv("UPSTASH_REDIS_REST_TOKEN")
-    if env_url or env_token:
+    noninteractive = os.getenv("UPSTASH_PROBE_NONINTERACTIVE") == "1"
+    if env_url or env_token or noninteractive:
         if not env_url or not env_token:
             print("RESULTADO: FAIL — faltan variables de conexión; no se ha enviado ninguna petición.")
             return 1
