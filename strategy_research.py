@@ -902,6 +902,13 @@ def _out_of_sample_trades(trades, history_start, history_end):
     return selected
 
 
+def _minimum_research_bars(timeframe):
+    """Require indicator warmup plus a complete forward-exit window."""
+    if timeframe not in bt.PERIODS:
+        raise ValueError(f"Unsupported research timeframe: {timeframe}")
+    return int(bt.MIN_BARS) + int(bt.PERIODS[timeframe]["max_bars"]) + 1
+
+
 def _truncate_history_to_validation(data):
     """Return a frame ending before the locked holdout plus full source bounds."""
     if data is None or not isinstance(data, pd.DataFrame) or data.empty:
@@ -1082,6 +1089,7 @@ def main():
     portfolio_rows = []
     oos_portfolio_rows = []
     history_bounds = {}
+    research_history_status = {}
 
     if bt.BACKTEST_DATA_MODE != "replay":
         raise SystemExit("Research requires BACKTEST_DATA_MODE=replay")
@@ -1138,9 +1146,17 @@ def main():
     def download_history_with_daily_trend(ticker, interval, asset=None):
         data = original_download_history(ticker, interval, asset=asset)
         if data is not None and not data.empty and asset is not None:
-            data, source_bounds, _ = _truncate_history_to_validation(data)
+            data, source_bounds, validation_end = _truncate_history_to_validation(data)
             if source_bounds is not None:
                 history_bounds.setdefault((asset, interval), source_bounds)
+                research_history_status[(asset, interval)] = {
+                    "available_bars": len(data),
+                    "required_bars": _minimum_research_bars(interval),
+                    "validation_end_utc": (
+                        validation_end.isoformat()
+                        if validation_end is not None else None
+                    ),
+                }
         if data is None or interval != "15m" or asset is None:
             return data
 
@@ -1207,6 +1223,18 @@ def main():
         for asset, ticker in assets:
             for timeframe in timeframes:
                 trades, error = bt.run_backtest(asset, ticker, timeframe)
+                window_status = research_history_status.get((asset, timeframe))
+                if (
+                    window_status is not None
+                    and window_status["available_bars"] < window_status["required_bars"]
+                ):
+                    trades = []
+                    error = (
+                        "Insufficient completed bars before locked final holdout: "
+                        f"available={window_status['available_bars']}, "
+                        f"required={window_status['required_bars']} "
+                        "(indicator warmup + maximum forward holding window)"
+                    )
                 if error:
                     all_errors.append({
                         "strategy": strategy_name,
@@ -1303,6 +1331,19 @@ def main():
     coverage_summary["research_error_combinations"] = [
         {"asset": asset, "timeframe": timeframe}
         for asset, timeframe in failed_pairs
+    ]
+    coverage_summary["research_history_window_bar_status"] = [
+        {
+            "asset": asset,
+            "timeframe": timeframe,
+            **status,
+            "status": (
+                "SUFFICIENT"
+                if status["available_bars"] >= status["required_bars"]
+                else "INSUFFICIENT_AFTER_LOCKED_HOLDOUT"
+            ),
+        }
+        for (asset, timeframe), status in sorted(research_history_status.items())
     ]
     if failed_pairs:
         coverage_summary["status"] = "PARTIAL"
