@@ -19,6 +19,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from config import (
+    MAX_HOLD_BARS_BY_TIMEFRAME,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
+)
+
 
 SCHEMA_VERSION = 1
 TERMINAL_STATUSES = {"EXPIRED", "INVALIDATED", "TARGET_REACHED"}
@@ -130,17 +136,17 @@ def build_signal_record(result: dict, generated_at: datetime | str,
     risk_pct = abs(entry - stop) / entry * 100
     reward_pct = abs(target - entry) / entry * 100
     minimum_rr = _policy_number(
-        result.get("minimum_risk_reward", 2.0), "minimum_risk_reward"
+        result.get("minimum_risk_reward", MIN_EXECUTION_RR), "minimum_risk_reward"
     )
     minimum_remaining = _policy_number(
-        result.get("minimum_remaining_risk_fraction", 0.5),
+        result.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
     timeframe = str(result.get("timeframe", ""))
     raw_max_hold_bars = result.get("max_hold_bars")
     if raw_max_hold_bars is None:
-        raw_max_hold_bars = 32 if timeframe == "15m" else 60
+        raw_max_hold_bars = MAX_HOLD_BARS_BY_TIMEFRAME.get(timeframe, MAX_HOLD_BARS_BY_TIMEFRAME["1d"])
     max_hold_bars = _positive_integer(raw_max_hold_bars, "max_hold_bars")
 
     signal_bar_fields = {
