@@ -945,10 +945,13 @@ class ScheduledScanTests(unittest.TestCase):
 
     def test_blocked_candidate_never_sends_even_when_global_alert_switches_are_on(self):
         store = MemoryStore("url", "token")
+        daily_scan = copy.deepcopy(self.scan)
+        daily_scan["timeframes"] = ["1d"]
+        daily_scan["results"][0]["timeframe"] = "1d"
         with patch.object(
             scheduled_scan, "UpstashSignalStateStore", return_value=store
         ), patch.object(
-            scheduled_scan.Bot, "run_scan", return_value=self.scan
+            scheduled_scan.Bot, "run_scan", return_value=daily_scan
         ), patch.object(
             scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
         ), patch.object(
