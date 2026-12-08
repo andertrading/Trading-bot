@@ -145,9 +145,11 @@ def build_signal_record(result: dict, generated_at: datetime | str,
         maximum=1.0,
     )
     timeframe = str(result.get("timeframe", ""))
+    if timeframe not in MAX_HOLD_BARS_BY_TIMEFRAME:
+        raise ValueError("signal timeframe is unsupported for PAPER holding policy")
     raw_max_hold_bars = result.get("max_hold_bars")
     if raw_max_hold_bars is None:
-        raw_max_hold_bars = MAX_HOLD_BARS_BY_TIMEFRAME.get(timeframe, MAX_HOLD_BARS_BY_TIMEFRAME["1d"])
+        raw_max_hold_bars = MAX_HOLD_BARS_BY_TIMEFRAME[timeframe]
     max_hold_bars = _positive_integer(raw_max_hold_bars, "max_hold_bars")
 
     signal_bar_fields = {
