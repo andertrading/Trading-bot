@@ -3462,3 +3462,22 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSSPX.SW")
         self.assertEqual(download_history.call_count, 1)
         download_alternate.assert_called_once()
+
+class TestYahooExtendedRepairScope(unittest.TestCase):
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
+    def test_same_isin_six_repair_is_limited_to_london_etfs(self):
+        self.assertTrue(engine._yahoo_repair_enabled("1d", "CSPX"))
+        self.assertTrue(engine._yahoo_repair_enabled("1d", "CNDX"))
+        for asset in ("BTC", "ETH", "SOL", "XLM", "XRP", "TSLA", "AAPL"):
+            with self.subTest(asset=asset):
+                self.assertFalse(engine._yahoo_repair_enabled("1d", asset))
+
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
+    def test_same_isin_repair_is_not_used_for_intraday(self):
+        self.assertFalse(engine._yahoo_repair_enabled("15m", "CSPX"))
+        self.assertFalse(engine._yahoo_repair_enabled("15m", "BTC"))
+
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "false"})
+    def test_same_isin_repair_remains_disabled_without_backtest_opt_in(self):
+        self.assertFalse(engine._yahoo_repair_enabled("1d", "CSPX"))
+
