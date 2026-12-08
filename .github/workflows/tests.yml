@@ -23,6 +23,7 @@ on:
       - feat/upstash-storage-budget-diagnostics-20261208
       - feat/upstash-byte-bounded-archive-planner-20261208
       - feat/isolated-paper-ledgers-1d-15m-20261208
+      - fix/paper-global-replay-gap-hold-ci-20261208
 
   workflow_dispatch:
 
