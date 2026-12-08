@@ -742,6 +742,18 @@ def process_signal_bar(
                                 context_amount("initial_cash_reserved_usd")
                                 + context_amount("new_entry_cash_reserved_usd")
                             )
+                            actual_open_risk = _open_risk(
+                                state, require_reconciled=True
+                            )
+                            actual_cash_reserved = _open_cash_reserved(state)
+                            if reserved + 1e-8 < actual_open_risk:
+                                raise ValueError(
+                                    "admission_context understates current open paper risk"
+                                )
+                            if cash_reserved_before + 1e-8 < actual_cash_reserved:
+                                raise ValueError(
+                                    "admission_context understates current paper cash reserves"
+                                )
                         cost_sizing = None
                         if require_verified_costs:
                             cost_sizing = calculate_verified_cost_aware_quantity(
