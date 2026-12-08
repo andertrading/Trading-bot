@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import math
 import json
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -71,7 +71,8 @@ class UpstashPaperArchiveStore:
     ):
         if (
             not isinstance(url, str) or not url.strip()
-            or not url.startswith("https://")
+            or urlparse(url).scheme != "https"
+            or not urlparse(url).netloc
             or not isinstance(token, str) or not token.strip()
         ):
             raise ValueError("Upstash REST URL and token are required")
