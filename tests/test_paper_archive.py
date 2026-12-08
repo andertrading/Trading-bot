@@ -4,8 +4,10 @@ import unittest
 from paper_archive import (
     build_archive_manifest,
     build_archive_record,
+    build_reconciled_archive_bundle,
     verify_archive_manifest,
     verify_archive_record,
+    verify_reconciled_archive_bundle,
 )
 
 
@@ -92,6 +94,66 @@ class PaperArchiveEnvelopeTests(unittest.TestCase):
         manifest["record_count"] = 4
         with self.assertRaisesRegex(ValueError, "count"):
             verify_archive_manifest(manifest, [record])
+
+
+def reconciled_paper_state(trade=None):
+    trade = copy.deepcopy(trade or closed_trade())
+    return {
+        "schema_version": 1,
+        "currency": "USD",
+        "initial_capital_usd": 1000.0,
+        "equity_usd": 1000.0 + trade["gross_pnl_usd"],
+        "peak_equity_usd": max(1000.0, 1000.0 + trade["gross_pnl_usd"]),
+        "realized_gross_pnl_usd": trade["gross_pnl_usd"],
+        "realized_costs_usd": 0.0,
+        "realized_net_pnl_usd": 0.0,
+        "open_risk_usd": 0.0,
+        "trades": {trade["signal_id"]: trade},
+        "processed_bars": {},
+        "costs_status": "NOT_INCLUDED_UNVERIFIED",
+        "execution_mode": "PAPER_ONLY",
+    }
+
+
+class ReconciledPaperArchiveTests(unittest.TestCase):
+    def test_bundle_requires_reconciled_paper_ledger(self):
+        state = reconciled_paper_state()
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+        self.assertEqual(len(bundle["records"]), 1)
+        self.assertTrue(
+            verify_reconciled_archive_bundle("paper_forward", state, bundle)
+        )
+
+    def test_bundle_rejects_equity_or_realized_total_mismatch(self):
+        state = reconciled_paper_state()
+        state["equity_usd"] = 1000.0
+        with self.assertRaisesRegex(ValueError, "equity"):
+            build_reconciled_archive_bundle("paper_forward", state)
+        state = reconciled_paper_state()
+        state["realized_gross_pnl_usd"] = 7.0
+        with self.assertRaisesRegex(ValueError, "realized_gross"):
+            build_reconciled_archive_bundle("paper_forward", state)
+
+    def test_bundle_rejects_non_paper_and_mismatched_trade_identity(self):
+        state = reconciled_paper_state()
+        state["execution_mode"] = "LIVE"
+        with self.assertRaisesRegex(ValueError, "PAPER_ONLY"):
+            build_reconciled_archive_bundle("paper_forward", state)
+        state = reconciled_paper_state()
+        state["trades"]["signal-1"]["signal_id"] = "forged"
+        with self.assertRaisesRegex(ValueError, "key does not match"):
+            build_reconciled_archive_bundle("paper_forward", state)
+
+    def test_bundle_verification_rejects_missing_or_tampered_records(self):
+        state = reconciled_paper_state()
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+        tampered = copy.deepcopy(bundle)
+        tampered["records"][0]["trade"]["gross_pnl_usd"] = 500.0
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            verify_reconciled_archive_bundle("paper_forward", state, tampered)
+        missing = {"manifest": bundle["manifest"], "records": []}
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            verify_reconciled_archive_bundle("paper_forward", state, missing)
 
 
 if __name__ == "__main__":
