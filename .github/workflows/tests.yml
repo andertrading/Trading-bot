@@ -15,6 +15,7 @@ on:
       - fix/upstash-paper-state-cas-ci-20261208
       - feat/paper-archive-compact-ledger-20261208
       - feat/paper-archive-upstash-staging-20261208
+      - feat/paper-archive-incremental-segments-20261208
 
   workflow_dispatch:
 
