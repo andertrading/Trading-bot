@@ -632,6 +632,7 @@ class UpstashSignalStateStore:
             "estimated_cas_request_bytes": request_bytes,
             "max_request_bytes": self.max_request_bytes,
             "request_limit_utilization_pct": round(utilization * 100, 2),
+            "note": "Estimate uses the current stored value; the next mutation may be larger.",
         }
 
     def _decode_payload(self, raw) -> dict:
