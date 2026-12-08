@@ -427,6 +427,64 @@ class PaperArchiveCompactionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             compact_reconciled_paper_state("paper_forward", state, missing)
 
+    def test_partial_archive_segment_compacts_prefix_and_chains_remaining_trade(self):
+        from paper_forward import paper_summary
+
+        state = reconciled_paper_state()
+        second = closed_trade("signal-2")
+        second.update({
+            "exit_fill_price": 95.0,
+            "gross_pnl_usd": -0.5,
+            "result_r": -0.2,
+            "exit_reason": "STOP",
+        })
+        state["trades"]["signal-2"] = second
+        state["realized_gross_pnl_usd"] = 0.5
+        state["equity_usd"] = 1000.5
+        state["peak_equity_usd"] = 1001.0
+
+        complete = build_reconciled_archive_bundle("paper_forward", state)
+        self.assertEqual(len(complete["records"]), 2)
+        first_records = complete["records"][:1]
+        first_manifest = build_archive_segment_manifest(
+            "paper_forward", None, 0, first_records
+        )
+        first_bundle = {
+            "manifest": first_manifest,
+            "records": first_records,
+        }
+
+        self.assertTrue(
+            verify_reconciled_archive_bundle("paper_forward", state, first_bundle)
+        )
+        first_compacted = compact_reconciled_paper_state(
+            "paper_forward", state, first_bundle
+        )
+        self.assertEqual(first_compacted["archive_record_count"], 1)
+        self.assertEqual(
+            sum(bool(t.get("archived")) for t in first_compacted["trades"].values()),
+            1,
+        )
+        self.assertEqual(paper_summary(state), paper_summary(first_compacted))
+
+        second_bundle = build_reconciled_archive_bundle(
+            "paper_forward", first_compacted
+        )
+        self.assertEqual(len(second_bundle["records"]), 1)
+        self.assertEqual(
+            second_bundle["manifest"]["parent_manifest_id"],
+            first_manifest["manifest_id"],
+        )
+        self.assertEqual(second_bundle["manifest"]["parent_record_count"], 1)
+        second_compacted = compact_reconciled_paper_state(
+            "paper_forward", first_compacted, second_bundle
+        )
+        self.assertEqual(second_compacted["archive_record_count"], 2)
+        self.assertTrue(
+            all(t.get("archived") for t in second_compacted["trades"].values())
+        )
+        self.assertEqual(paper_summary(state), paper_summary(second_compacted))
+
 
 if __name__ == "__main__":
     unittest.main()

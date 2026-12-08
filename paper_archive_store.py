@@ -13,6 +13,8 @@ from urllib.parse import quote, urlparse
 import requests
 
 from paper_archive import (
+    build_archive_segment_manifest,
+    build_reconciled_archive_bundle,
     verify_archive_manifest,
     verify_archive_manifest_chain,
     verify_archive_record,
@@ -326,7 +328,7 @@ class UpstashPaperArchiveStore:
             raise ValueError("source state key is required")
         return self._get(source_state_key)
 
-    def finalize_bundle(
+    def _prepare_finalize_request(
         self,
         bundle: dict,
         expected_source_state_raw: str,
@@ -334,12 +336,7 @@ class UpstashPaperArchiveStore:
         *,
         source_state_key: str = "tradingbot:signals:v1",
     ) -> dict:
-        """Atomically advance the archive head and compact the source PAPER_ONLY ledger.
-
-        The exact source JSON read by the caller is required. The source digest,
-        expected parent head, staged manifest and every staged record are checked
-        inside one Redis-side EVAL before either the head or source state changes.
-        """
+        """Build the exact atomic finalization request without performing I/O."""
         from paper_archive import compact_reconciled_paper_state
 
         if not isinstance(expected_source_state_raw, str):
@@ -374,9 +371,7 @@ class UpstashPaperArchiveStore:
         compacted_paper_state = compact_reconciled_paper_state(
             ledger_name, source_paper_state, bundle
         )
-        compacted_payload = json.loads(
-            self._canonical_json(source_payload)
-        )
+        compacted_payload = json.loads(self._canonical_json(source_payload))
         compacted_payload[ledger_name] = compacted_paper_state
         compacted_state_raw = self._canonical_json(compacted_payload)
 
@@ -446,6 +441,140 @@ class UpstashPaperArchiveStore:
         body = json.dumps(
             command, ensure_ascii=False, separators=(",", ":")
         ).encode("utf-8")
+        return {
+            "body": body,
+            "manifest": manifest,
+            "records": records,
+            "source_digest": source_digest,
+            "compacted_state_raw": compacted_state_raw,
+            "head_key": head_key,
+            "commit_key": commit_key,
+            "commit_marker": commit_marker,
+        }
+
+    def plan_next_archive_segment(
+        self,
+        expected_source_state_raw: str,
+        ledger_name: str,
+        *,
+        source_state_key: str = "tradingbot:signals:v1",
+    ) -> dict | None:
+        """Plan the largest next archive prefix that fits every request guard.
+
+        This method is entirely local: it performs no Upstash reads or writes.
+        The caller must reload the source snapshot after each committed segment
+        and call this planner again; plans must never be reused with stale state.
+        """
+        if not isinstance(expected_source_state_raw, str):
+            raise ValueError("source state must be its exact raw JSON string")
+        try:
+            source_payload = json.loads(expected_source_state_raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("source state contains invalid JSON") from exc
+        if (
+            not isinstance(source_payload, dict)
+            or source_payload.get("schema_version") != 1
+            or not isinstance(source_payload.get("signals"), dict)
+            or not isinstance(ledger_name, str)
+            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+            or ledger_name not in source_payload
+        ):
+            raise ValueError("source state schema or paper ledger is invalid")
+
+        source_paper_state = source_payload[ledger_name]
+        complete_bundle = build_reconciled_archive_bundle(
+            ledger_name, source_paper_state
+        )
+        complete_records = complete_bundle["records"]
+        if not complete_records:
+            return None
+
+        parent_manifest_id = complete_bundle["manifest"]["parent_manifest_id"]
+        parent_record_count = complete_bundle["manifest"]["parent_record_count"]
+        for count in range(len(complete_records), 0, -1):
+            records = complete_records[:count]
+            manifest = build_archive_segment_manifest(
+                ledger_name, parent_manifest_id, parent_record_count, records
+            )
+            candidate = {"manifest": manifest, "records": records}
+            stage_estimate = self.estimate_bundle(candidate)
+            if not stage_estimate["within_stage_write_request_limit"]:
+                continue
+
+            prepared = self._prepare_finalize_request(
+                candidate,
+                expected_source_state_raw,
+                ledger_name,
+                source_state_key=source_state_key,
+            )
+            finalization_bytes = len(prepared["body"])
+            if finalization_bytes > self.max_request_bytes:
+                continue
+
+            largest_stage_bytes = stage_estimate[
+                "largest_stage_write_request_bytes"
+            ]
+            largest_request_bytes = max(
+                largest_stage_bytes, finalization_bytes
+            )
+            return {
+                "bundle": candidate,
+                "record_count": count,
+                "remaining_record_count": len(complete_records) - count,
+                "largest_stage_write_request_bytes": largest_stage_bytes,
+                "finalization_request_bytes": finalization_bytes,
+                "largest_request_bytes": largest_request_bytes,
+                "max_request_bytes": self.max_request_bytes,
+                "request_limit_utilization_pct": round(
+                    largest_request_bytes / self.max_request_bytes * 100, 2
+                ),
+                "estimated_stage_commands": stage_estimate[
+                    "estimated_stage_commands"
+                ],
+                "estimated_finalize_commands": stage_estimate[
+                    "estimated_finalize_commands"
+                ],
+                "estimated_total_commands": stage_estimate[
+                    "estimated_total_commands"
+                ],
+                "note": (
+                    "Local preflight only. Reload the exact source state after "
+                    "each committed segment and re-plan; never reuse this plan."
+                ),
+            }
+
+        raise ValueError(
+            "even one archive record exceeds the configured stage or finalization request limit"
+        )
+
+    def finalize_bundle(
+        self,
+        bundle: dict,
+        expected_source_state_raw: str,
+        ledger_name: str,
+        *,
+        source_state_key: str = "tradingbot:signals:v1",
+    ) -> dict:
+        """Atomically advance the archive head and compact the source PAPER_ONLY ledger.
+
+        The exact source JSON read by the caller is required. The source digest,
+        expected parent head, staged manifest and every staged record are checked
+        inside one Redis-side EVAL before either the head or source state changes.
+        """
+        prepared = self._prepare_finalize_request(
+            bundle,
+            expected_source_state_raw,
+            ledger_name,
+            source_state_key=source_state_key,
+        )
+        body = prepared["body"]
+        manifest = prepared["manifest"]
+        records = prepared["records"]
+        commit_key = prepared["commit_key"]
+        commit_marker = prepared["commit_marker"]
+        compacted_state_raw = prepared["compacted_state_raw"]
+        head_key = prepared["head_key"]
+
         if len(body) > self.max_request_bytes:
             raise ValueError(
                 "archive finalization exceeds the configured Upstash request byte limit"

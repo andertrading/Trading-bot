@@ -13,6 +13,13 @@ from datetime import datetime, timezone
 import math
 from typing import Any
 
+from config import (
+    EXECUTION_RR_TOLERANCE,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
+)
+from data_engine import is_last_intraday_session_bar
+
 PAPER_SCHEMA_VERSION = 1
 DEFAULT_INITIAL_CAPITAL_USD = 1000.0
 DEFAULT_RISK_PER_TRADE = 0.0025
@@ -29,6 +36,9 @@ TERMINAL_PAPER_TRADE_STATUSES = frozenset({
     "REJECTED_COSTS_UNVERIFIED",
     "REJECTED_PORTFOLIO_RISK",
     "REJECTED_NO_LEVERAGE_CASH",
+    "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+    "REJECTED_EXECUTION_RR",
+    "REJECTED_UNSUPPORTED_DIRECTION",
 })
 
 
@@ -51,6 +61,18 @@ def _timestamp(value: Any, name: str) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError(f"{name} must include a timezone")
     return parsed.astimezone(timezone.utc)
+
+
+def _positive_integer(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a positive integer") from exc
+    if not math.isfinite(number) or number < 1 or not number.is_integer():
+        raise ValueError(f"{name} must be a positive integer")
+    return int(number)
 
 
 def new_paper_state(initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD) -> dict:
@@ -93,6 +115,9 @@ def _validate_state(state: dict) -> None:
         "REJECTED_COSTS_UNVERIFIED",
         "REJECTED_PORTFOLIO_RISK",
         "REJECTED_NO_LEVERAGE_CASH",
+        "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+        "REJECTED_EXECUTION_RR",
+        "REJECTED_UNSUPPORTED_DIRECTION",
     }
     for signal_id, trade in state["trades"].items():
         if not isinstance(signal_id, str) or not signal_id.strip():
@@ -101,6 +126,18 @@ def _validate_state(state: dict) -> None:
             raise ValueError(f"{signal_id} paper trade record is invalid")
         if trade.get("status") not in allowed_statuses:
             raise ValueError(f"{signal_id} paper trade status is invalid")
+        if trade.get("bars_held") is not None:
+            bars_held = _positive_integer(
+                trade["bars_held"], f"{signal_id}.bars_held"
+            )
+        else:
+            bars_held = None
+        if trade.get("max_hold_bars") is not None:
+            max_hold_bars = _positive_integer(
+                trade["max_hold_bars"], f"{signal_id}.max_hold_bars"
+            )
+            if bars_held is None or bars_held > max_hold_bars:
+                raise ValueError(f"{signal_id} paper holding-bar counter is invalid")
 
     for signal_id, processed_at in state["processed_bars"].items():
         if not isinstance(signal_id, str) or not signal_id.strip():
@@ -626,10 +663,14 @@ def process_signal_bar(
 ) -> dict:
     """Advance one signal by one *new completed* bar; mutate and return state.
 
-    Same-bar entry/stop ambiguity is resolved against the strategy: if both
-    entry and stop are touched, no fill is assumed (stop-first path). For an
-    already-open trade, if stop and target are both touched, stop wins. Stop
-    gaps fill at the bar open; favorable target gaps fill at the bar open.
+    A LONG entry is triggered when the completed bar reaches the entry
+    reference and fills at max(reference, open); this is intentionally more
+    conservative than a next-open fill when the bar opens below reference.
+    If that bar opens below entry and later touches both entry and stop, OHLC
+    cannot establish their order, so no fill is assumed. If it opens at/above
+    entry, the fill is established at the open and same-bar stop/target touches
+    are processed with stop priority. Stop gaps fill at the bar open; favorable
+    target gaps fill at the bar open.
     """
     _validate_state(state)
     if not isinstance(signal, dict) or not signal.get("signal_id"):
@@ -647,6 +688,17 @@ def process_signal_bar(
                  "timeframe": signal.get("timeframe"), "status": "WAITING"}
         state["trades"][signal_id] = trade
 
+    direction = str(signal.get("direction", "LONG")).upper()
+    if direction != "LONG":
+        if trade["status"] == "OPEN":
+            raise ValueError("PAPER simulator supports LONG positions only")
+        if trade["status"] == "WAITING":
+            trade.update({
+                "status": "REJECTED_UNSUPPORTED_DIRECTION",
+                "completed_at": timestamp.isoformat(),
+                "rejection_reason": "PAPER simulator supports LONG positions only",
+            })
+
     trade.setdefault("signal_evidence", {
         field: signal.get(field)
         for field in (
@@ -662,6 +714,7 @@ def process_signal_bar(
             "currency",
             "score",
             "provisional_risk_pct",
+            "max_hold_bars",
         )
     })
 
@@ -669,20 +722,32 @@ def process_signal_bar(
         signal_time = _timestamp(signal.get("data_timestamp") or signal.get("generated_at"),
                                   "signal.data_timestamp")
         expiry = _timestamp(signal.get("expires_at"), "signal.expires_at")
+        signal_max_hold_bars = (
+            _positive_integer(signal["max_hold_bars"], "signal.max_hold_bars")
+            if signal.get("max_hold_bars") is not None else None
+        )
         if timestamp > signal_time and trade["status"] == "WAITING":
             entry, stop, target = _levels(signal)
-            if timestamp <= expiry and signal.get("status", "PENDING") == "PENDING":
+            if timestamp < expiry and signal.get("status", "PENDING") == "PENDING":
                 entry_touched = high >= entry
                 stop_touched = low <= stop
                 target_touched = high >= target
                 # Ambiguous path: assume stop happened before entry; do not
                 # manufacture a fill from an OHLC candle with unknown ordering.
-                if entry_touched and stop_touched:
+                if opening <= stop:
+                    # A gap through the stop invalidates the setup before
+                    # any entry can be assumed.
+                    trade.update({
+                        "status": "NO_FILL_STOP_TOUCHED",
+                        "completed_at": timestamp.isoformat(),
+                    })
+                elif entry_touched and stop_touched and opening < entry:
+                    # The bar opened below entry: OHLC cannot establish
+                    # whether entry or stop was touched first.
                     trade.update({"status": "NO_FILL_AMBIGUOUS_ENTRY_STOP",
                                   "completed_at": timestamp.isoformat()})
-                elif stop_touched:
-                    # A stop touch before entry invalidates the setup; never
-                    # allow a later candle to fill the stale entry.
+                elif stop_touched and opening < entry:
+                    # Stop was touched before the reference entry.
                     trade.update({"status": "NO_FILL_STOP_TOUCHED",
                                   "completed_at": timestamp.isoformat()})
                 elif opening >= target:
@@ -698,7 +763,47 @@ def process_signal_bar(
                     })
                 elif entry_touched:
                     fill = max(entry, opening)
+                    planned_risk = entry - stop
+                    actual_risk = fill - stop
+                    minimum_remaining = _number(
+                        signal.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
+                        "signal.minimum_remaining_risk_fraction",
+                    )
+                    minimum_rr = _number(
+                        signal.get("minimum_risk_reward", MIN_EXECUTION_RR),
+                        "signal.minimum_risk_reward",
+                    )
+                    if minimum_remaining > 1.0:
+                        raise ValueError(
+                            "signal.minimum_remaining_risk_fraction must be at most 1"
+                        )
+                    remaining_risk_fraction = (
+                        actual_risk / planned_risk if planned_risk > 0 else 0.0
+                    )
+                    actual_execution_rr = (
+                        (target - fill) / actual_risk if actual_risk > 0 else 0.0
+                    )
                     if (
+                        actual_risk <= 0
+                        or remaining_risk_fraction < minimum_remaining
+                    ):
+                        trade.update({
+                            "status": "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+                            "proposed_entry_price": fill,
+                            "remaining_risk_fraction": remaining_risk_fraction,
+                            "actual_execution_rr": actual_execution_rr,
+                            "completed_at": timestamp.isoformat(),
+                        })
+                    elif actual_execution_rr < (minimum_rr - EXECUTION_RR_TOLERANCE):
+                        trade.update({
+                            "status": "REJECTED_EXECUTION_RR",
+                            "proposed_entry_price": fill,
+                            "remaining_risk_fraction": remaining_risk_fraction,
+                            "actual_execution_rr": actual_execution_rr,
+                            "minimum_execution_rr": minimum_rr,
+                            "completed_at": timestamp.isoformat(),
+                        })
+                    elif (
                         isinstance(risk_fraction, bool)
                         or not math.isfinite(float(risk_fraction))
                         or float(risk_fraction) <= 0
@@ -860,6 +965,11 @@ def process_signal_bar(
                                         if cost_sizing else 1.0
                                     ),
                                     "risk_fraction": risk_fraction,
+                                    "bars_held": 1,
+                                    "max_hold_bars": signal_max_hold_bars,
+                                    "remaining_risk_fraction": remaining_risk_fraction,
+                                    "actual_execution_rr": actual_execution_rr,
+                                    "minimum_execution_rr": minimum_rr,
                                     "risk_capital_base_usd": capital_base,
                                     "costs_usd": None, "net_pnl_usd": None,
                                     "cost_mode": (
@@ -880,21 +990,56 @@ def process_signal_bar(
                                         + cash_reserved
                                     )
                                 _refresh_costs_status(state)
-                                # If target is touched after entry and stop is not,
-                                # the same candle can close at the target.
-                                if target_touched:
+                                # The open can establish entry before later
+                                # intrabar touches. Stop wins if both levels are hit.
+                                if stop_touched:
+                                    _finish_trade(
+                                        state, trade, stop, timestamp.isoformat(), "STOP",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+                                elif target_touched:
                                     _finish_trade(
                                         state, trade, target, timestamp.isoformat(), "TARGET",
                                         economic_registry=economic_registry,
                                         exit_bar=bar_evidence,
                                     )
-            elif timestamp > expiry or signal.get("status") != "PENDING":
+                                elif (
+                                    signal.get("timeframe") == "15m"
+                                    and is_last_intraday_session_bar(
+                                        signal.get("asset"), timestamp.isoformat()
+                                    )
+                                ):
+                                    _finish_trade(
+                                        state, trade, close, timestamp.isoformat(),
+                                        "SESSION_CLOSE",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+                                elif signal_max_hold_bars == 1:
+                                    _finish_trade(
+                                        state, trade, close, timestamp.isoformat(),
+                                        "MAX_HOLD",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+            elif timestamp >= expiry or signal.get("status") != "PENDING":
                 trade.update({"status": "NOT_FILLED_EXPIRED_OR_INVALID",
                               "completed_at": timestamp.isoformat()})
 
         elif trade["status"] == "OPEN" and timestamp > _timestamp(
             trade["entry_timestamp"], "entry_timestamp"
         ):
+            max_hold_bars = (
+                _positive_integer(trade["max_hold_bars"], "trade.max_hold_bars")
+                if trade.get("max_hold_bars") is not None else None
+            )
+            bars_held = None
+            if max_hold_bars is not None:
+                bars_held = _positive_integer(
+                    trade.get("bars_held", 1), "trade.bars_held"
+                ) + 1
+                trade["bars_held"] = bars_held
             stop = float(trade["stop"])
             target = float(trade["target"])
             stop_hit = low <= stop
@@ -907,7 +1052,26 @@ def process_signal_bar(
                 # A favorable gap is filled at the opening price.
                 exit_price = max(opening, target) if opening >= target else target
                 _finish_trade(state, trade, exit_price, timestamp.isoformat(), "TARGET", economic_registry=economic_registry, exit_bar=bar_evidence)
-            else:
+            elif (
+                signal.get("timeframe") == "15m"
+                and is_last_intraday_session_bar(
+                    signal.get("asset"), timestamp.isoformat()
+                )
+            ):
+                # Match the backtest: stock/ETF intraday positions do not
+                # carry overnight risk. Stop/target touches above take priority.
+                _finish_trade(
+                    state, trade, close, timestamp.isoformat(), "SESSION_CLOSE",
+                    economic_registry=economic_registry,
+                    exit_bar=bar_evidence,
+                )
+            elif max_hold_bars is not None and bars_held >= max_hold_bars:
+                _finish_trade(
+                    state, trade, close, timestamp.isoformat(), "MAX_HOLD",
+                    economic_registry=economic_registry,
+                    exit_bar=bar_evidence,
+                )
+            elif max_hold_bars is None:
                 monitoring_expiry = signal.get("monitoring_expires_at")
                 if monitoring_expiry and timestamp >= _timestamp(
                     monitoring_expiry, "signal.monitoring_expires_at"

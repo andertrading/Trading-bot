@@ -735,6 +735,44 @@ class TestBacktestV3(unittest.TestCase):
         self.assertIsNone(metrics["verified_cost_adjusted_total_R"])
         self.assertEqual(metrics["trades_with_verified_costs"], 0)
 
+    def test_metrics_exclude_invalid_trades_from_all_cost_adjusted_totals(self):
+        trades = [
+            {
+                "result_R": 1.0,
+                "duration_bars": 2,
+                "result_R_after_known_fees": 0.8,
+                "costs_complete": True,
+                "verified_result_R": 0.7,
+            },
+            {
+                # This row must not leak into fee metrics because its gross
+                # result is invalid, even though its cost fields look valid.
+                "result_R": float("nan"),
+                "duration_bars": 2,
+                "result_R_after_known_fees": 99.0,
+                "costs_complete": True,
+                "verified_result_R": 88.0,
+            },
+            {
+                "result_R": -1.0,
+                "duration_bars": 0,
+                "result_R_after_known_fees": -77.0,
+                "costs_complete": False,
+            },
+        ]
+
+        metrics = backtest_v3.calculate_metrics(trades)
+
+        self.assertEqual(metrics["trades"], 1)
+        self.assertAlmostEqual(metrics["total_R"], 1.0)
+        self.assertAlmostEqual(metrics["known_fee_adjusted_total_R"], 0.8)
+        self.assertAlmostEqual(metrics["known_fee_adjusted_average_R"], 0.8)
+        self.assertAlmostEqual(metrics["verified_cost_adjusted_total_R"], 0.7)
+        self.assertAlmostEqual(metrics["verified_cost_adjusted_average_R"], 0.7)
+        self.assertEqual(metrics["trades_with_verified_costs"], 1)
+        self.assertEqual(metrics["trades_with_complete_costs"], 1)
+        self.assertEqual(metrics["trades_with_unpriced_costs"], 0)
+
     def test_run_backtest_rejects_invalid_history_before_indicators(self):
         data = self.make_execution_data()
         data.iloc[6, data.columns.get_loc("High")] = 1.0

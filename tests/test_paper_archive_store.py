@@ -248,6 +248,102 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         stage_mock.assert_not_called()
 
 
+    def test_plan_next_archive_segment_is_offline_and_reports_exact_request_sizes(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "token"
+        )
+        source_raw = store._canonical_json(finalization_source())
+        with patch("paper_archive_store.requests.get") as get, patch(
+            "paper_archive_store.requests.post"
+        ) as post:
+            plan = store.plan_next_archive_segment(
+                source_raw, "paper_forward"
+            )
+        get.assert_not_called()
+        post.assert_not_called()
+        self.assertEqual(plan["record_count"], 1)
+        self.assertEqual(plan["remaining_record_count"], 0)
+        self.assertGreater(plan["largest_stage_write_request_bytes"], 0)
+        self.assertGreater(plan["finalization_request_bytes"], 0)
+        self.assertEqual(
+            plan["largest_request_bytes"],
+            max(
+                plan["largest_stage_write_request_bytes"],
+                plan["finalization_request_bytes"],
+            ),
+        )
+        self.assertLessEqual(
+            plan["largest_request_bytes"], plan["max_request_bytes"]
+        )
+
+    def test_plan_next_archive_segment_splits_prefix_and_reloads_parent_chain(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "token"
+        )
+        source = finalization_source()
+        second = closed_trade("signal-2")
+        second.update({
+            "exit_fill_price": 95.0,
+            "gross_pnl_usd": -0.5,
+            "result_r": -0.2,
+            "exit_reason": "STOP",
+        })
+        source["paper_forward"]["trades"]["signal-2"] = second
+        source["paper_forward"]["equity_usd"] = 1000.5
+        source["paper_forward"]["peak_equity_usd"] = 1001.0
+        source["paper_forward"]["realized_gross_pnl_usd"] = 0.5
+        source_raw = store._canonical_json(source)
+
+        original_estimate = store.estimate_bundle
+
+        def force_one_record_per_segment(bundle):
+            estimate = original_estimate(bundle)
+            if len(bundle["records"]) > 1:
+                estimate["within_stage_write_request_limit"] = False
+            return estimate
+
+        store.estimate_bundle = force_one_record_per_segment
+        with patch("paper_archive_store.requests.get") as get, patch(
+            "paper_archive_store.requests.post"
+        ) as post:
+            first_plan = store.plan_next_archive_segment(
+                source_raw, "paper_forward"
+            )
+            first_prepared = store._prepare_finalize_request(
+                first_plan["bundle"], source_raw, "paper_forward"
+            )
+            second_plan = store.plan_next_archive_segment(
+                first_prepared["compacted_state_raw"], "paper_forward"
+            )
+        get.assert_not_called()
+        post.assert_not_called()
+        self.assertEqual(first_plan["record_count"], 1)
+        self.assertEqual(first_plan["remaining_record_count"], 1)
+        self.assertEqual(second_plan["record_count"], 1)
+        self.assertEqual(second_plan["remaining_record_count"], 0)
+        self.assertEqual(
+            second_plan["bundle"]["manifest"]["parent_manifest_id"],
+            first_plan["bundle"]["manifest"]["manifest_id"],
+        )
+        self.assertEqual(
+            second_plan["bundle"]["manifest"]["parent_record_count"], 1
+        )
+
+    def test_plan_next_archive_segment_fails_closed_when_one_record_cannot_fit(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "token", max_request_bytes=1
+        )
+        source_raw = store._canonical_json(finalization_source())
+        with patch("paper_archive_store.requests.get") as get, patch(
+            "paper_archive_store.requests.post"
+        ) as post:
+            with self.assertRaisesRegex(ValueError, "even one archive record"):
+                store.plan_next_archive_segment(
+                    source_raw, "paper_forward"
+                )
+        get.assert_not_called()
+        post.assert_not_called()
+
     def test_estimate_bundle_reports_bytes_and_command_budget_without_network(self):
         bundle = archive_bundle(2)
         store = UpstashPaperArchiveStore(
@@ -681,6 +777,97 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         )
         self.assertTrue(
             updated["paper_forward"]["trades"]["signal-2"]["archived"]
+        )
+
+    def test_lost_finalize_retry_then_next_segment_preserves_paper_metrics(self):
+        from paper_forward import paper_summary
+
+        source = finalization_source()
+        first_source_raw = json.dumps(
+            source, sort_keys=True, separators=(",", ":")
+        )
+        first_expected_summary = paper_summary(source["paper_forward"])
+        first_bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        remote = {"tradingbot:signals:v1": first_source_raw}
+        fake_get, fake_post, state = fake_finalization_backend(
+            remote, lose_response_once=True
+        )
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            with self.assertRaisesRegex(RuntimeError, "lost response"):
+                store.finalize_bundle(
+                    first_bundle, first_source_raw, "paper_forward"
+                )
+
+            # The first atomic commit succeeded despite the lost response.
+            retry_receipt = store.finalize_bundle(
+                first_bundle, first_source_raw, "paper_forward"
+            )
+            first_payload = json.loads(remote["tradingbot:signals:v1"])
+            self.assertEqual(
+                paper_summary(first_payload["paper_forward"]),
+                first_expected_summary,
+            )
+
+            # Simulate the next scheduler update adding one more closed trade.
+            second_paper = copy.deepcopy(first_payload["paper_forward"])
+            second_trade = closed_trade("signal-2")
+            second_trade.update({
+                "asset": "ETH",
+                "timeframe": "1d",
+                "entry_fill_price": 200.0,
+                "exit_fill_price": 190.0,
+                "gross_pnl_usd": -1.0,
+                "result_r": -0.4,
+                "exit_reason": "STOP",
+            })
+            second_paper["trades"]["signal-2"] = second_trade
+            second_paper["realized_gross_pnl_usd"] = 0.0
+            second_paper["equity_usd"] = 1000.0
+            second_paper["peak_equity_usd"] = 1001.0
+            expected_final_summary = paper_summary(second_paper)
+
+            second_source = copy.deepcopy(first_payload)
+            second_source["paper_forward"] = second_paper
+            second_source_raw = store._canonical_json(second_source)
+            remote["tradingbot:signals:v1"] = second_source_raw
+
+            # Re-plan against the exact post-commit source snapshot.
+            plan = store.plan_next_archive_segment(
+                second_source_raw, "paper_forward"
+            )
+            self.assertEqual(plan["record_count"], 1)
+            self.assertEqual(
+                plan["bundle"]["manifest"]["parent_manifest_id"],
+                first_bundle["manifest"]["manifest_id"],
+            )
+            second_receipt = store.finalize_bundle(
+                plan["bundle"], second_source_raw, "paper_forward"
+            )
+
+            final_payload = json.loads(remote["tradingbot:signals:v1"])
+            audit = store.verify_paper_state_archive(
+                "paper_forward", final_payload["paper_forward"]
+            )
+
+        self.assertEqual(retry_receipt["status"], "ALREADY_COMMITTED")
+        self.assertEqual(second_receipt["status"], "COMMITTED")
+        self.assertEqual(state["finalize_calls"], 3)
+        self.assertEqual(
+            paper_summary(final_payload["paper_forward"]),
+            expected_final_summary,
+        )
+        self.assertEqual(audit["segment_count"], 2)
+        self.assertEqual(audit["record_count"], 2)
+        self.assertEqual(
+            final_payload["paper_forward"]["archive_record_count"], 2
         )
 
     def test_finalize_rejects_stale_source_without_compacting_it(self):

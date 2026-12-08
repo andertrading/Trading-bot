@@ -19,6 +19,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from config import (
+    EXECUTION_RR_TOLERANCE,
+    MAX_HOLD_BARS_BY_TIMEFRAME,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
+)
+
 
 SCHEMA_VERSION = 1
 TERMINAL_STATUSES = {"EXPIRED", "INVALIDATED", "TARGET_REACHED"}
@@ -52,6 +59,18 @@ def _policy_number(value: Any, field: str, *, maximum: float | None = None) -> f
     if maximum is not None and number > maximum:
         raise ValueError(f"{field} must be in (0, {maximum}]")
     return number
+
+
+def _positive_integer(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a positive integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a positive integer") from exc
+    if not math.isfinite(number) or number < 1 or not number.is_integer():
+        raise ValueError(f"{field} must be a positive integer")
+    return int(number)
 
 
 def make_signal_id(asset: str, timeframe: str, candle_timestamp: str,
@@ -118,13 +137,20 @@ def build_signal_record(result: dict, generated_at: datetime | str,
     risk_pct = abs(entry - stop) / entry * 100
     reward_pct = abs(target - entry) / entry * 100
     minimum_rr = _policy_number(
-        result.get("minimum_risk_reward", 2.0), "minimum_risk_reward"
+        result.get("minimum_risk_reward", MIN_EXECUTION_RR), "minimum_risk_reward"
     )
     minimum_remaining = _policy_number(
-        result.get("minimum_remaining_risk_fraction", 0.5),
+        result.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
+    timeframe = str(result.get("timeframe", ""))
+    if timeframe not in MAX_HOLD_BARS_BY_TIMEFRAME:
+        raise ValueError("signal timeframe is unsupported for PAPER holding policy")
+    raw_max_hold_bars = result.get("max_hold_bars")
+    if raw_max_hold_bars is None:
+        raw_max_hold_bars = MAX_HOLD_BARS_BY_TIMEFRAME[timeframe]
+    max_hold_bars = _positive_integer(raw_max_hold_bars, "max_hold_bars")
 
     signal_bar_fields = {
         "open": result.get("last_open"),
@@ -174,6 +200,7 @@ def build_signal_record(result: dict, generated_at: datetime | str,
             )
         ).isoformat(),
         "validity_minutes": effective_validity_minutes,
+        "max_hold_bars": max_hold_bars,
         "minimum_risk_reward": minimum_rr,
         "minimum_remaining_risk_fraction": minimum_remaining,
         "data_timestamp": _as_utc(candle_timestamp).isoformat(),
@@ -224,10 +251,10 @@ def _entry_zone_is_valid(signal: dict, price: float) -> bool:
     stop = _positive_number(signal.get("stop"), "stop")
     target = _positive_number(signal.get("target"), "target")
     minimum_rr = _policy_number(
-        signal.get("minimum_risk_reward", 2.0), "minimum_risk_reward"
+        signal.get("minimum_risk_reward", MIN_EXECUTION_RR), "minimum_risk_reward"
     )
     minimum_remaining = _policy_number(
-        signal.get("minimum_remaining_risk_fraction", 0.5),
+        signal.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
@@ -251,7 +278,7 @@ def _entry_zone_is_valid(signal: dict, price: float) -> bool:
 
     return (
         remaining_fraction + 1e-9 >= minimum_remaining
-        and current_rr + 1e-6 >= minimum_rr
+        and current_rr + EXECUTION_RR_TOLERANCE >= minimum_rr
     )
 
 
@@ -263,15 +290,71 @@ def advance_signal(
     latest_high: float | None = None,
     latest_low: float | None = None,
     latest_data_timestamp: datetime | str | None = None,
+    completed_bars: list[dict] | None = None,
 ) -> tuple[dict, str | None]:
     """
     Advance entry validity and market-level monitoring independently.
 
     An expired/invalidated entry remains monitored for stop/target touches,
-    because the bot cannot know whether the user entered manually.
+    because the bot cannot know whether the user entered manually. When a
+    provider returns several newly completed bars after a delay, replay them
+    chronologically so intermediate stop/target touches are not lost.
     """
     if not isinstance(signal, dict):
         return {}, None
+
+    if completed_bars is not None:
+        if not isinstance(completed_bars, list):
+            raise ValueError("completed_bars must be a list")
+        scan_time = _as_utc(now)
+        replay_cursor_values = [
+            signal.get("data_timestamp"),
+            signal.get("last_market_data_timestamp"),
+        ]
+        replay_cursor_values = [value for value in replay_cursor_values if value]
+        replay_cursor = (
+            max(_as_utc(value) for value in replay_cursor_values)
+            if replay_cursor_values else None
+        )
+        ordered_bars = []
+        for bar in completed_bars:
+            if not isinstance(bar, dict):
+                raise ValueError("completed market bar must be a dictionary")
+            bar_time = _as_utc(bar.get("timestamp"))
+            # Never process a bar whose timestamp is ahead of the scan clock.
+            if bar_time > scan_time:
+                continue
+            if replay_cursor is not None and bar_time <= replay_cursor:
+                continue
+            ordered_bars.append((bar_time, bar))
+        ordered_bars.sort(key=lambda item: item[0])
+        replayed = dict(signal)
+        for index, (bar_time, bar) in enumerate(ordered_bars):
+            is_latest_bar = index == len(ordered_bars) - 1
+            replayed, replay_event = advance_signal(
+                replayed,
+                scan_time if is_latest_bar else bar_time,
+                latest_price=bar.get("close"),
+                conditions_valid=(
+                    conditions_valid if is_latest_bar else True
+                ),
+                latest_high=bar.get("high"),
+                latest_low=bar.get("low"),
+                latest_data_timestamp=bar_time,
+            )
+            # Preserve event order across scheduler runs. Once an event is
+            # emitted, persist its cursor and let the next run replay later bars.
+            if replay_event:
+                return replayed, replay_event
+        return advance_signal(
+            replayed,
+            scan_time,
+            latest_price=latest_price,
+            conditions_valid=conditions_valid,
+            latest_high=latest_high,
+            latest_low=latest_low,
+            latest_data_timestamp=latest_data_timestamp,
+        )
 
     updated = dict(signal)
     current = _as_utc(now)

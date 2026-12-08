@@ -154,6 +154,9 @@ class SignalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(signal["minimum_risk_reward"], 2.0)
         self.assertEqual(signal["minimum_remaining_risk_fraction"], 0.5)
+        self.assertEqual(signal["max_hold_bars"], 32)
+        daily_signal = build_signal_record(candidate(timeframe="1d"), NOW, 30)
+        self.assertEqual(daily_signal["max_hold_bars"], 60)
         self.assertEqual(signal["expires_at"], (NOW + timedelta(minutes=30)).isoformat())
         self.assertEqual(signal["potential_risk_pct"], 1.0)
         self.assertEqual(signal["potential_reward_pct"], 2.0)
@@ -171,6 +174,16 @@ class SignalLifecycleTests(unittest.TestCase):
             with self.subTest(validity=validity):
                 with self.assertRaises(ValueError):
                     build_signal_record(candidate(), NOW, validity)
+
+    def test_build_signal_rejects_invalid_max_hold_bars(self):
+        for value in (0, -1, 1.5, True, "many"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "max_hold_bars"):
+                    build_signal_record(
+                        candidate(max_hold_bars=value), NOW, 30
+                    )
+        with self.assertRaisesRegex(ValueError, "timeframe is unsupported"):
+            build_signal_record(candidate(timeframe="5m"), NOW, 30)
 
     def test_build_signal_requires_exactly_one_expiry_policy(self):
         with self.assertRaises(ValueError):
@@ -263,6 +276,74 @@ class SignalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
         self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
+
+    def test_replay_skips_bars_at_or_behind_persisted_cursor(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        signal["expires_at"] = (NOW + timedelta(hours=1)).isoformat()
+        signal["last_market_data_timestamp"] = "2026-11-21T12:15:00+00:00"
+        bars = [
+            {
+                "timestamp": "2026-11-21T12:00:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 177.0, "close": 179.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:30:00+00:00",
+                "open": 180.0, "high": 180.5, "low": 179.5, "close": 180.0,
+            },
+        ]
+
+        updated, event = advance_signal(
+            signal,
+            NOW + timedelta(minutes=45),
+            latest_price=180.0,
+            latest_high=180.5,
+            latest_low=179.5,
+            latest_data_timestamp=bars[-1]["timestamp"],
+            completed_bars=bars,
+        )
+
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ACTIVE")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            "2026-11-21T12:30:00+00:00",
+        )
+
+
+    def test_replays_intermediate_completed_bars_after_provider_delay(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        bars = [
+            {
+                "timestamp": "2026-11-21T12:00:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 179.0, "close": 180.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:15:00+00:00",
+                "open": 180.0, "high": 180.5, "low": 177.5, "close": 179.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:30:00+00:00",
+                "open": 179.0, "high": 180.0, "low": 179.0, "close": 179.5,
+            },
+        ]
+
+        updated, event = advance_signal(
+            signal,
+            NOW + timedelta(minutes=45),
+            latest_price=179.5,
+            latest_high=180.0,
+            latest_low=179.0,
+            latest_data_timestamp=bars[-1]["timestamp"],
+            completed_bars=bars,
+        )
+
+        self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
+        self.assertEqual(updated["status"], "INVALIDATED")
+        self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            "2026-11-21T12:15:00+00:00",
+        )
 
     def test_out_of_order_candle_cannot_invalidate_signal(self):
         signal = build_signal_record(candidate(), NOW, 30)

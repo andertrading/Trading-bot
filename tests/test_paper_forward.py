@@ -41,6 +41,147 @@ class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
 
+    def test_paper_simulator_rejects_short_signals_until_supported(self):
+        item = signal("short-not-supported")
+        item["direction"] = "SHORT"
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 100, 101, 99.5, 100),
+        )
+
+        trade = self.state["trades"]["short-not-supported"]
+        self.assertEqual(trade["status"], "REJECTED_UNSUPPORTED_DIRECTION")
+        self.assertNotIn("entry_fill_price", trade)
+
+
+    def test_paper_state_rejects_invalid_persisted_holding_counters(self):
+        invalid_trades = [
+            {"status": "OPEN", "max_hold_bars": 10, "bars_held": 11},
+            {"status": "OPEN", "max_hold_bars": 10, "bars_held": 0},
+            {"status": "OPEN", "max_hold_bars": True, "bars_held": 1},
+        ]
+        for trade in invalid_trades:
+            with self.subTest(trade=trade):
+                state = new_paper_state()
+                state["trades"]["invalid-counter"] = trade
+                with self.assertRaisesRegex(ValueError, "holding-bar counter|positive integer"):
+                    paper_summary(state)
+
+
+    def test_paper_trade_exits_after_configured_max_hold_bars(self):
+        item = signal("max-hold-two-bars")
+        item["max_hold_bars"] = 2
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 100, 101, 99.5, 100.5),
+        )
+        self.assertEqual(
+            self.state["trades"]["max-hold-two-bars"]["status"], "OPEN"
+        )
+        self.assertEqual(
+            self.state["trades"]["max-hold-two-bars"]["bars_held"], 1
+        )
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:30:00+00:00", 100.5, 101, 100, 100.8),
+        )
+
+        trade = self.state["trades"]["max-hold-two-bars"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "MAX_HOLD")
+        self.assertEqual(trade["bars_held"], 2)
+        self.assertAlmostEqual(trade["exit_fill_price"], 100.8)
+
+
+    def test_paper_entry_rejects_actual_execution_rr_below_strategy_minimum(self):
+        item = signal("gap-rejected-rr")
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 100.5, 101.0, 100.2, 100.8),
+        )
+
+        trade = self.state["trades"]["gap-rejected-rr"]
+        self.assertEqual(trade["status"], "REJECTED_EXECUTION_RR")
+        self.assertAlmostEqual(trade["proposed_entry_price"], 100.5)
+        self.assertLess(trade["actual_execution_rr"], 2.0)
+        self.assertNotIn("entry_fill_price", trade)
+        self.assertAlmostEqual(self.state["equity_usd"], 1000.0)
+        self.assertAlmostEqual(self.state["open_risk_usd"], 0.0)
+
+    def test_paper_entry_accepts_gap_when_actual_execution_rr_still_meets_minimum(self):
+        item = signal("gap-accepted-rr")
+        item["target"] = 115.0
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 101.0, 101.5, 100.5, 101.2),
+        )
+
+        trade = self.state["trades"]["gap-accepted-rr"]
+        self.assertEqual(trade["status"], "OPEN")
+        self.assertAlmostEqual(trade["entry_fill_price"], 101.0)
+        self.assertGreaterEqual(trade["actual_execution_rr"], 2.0)
+
+    def test_intraday_entry_on_final_session_bar_exits_at_that_bar_close(self):
+        item = signal("last-session-bar-entry")
+        item.update({
+            "asset": "AAPL",
+            "data_timestamp": "2026-12-04T20:30:00+00:00",
+            "generated_at": "2026-12-04T20:30:00+00:00",
+            "expires_at": "2026-12-04T21:30:00+00:00",
+            "monitoring_expires_at": "2026-12-05T04:30:00+00:00",
+        })
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-12-04T20:45:00+00:00", 100, 100.5, 99.5, 100.5),
+        )
+
+        trade = self.state["trades"]["last-session-bar-entry"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "SESSION_CLOSE")
+        self.assertAlmostEqual(trade["entry_fill_price"], 100.0)
+        self.assertAlmostEqual(trade["exit_fill_price"], 100.5)
+
+
+    def test_equity_intraday_paper_trade_closes_at_session_close(self):
+        item = signal("equity-session-close")
+        item.update({
+            "asset": "AAPL",
+            "data_timestamp": "2026-12-04T20:15:00+00:00",
+            "generated_at": "2026-12-04T20:15:00+00:00",
+            "expires_at": "2026-12-04T21:15:00+00:00",
+            "monitoring_expires_at": "2026-12-05T04:15:00+00:00",
+        })
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-12-04T20:30:00+00:00", 100, 100.5, 99.5, 100),
+        )
+        self.assertEqual(
+            self.state["trades"]["equity-session-close"]["status"], "OPEN"
+        )
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-12-04T20:45:00+00:00", 100, 101, 99.5, 100.5),
+        )
+
+        trade = self.state["trades"]["equity-session-close"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "SESSION_CLOSE")
+        self.assertAlmostEqual(trade["exit_fill_price"], 100.5)
+
+
     def test_equity_drawdown_ignores_forged_equity_history_cache(self):
         state = new_paper_state()
         state["trades"] = {
@@ -320,6 +461,24 @@ class PaperForwardTests(unittest.TestCase):
             trade["exit_bar"]["data_provider"], "synthetic-provider"
         )
 
+    def test_open_above_entry_then_stop_and_target_touch_closes_at_stop(self):
+        item = signal("open-gap-same-bar")
+        item["target"] = 120.0
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-11-22T10:15:00+00:00", 101, 121, 94, 100),
+        )
+
+        trade = self.state["trades"]["open-gap-same-bar"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "STOP")
+        self.assertAlmostEqual(trade["entry_fill_price"], 101.0)
+        self.assertAlmostEqual(trade["exit_fill_price"], 95.0)
+        self.assertAlmostEqual(trade["result_r"], -1.0)
+
+
     def test_same_bar_entry_and_stop_is_conservatively_not_filled(self):
         process_signal_bar(self.state, signal(), bar(
             "2026-11-22T10:15:00+00:00", 99, 101, 94, 99
@@ -593,6 +752,21 @@ class PaperForwardTests(unittest.TestCase):
                 bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100),
                 risk_fraction=0.011,
             )
+
+    def test_signal_cannot_open_on_exact_expiry_bar(self):
+        expiring = signal("exact-expiry")
+        expiring["expires_at"] = "2026-11-22T10:15:00+00:00"
+
+        process_signal_bar(
+            self.state,
+            expiring,
+            bar("2026-11-22T10:15:00+00:00", 99.0, 101.0, 98.0, 100.0),
+        )
+
+        trade = self.state["trades"]["exact-expiry"]
+        self.assertEqual(trade["status"], "NOT_FILLED_EXPIRED_OR_INVALID")
+        self.assertNotIn("entry_fill_price", trade)
+        self.assertEqual(self.state["open_risk_usd"], 0.0)
 
     def test_expired_signal_cannot_open(self):
         expired = signal()

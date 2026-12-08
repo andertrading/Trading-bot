@@ -882,7 +882,10 @@ def build_telegram_messages(scan_result):
         if len(blocker_text) > 600:
             blocker_text = blocker_text[:600] + "..."
 
-        strategy_validated = candidate.get("strategy_validated") is True
+        strategy_validated = (
+            STRATEGY_VALIDATED
+            and candidate.get("strategy_validated") is True
+        )
         if strategy_validated:
             report_title = "📡 <b>SEÑAL TÉCNICA · DECISIÓN MANUAL</b>"
             report_status = (
@@ -1256,6 +1259,9 @@ def apply_validation_gate(result, portfolio_status):
     """
 
     result = result.copy()
+    # The global validation gate is the source of truth; never trust a
+    # caller-supplied per-candidate flag for Telegram's validated/unvalidated label.
+    result["strategy_validated"] = bool(STRATEGY_VALIDATED)
 
     if result.get("action") != "BUY CANDIDATE":
         result["tradable"] = False
@@ -1481,6 +1487,53 @@ def apply_validation_gate(result, portfolio_status):
     return result
 
 
+def _build_paper_bars(dataframe):
+    """Serialize every available completed candle for durable PAPER catch-up.
+
+    The signal and ledger cursors discard already-processed candles. Truncating
+    this list to a fixed recent window can silently skip stop/target events
+    after a long scheduler outage, so keep the provider-validated history.
+    """
+    if dataframe is None or dataframe.empty:
+        return []
+
+    bar_provenance = {
+        "data_provider": dataframe.attrs.get("data_provider", "unknown"),
+        "price_adjustment_policy": dataframe.attrs.get(
+            "price_adjustment_policy", "unknown"
+        ),
+        "price_adjustment_verified": (
+            dataframe.attrs.get("price_adjustment_verified") is True
+        ),
+        "price_adjustment_verification_status": dataframe.attrs.get(
+            "price_adjustment_verification_status", "NOT_RECORDED"
+        ),
+        "price_adjustment_verification_source": dataframe.attrs.get(
+            "price_adjustment_verification_source"
+        ),
+        "price_adjustment_verified_at": dataframe.attrs.get(
+            "price_adjustment_verified_at"
+        ),
+        "currency": dataframe.attrs.get("currency", ACCOUNT_CURRENCY),
+    }
+    bars = []
+    for bar_timestamp, bar_row in dataframe.iterrows():
+        bar_time = pd.Timestamp(bar_timestamp)
+        if bar_time.tzinfo is None:
+            bar_time = bar_time.tz_localize("UTC")
+        else:
+            bar_time = bar_time.tz_convert("UTC")
+        bars.append({
+            "timestamp": bar_time.isoformat(),
+            "open": float(bar_row["Open"]),
+            "high": float(bar_row["High"]),
+            "low": float(bar_row["Low"]),
+            "close": float(bar_row["Close"]),
+            **bar_provenance,
+        })
+    return bars
+
+
 def analyze_asset(asset, timeframe, include_paper_bars=False):
     logger.info(
         "ANALYSIS START | %s | %s",
@@ -1596,41 +1649,7 @@ def analyze_asset(asset, timeframe, include_paper_bars=False):
         result["last_high"] = float(df["High"].iloc[-1])
         result["last_low"] = float(df["Low"].iloc[-1])
         if include_paper_bars:
-            paper_bars = []
-            bar_provenance = {
-                "data_provider": df.attrs.get("data_provider", "unknown"),
-                "price_adjustment_policy": df.attrs.get(
-                    "price_adjustment_policy", "unknown"
-                ),
-                "price_adjustment_verified": (
-                    df.attrs.get("price_adjustment_verified") is True
-                ),
-                "price_adjustment_verification_status": df.attrs.get(
-                    "price_adjustment_verification_status", "NOT_RECORDED"
-                ),
-                "price_adjustment_verification_source": df.attrs.get(
-                    "price_adjustment_verification_source"
-                ),
-                "price_adjustment_verified_at": df.attrs.get(
-                    "price_adjustment_verified_at"
-                ),
-                "currency": df.attrs.get("currency", ACCOUNT_CURRENCY),
-            }
-            for bar_timestamp, bar_row in df.tail(120).iterrows():
-                bar_time = pd.Timestamp(bar_timestamp)
-                if bar_time.tzinfo is None:
-                    bar_time = bar_time.tz_localize("UTC")
-                else:
-                    bar_time = bar_time.tz_convert("UTC")
-                paper_bars.append({
-                    "timestamp": bar_time.isoformat(),
-                    "open": float(bar_row["Open"]),
-                    "high": float(bar_row["High"]),
-                    "low": float(bar_row["Low"]),
-                    "close": float(bar_row["Close"]),
-                    **bar_provenance,
-                })
-            result["paper_bars"] = paper_bars
+            result["paper_bars"] = _build_paper_bars(df)
         result["data_provider"] = df.attrs.get("data_provider", "unknown")
         result["price_adjustment_policy"] = df.attrs.get(
             "price_adjustment_policy", "unknown"
