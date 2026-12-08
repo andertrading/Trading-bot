@@ -12,7 +12,11 @@ import json
 from typing import Any, Iterable
 
 ARCHIVE_SCHEMA_VERSION = 1
-SUPPORTED_LEDGERS = frozenset({"paper_forward", "paper_forward_verified"})
+SUPPORTED_LEDGERS = frozenset({
+    "paper_forward", "paper_forward_verified",
+    "paper_forward_1d", "paper_forward_1d_verified",
+    "paper_forward_15m", "paper_forward_15m_verified",
+})
 
 
 def _canonical_bytes(value: Any) -> bytes:
