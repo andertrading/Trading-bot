@@ -175,6 +175,14 @@ class SignalLifecycleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_signal_record(candidate(), NOW, validity)
 
+    def test_build_signal_rejects_invalid_max_hold_bars(self):
+        for value in (0, -1, 1.5, True, "many"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "max_hold_bars"):
+                    build_signal_record(
+                        candidate(max_hold_bars=value), NOW, 30
+                    )
+
     def test_build_signal_requires_exactly_one_expiry_policy(self):
         with self.assertRaises(ValueError):
             build_signal_record(candidate(), NOW)
