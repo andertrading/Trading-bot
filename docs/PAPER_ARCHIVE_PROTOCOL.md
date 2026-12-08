@@ -105,7 +105,17 @@ an ever-growing full-history manifest.
 Archive records are written individually; do not send the entire history in one REST
 request. Manifest segments and finalization requests must be bounded by encoded byte
 size, not just record count. Leave substantial headroom below Upstash's documented
-10 MB maximum request size for Free and Pay-as-you-go databases. The current Free plan documentation lists 250 MB of data, 500K commands per month,
+10 MB maximum request size for Free and Pay-as-you-go databases.
+
+**Current batching limitation:** `build_reconciled_archive_bundle` currently places all
+newly closed, not-yet-archived trades into one candidate segment; it does not yet split
+a backlog into byte-bounded batches. `finalize_bundle` computes the complete atomic
+finalization request and rejects it before staging if it exceeds the configured
+8,000,000-byte application limit. This is fail-closed and leaves the source ledger
+unchanged, but it does not automatically make progress on an oversized backlog.
+A future orchestrator must commit one bounded segment at a time, then reload the
+updated source state and build the next segment against the newly committed parent.
+It must not reuse a stale source snapshot across multiple segment commits. The current Free plan documentation lists 250 MB of data, 500K commands per month,
 a 10 MB maximum request size and a 100 MB maximum record size. These limits must be
 rechecked before implementation and must never trigger an automatic plan upgrade.
 A single finalized segment uses approximately `2 × record_count + 6` Redis commands
