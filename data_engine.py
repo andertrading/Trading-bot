@@ -2768,6 +2768,7 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     )
     backtest_daily_yahoo_fallback = (
         interval == "1d"
+        and asset not in LONDON_ASSETS
         and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
     )
     provider = (
@@ -2891,6 +2892,7 @@ def download_data(asset, interval="15m"):
 
     backtest_daily_yahoo_fallback = (
         interval == "1d"
+        and asset not in LONDON_ASSETS
         and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
     )
 
