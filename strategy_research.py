@@ -502,10 +502,12 @@ def _net_portfolio_cost_scenarios():
     # USD/USDC quote and applicable fee tier have not been verified.
     hybrid = {
         **common,
+        "venue": "HYBRID_ETORO_BITVAVO_USDC",
         "crypto_rate_by_asset": dict(bitvavo_usdc_rates),
     }
     hybrid_high_stock = {
         **high_stock_fee,
+        "venue": "HYBRID_ETORO_BITVAVO_USDC",
         "crypto_rate_by_asset": dict(bitvavo_usdc_rates),
     }
     return [
