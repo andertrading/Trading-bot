@@ -861,7 +861,7 @@ class TestResearchNetPortfolioIntegration(unittest.TestCase):
         )
         self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 3.0)
         self.assertTrue(result["summary"]["costs_included"])
-        self.assertFalse(result["summary"]["net_performance_validated")
+        self.assertFalse(result["summary"]["net_performance_validated"])
 
 
 if __name__ == "__main__":
