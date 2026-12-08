@@ -16,6 +16,7 @@ from config import (
     INITIAL_CAPITAL_USD,
     ETORO_EXECUTION_TYPES,
     ETORO_MARKET_SPREAD_BPS,
+    EXECUTION_RR_TOLERANCE,
     MAX_HOLD_BARS_BY_TIMEFRAME,
     MIN_EXECUTION_RR,
     MIN_REMAINING_RISK_FRACTION,
@@ -67,7 +68,7 @@ def _parse_daily_lookback_days():
 
 BACKTEST_DAILY_LOOKBACK_DAYS = _parse_daily_lookback_days()
 
-RR_TOLERANCE = 1e-6
+RR_TOLERANCE = EXECUTION_RR_TOLERANCE
 
 # ---------------------------------------------------------
 # REPRODUCIBILIDAD
