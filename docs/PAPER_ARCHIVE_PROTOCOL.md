@@ -80,14 +80,19 @@ an ever-growing full-history manifest.
 Archive records are written individually; do not send the entire history in one REST
 request. Manifest segments and finalization requests must be bounded by encoded byte
 size, not just record count. Leave substantial headroom below Upstash's documented
-10 MB maximum request size for Free and Pay-as-you-go databases. The current Free
-plan documentation lists a 250 MB maximum database size and a 100 MB maximum record
-size; these limits must be rechecked before implementation and must never trigger an
-automatic plan upgrade.
+10 MB maximum request size for Free and Pay-as-you-go databases. The current Free plan documentation lists 250 MB of data, 500K commands per month,
+a 10 MB maximum request size and a 100 MB maximum record size. These limits must be
+rechecked before implementation and must never trigger an automatic plan upgrade.
+A single finalized segment uses approximately `2 × record_count + 6` Redis commands
+for record writes/read-backs, manifest write/read-back, atomic finalization and
+post-commit read-backs; the caller's source snapshot read adds one more. Do not call
+`stage_bundle` separately before `finalize_bundle`, because finalization stages and
+verifies the bundle itself.
 
-Before any production archive is enabled, verify that eviction is disabled for the
-archive database. If storage headroom or durability cannot be established, do not
-compact. Orphaned staged records may consume space; garbage collection is a separate
+Upstash documents eviction as disabled by default; when enabled, it may evict even
+non-TTL keys after exhausting TTL keys. Before any production archive is enabled,
+verify that eviction remains disabled for the archive database. If storage headroom
+or durability cannot be established, do not compact. Orphaned staged records may consume space; garbage collection is a separate
 future operation and must prove that a record is not referenced by any committed
 manifest before deleting it.
 
