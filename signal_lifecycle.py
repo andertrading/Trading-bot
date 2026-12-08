@@ -588,6 +588,53 @@ class UpstashSignalStateStore:
             raise ValueError("Upstash signal state must be stored as a JSON string")
         return raw
 
+
+    def measure_state_write_budget(self) -> dict:
+        """Read-only estimate of the current state's next CAS request size."""
+        raw = self._get_raw()
+        current_value = (
+            raw if raw is not None else json.dumps(
+                {"schema_version": SCHEMA_VERSION, "signals": {}},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+        expected = (
+            self._MISSING_VALUE
+            if raw is None
+            else hashlib.sha1(raw.encode("utf-8")).hexdigest()
+        )
+        command = [
+            "EVAL",
+            self._CAS_SCRIPT,
+            1,
+            self.key,
+            expected,
+            current_value,
+        ]
+        request_bytes = len(
+            json.dumps(
+                command, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        )
+        state_bytes = 0 if raw is None else len(raw.encode("utf-8"))
+        utilization = request_bytes / self.max_request_bytes
+        if request_bytes > self.max_request_bytes:
+            status = "OVER_LIMIT"
+        elif utilization >= 0.8:
+            status = "NEAR_LIMIT"
+        else:
+            status = "OK"
+        return {
+            "status": status,
+            "state_exists": raw is not None,
+            "state_bytes": state_bytes,
+            "estimated_cas_request_bytes": request_bytes,
+            "max_request_bytes": self.max_request_bytes,
+            "request_limit_utilization_pct": round(utilization * 100, 2),
+            "note": "Estimate uses the current stored value; the next mutation may be larger.",
+        }
+
     def _decode_payload(self, raw) -> dict:
         if raw is None:
             return {"schema_version": SCHEMA_VERSION, "signals": {}}

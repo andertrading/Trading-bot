@@ -136,7 +136,7 @@ class UpstashPaperArchiveStore:
             f"{manifest['manifest_id']}"
         )
 
-    def _immutable_command_body(self, key: str, raw_value: str) -> bytes:
+    def _immutable_command_bytes(self, key: str, raw_value: str) -> bytes:
         command = [
             "EVAL",
             self._IMMUTABLE_PUT_SCRIPT,
@@ -144,9 +144,12 @@ class UpstashPaperArchiveStore:
             key,
             raw_value,
         ]
-        body = json.dumps(
+        return json.dumps(
             command, ensure_ascii=False, separators=(",", ":")
         ).encode("utf-8")
+
+    def _immutable_command_body(self, key: str, raw_value: str) -> bytes:
+        body = self._immutable_command_bytes(key, raw_value)
         if len(body) > self.max_request_bytes:
             raise ValueError(
                 "archive write exceeds the configured Upstash request byte limit"
@@ -207,6 +210,53 @@ class UpstashPaperArchiveStore:
             if record["ledger"] != manifest["ledger"]:
                 raise ValueError("archive bundle cannot mix paper ledgers")
         return manifest, records
+
+
+    def estimate_bundle(self, bundle: dict) -> dict:
+        """Estimate archive bytes and Redis command count without network access."""
+        manifest, records = self._verify_bundle(bundle)
+        record_values = [
+            (self._record_key(record), self._canonical_json(record))
+            for record in records
+        ]
+        manifest_value = self._canonical_json(manifest)
+        request_sizes = [
+            len(self._immutable_command_bytes(key, raw_value))
+            for key, raw_value in record_values
+        ]
+        request_sizes.append(
+            len(
+                self._immutable_command_bytes(
+                    self._manifest_key(manifest), manifest_value
+                )
+            )
+        )
+        record_bytes = [
+            len(raw_value.encode("utf-8"))
+            for _, raw_value in record_values
+        ]
+        manifest_bytes = len(manifest_value.encode("utf-8"))
+        record_count = len(records)
+        return {
+            "ledger": manifest["ledger"],
+            "manifest_id": manifest["manifest_id"],
+            "record_count": record_count,
+            "record_data_bytes": sum(record_bytes),
+            "manifest_data_bytes": manifest_bytes,
+            "estimated_archive_data_bytes": sum(record_bytes) + manifest_bytes,
+            "largest_record_bytes": max(record_bytes, default=0),
+            "largest_stage_write_request_bytes": max(request_sizes, default=0),
+            "max_request_bytes": self.max_request_bytes,
+            "within_stage_write_request_limit": (
+                max(request_sizes, default=0) <= self.max_request_bytes
+            ),
+            "finalization_request_size_requires_source_snapshot": True,
+            "estimated_stage_commands": 2 * record_count + 2,
+            "estimated_finalize_commands": 4,
+            "estimated_source_snapshot_commands": 1,
+            "estimated_total_commands": 2 * record_count + 7,
+            "note": "Byte estimate excludes Redis key/index overhead and existing database usage.",
+        }
 
     def stage_bundle(self, bundle: dict) -> dict:
         """Write immutable records, write the manifest last, then read all back.

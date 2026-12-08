@@ -2,9 +2,34 @@
 
 ## Status
 
-This document specifies the next persistence phase. The current implementation only
-builds and verifies archive bundles and creates a compacted state in memory. It does
-**not** write archive records, update Upstash pointers, or compact production state.
+The draft implementation now includes deterministic archive bundles, immutable Upstash
+staging with read-back verification, append-only manifest segments, atomic finalization,
+and read-only archive-chain auditing.
+
+These methods are **not wired into** `Bot.py` or `scheduled_scan.py`; normal scanner
+execution does not invoke archive staging or compaction. No production archive staging,
+archive audit, or ledger compaction has been performed as part of this draft work.
+
+### Operational access boundaries
+
+- `estimate_bundle` is local and performs no network request.
+- `measure_state_write_budget` performs a live read-only GET of the configured signal
+  state key (normally `tradingbot:signals:v1`). Do not invoke it without explicit
+  authorization to read that operational key.
+- `read_source_state_raw` reads the configured source-state key from Upstash. It is
+  also a live operational-state read and requires explicit authorization.
+- `stage_bundle` writes immutable archive records and a manifest to Upstash. It requires
+  explicit authorization for archive writes.
+- `finalize_bundle` stages and verifies the archive, then atomically advances the
+  archive head and replaces the source state with its compacted PAPER_ONLY projection.
+  It is a production-state mutation and must never be invoked without explicit,
+  specific authorization for that compaction.
+- `verify_committed_archive_chain` and `verify_paper_state_archive` perform live
+  read-only archive/source consistency checks; they require authorization for those
+  reads.
+
+A successful isolated connectivity probe authorizes only its temporary diagnostic key
+lifecycle. It does not authorize any of the operations above.
 
 ## Invariants
 
@@ -80,7 +105,17 @@ an ever-growing full-history manifest.
 Archive records are written individually; do not send the entire history in one REST
 request. Manifest segments and finalization requests must be bounded by encoded byte
 size, not just record count. Leave substantial headroom below Upstash's documented
-10 MB maximum request size for Free and Pay-as-you-go databases. The current Free plan documentation lists 250 MB of data, 500K commands per month,
+10 MB maximum request size for Free and Pay-as-you-go databases.
+
+**Current batching limitation:** `build_reconciled_archive_bundle` currently places all
+newly closed, not-yet-archived trades into one candidate segment; it does not yet split
+a backlog into byte-bounded batches. `finalize_bundle` computes the complete atomic
+finalization request and rejects it before staging if it exceeds the configured
+8,000,000-byte application limit. This is fail-closed and leaves the source ledger
+unchanged, but it does not automatically make progress on an oversized backlog.
+A future orchestrator must commit one bounded segment at a time, then reload the
+updated source state and build the next segment against the newly committed parent.
+It must not reuse a stale source snapshot across multiple segment commits. The current Free plan documentation lists 250 MB of data, 500K commands per month,
 a 10 MB maximum request size and a 100 MB maximum record size. These limits must be
 rechecked before implementation and must never trigger an automatic plan upgrade.
 A single finalized segment uses approximately `2 × record_count + 6` Redis commands
@@ -90,11 +125,21 @@ post-commit read-backs; the caller's source snapshot read adds one more. Do not 
 verifies the bundle itself.
 
 Upstash documents eviction as disabled by default; when enabled, it may evict even
-non-TTL keys after exhausting TTL keys. Before any production archive is enabled,
-verify that eviction remains disabled for the archive database. If storage headroom
-or durability cannot be established, do not compact. Orphaned staged records may consume space; garbage collection is a separate
-future operation and must prove that a record is not referenced by any committed
-manifest before deleting it.
+non-TTL keys after exhausting TTL keys. Auto Upgrade is a separate setting that can
+automatically move a database to a higher plan when limits are reached. Before any
+archive operation, manually verify in the Upstash Console that **eviction is disabled
+and Auto Upgrade is disabled** for the exact database. Do not infer either setting
+from the isolated connectivity probe.
+
+The published Free plan currently lists 250 MB of data, 500K commands per month and
+10 GB monthly bandwidth; the documented maximum request size is 10 MB and maximum
+record size is 100 MB. The application uses an 8,000,000-byte request guard to leave
+headroom below the published request ceiling. Recheck the live plan and limits before
+any future activation. If storage headroom, command/bandwidth budget, eviction
+configuration or plan-upgrade settings cannot be established, do not stage or compact.
+Orphaned staged records may consume space; garbage collection is a separate future
+operation and must prove that a record is not referenced by any committed manifest
+before deleting it.
 
 ## Atomicity implementation
 
@@ -121,3 +166,4 @@ calls.
 - [Upstash maximum request size](https://upstash.com/docs/redis/troubleshooting/max_request_size_exceeded)
 - [Upstash Redis pricing and capacity](https://upstash.com/pricing/redis)
 - [Upstash eviction behavior](https://upstash.com/docs/redis/features/eviction)
+- [Upstash Auto Upgrade behavior](https://upstash.com/docs/redis/features/auto-upgrade)

@@ -12,6 +12,7 @@ from paper_archive import (
     build_reconciled_archive_bundle,
 )
 from paper_archive_store import ArchiveFinalizeConflict, UpstashPaperArchiveStore
+from signal_lifecycle import UpstashSignalStateStore
 
 
 class FakeResponse:
@@ -245,6 +246,75 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "finalization exceeds"):
                 store.finalize_bundle(bundle, source_raw, "paper_forward")
         stage_mock.assert_not_called()
+
+
+    def test_estimate_bundle_reports_bytes_and_command_budget_without_network(self):
+        bundle = archive_bundle(2)
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        estimate = store.estimate_bundle(bundle)
+        self.assertEqual(estimate["record_count"], 2)
+        self.assertEqual(estimate["estimated_total_commands"], 11)
+        self.assertEqual(
+            estimate["estimated_archive_data_bytes"],
+            estimate["record_data_bytes"] + estimate["manifest_data_bytes"],
+        )
+        self.assertTrue(estimate["within_stage_write_request_limit"])
+
+        tiny_limit_store = UpstashPaperArchiveStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=1,
+        )
+        tiny_estimate = tiny_limit_store.estimate_bundle(bundle)
+        self.assertFalse(tiny_estimate["within_stage_write_request_limit"])
+
+    def test_signal_state_budget_measurement_is_read_only(self):
+        raw = json.dumps(
+            {"schema_version": 1, "signals": {"x": {"status": "PENDING"}}},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": raw})
+
+        store = UpstashSignalStateStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post"
+        ) as post_mock:
+            report = store.measure_state_write_budget()
+        self.assertEqual(report["status"], "OK")
+        self.assertEqual(report["state_bytes"], len(raw.encode("utf-8")))
+        self.assertGreater(
+            report["estimated_cas_request_bytes"], report["state_bytes"]
+        )
+        post_mock.assert_not_called()
+
+    def test_signal_state_budget_reports_over_limit_without_writing(self):
+        raw = json.dumps(
+            {"schema_version": 1, "signals": {"x": {"status": "PENDING"}}},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": raw})
+
+        store = UpstashSignalStateStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=1,
+        )
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post"
+        ) as post_mock:
+            report = store.measure_state_write_budget()
+        self.assertEqual(report["status"], "OVER_LIMIT")
+        post_mock.assert_not_called()
 
     def test_archive_store_rejects_unsafe_connection_configuration(self):
         invalid_configs = [
