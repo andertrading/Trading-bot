@@ -538,7 +538,7 @@ def _net_portfolio_cost_scenarios():
             (
                 "Hybrid upper stock-fee proxy: eToro real stocks at $2 per "
                 "side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% "
-                "per side and XLM/EUR maker at 0.15% per side. FX, spread, "
+                "per side; XLM is excluded until a USD/USDC quote is verified. USDC/USD is assumed 1:1; depeg, spread, "
                 "slippage, deposit/withdrawal and network costs excluded."
             ),
         ),
@@ -551,7 +551,7 @@ def _net_portfolio_cost_scenarios():
             (
                 "Hybrid commission proxy: eToro real stocks/ETFs at $1 per "
                 "stock side; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% per side "
-                "and XLM/EUR taker at 0.25% per side. FX, market spread, "
+                "and XLM is excluded until a USD/USDC quote is verified. USDC/USD is assumed 1:1; depeg, market spread, "
                 "slippage, deposit/withdrawal and network costs excluded."
             ),
         ),
