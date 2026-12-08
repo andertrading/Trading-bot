@@ -18,8 +18,8 @@ archive audit, or ledger compaction has been performed as part of this draft wor
   authorization to read that operational key.
 - `read_source_state_raw` reads the configured source-state key from Upstash. It is
   also a live operational-state read and requires explicit authorization.
-- `stage_bundle` writes immutable archive records and a manifest to Upstash. It requires
-  explicit authorization for archive writes.
+- `stage_bundle` writes immutable archive records and a manifest to Upstash. It is
+  default-deny and requires `allow_archive_writes=True` for explicit archive-write authorization.
 - `finalize_bundle` stages and verifies the archive, then atomically advances the
   archive head and replaces the source state with its compacted PAPER_ONLY projection.
   It is a production-state mutation and must never be invoked without explicit,
