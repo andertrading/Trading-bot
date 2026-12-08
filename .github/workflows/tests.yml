@@ -18,6 +18,7 @@ on:
       - feat/paper-archive-incremental-segments-20261208
       - feat/paper-archive-atomic-finalize-20261208
       - feat/paper-archive-chain-audit-20261208
+      - fix/upstash-state-request-size-guard-20261208
 
   workflow_dispatch:
 
