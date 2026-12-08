@@ -264,6 +264,41 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
         self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
 
+    def test_replays_intermediate_completed_bars_after_provider_delay(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        bars = [
+            {
+                "timestamp": "2026-11-21T12:00:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 179.0, "close": 180.5,
+            },
+            {
+                "timestamp": "2026-11-21T12:15:00+00:00",
+                "open": 180.0, "high": 180.5, "low": 177.5, "close": 179.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:30:00+00:00",
+                "open": 179.0, "high": 180.0, "low": 179.0, "close": 179.5,
+            },
+        ]
+
+        updated, event = advance_signal(
+            signal,
+            NOW + timedelta(minutes=45),
+            latest_price=179.5,
+            latest_high=180.0,
+            latest_low=179.0,
+            latest_data_timestamp=bars[-1]["timestamp"],
+            completed_bars=bars,
+        )
+
+        self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
+        self.assertEqual(updated["status"], "INVALIDATED")
+        self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            "2026-11-21T12:15:00+00:00",
+        )
+
     def test_out_of_order_candle_cannot_invalidate_signal(self):
         signal = build_signal_record(candidate(), NOW, 30)
         newer, event = advance_signal(
