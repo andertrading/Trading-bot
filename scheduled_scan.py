@@ -500,6 +500,11 @@ def run_scheduled_scan(timeframe: str) -> dict:
             latest_data_timestamp=(
                 current.get("data_timestamp") if data_is_valid else None
             ),
+            completed_bars=(
+                current.get("paper_bars")
+                if data_is_valid and isinstance(current.get("paper_bars"), list)
+                else None
+            ),
         )
 
         if event:
