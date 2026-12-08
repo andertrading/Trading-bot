@@ -659,11 +659,14 @@ def process_signal_bar(
 ) -> dict:
     """Advance one signal by one *new completed* bar; mutate and return state.
 
-    If a bar opens below the entry reference and later touches both entry
-    and stop, OHLC cannot establish their order, so no fill is assumed. If it
-    opens at/above entry, the fill is established at the open and same-bar
-    stop/target touches are processed with stop priority. Stop gaps fill at
-    the bar open; favorable target gaps fill at the bar open.
+    A LONG entry is triggered when the completed bar reaches the entry
+    reference and fills at max(reference, open); this is intentionally more
+    conservative than a next-open fill when the bar opens below reference.
+    If that bar opens below entry and later touches both entry and stop, OHLC
+    cannot establish their order, so no fill is assumed. If it opens at/above
+    entry, the fill is established at the open and same-bar stop/target touches
+    are processed with stop priority. Stop gaps fill at the bar open; favorable
+    target gaps fill at the bar open.
     """
     _validate_state(state)
     if not isinstance(signal, dict) or not signal.get("signal_id"):
