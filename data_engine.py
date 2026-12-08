@@ -1093,8 +1093,20 @@ def is_last_intraday_session_bar(asset, timestamp):
     if pd.isna(current) or current.tzinfo is None:
         raise ValueError("intraday bar timestamp must include a valid timezone")
     current = current.tz_convert("UTC")
-    next_bar = next_expected_completed_bar_timestamp(asset, "15m", current)
+    calendar = _exchange_calendar_for_asset(asset)
+    if calendar is None:
+        raise ValueError(f"exchange calendar unavailable for {asset}")
     market_tz, _, _ = _session_for_asset(asset)
+    session = pd.Timestamp(current.tz_convert(market_tz).date())
+    # Synthetic/legacy data can contain off-session timestamps. They are not
+    # session-end bars; the live data-quality gate rejects such candles.
+    if not calendar.is_session(session):
+        return False
+    session_open = calendar.session_open(session)
+    session_close = calendar.session_close(session)
+    if current < session_open or current >= session_close:
+        return False
+    next_bar = next_expected_completed_bar_timestamp(asset, "15m", current)
     return (
         current.tz_convert(market_tz).date()
         != next_bar.tz_convert(market_tz).date()
