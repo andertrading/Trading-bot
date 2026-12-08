@@ -80,7 +80,7 @@ def _empty_result(capital):
     }
 
 
-def simulate_portfolio(
+def _simulate_portfolio_gross(
     trades,
     capital_usd=None,
     max_portfolio_risk_pct=None,
@@ -396,6 +396,7 @@ def simulate_portfolio(
                     verified_costs_status = "COST_MODEL_ERROR"
                     unpriced_costs = [f"{type(exc).__name__}: {exc}"]
         accepted_rows.append({
+            "source_index": position["source_index"],
             "asset": position["asset"],
             "timeframe": position["timeframe"],
             "entry_time": position["entry_time"].isoformat(),
@@ -515,3 +516,464 @@ def simulate_portfolio(
     result["trades"] = accepted_rows
     result["rejections"] = rejected
     return result
+
+def _scenario_side_cost(asset, notional_usd, execution_costs):
+    """One execution side's hypothetical commission plus half-spread."""
+    if not _finite(notional_usd) or float(notional_usd) < 0:
+        raise ValueError("notional de ejecución inválido")
+    notional_usd = float(notional_usd)
+    if notional_usd == 0:
+        return 0.0
+
+    asset_type = str(ASSETS[asset].get("type", "")).upper()
+    if asset_type == "STOCK":
+        commission = float(execution_costs["stock_fee_per_side_usd"])
+    elif asset_type == "ETF":
+        commission = 0.0
+    elif asset_type == "CRYPTO":
+        rates = execution_costs.get("crypto_rate_by_asset", {})
+        rate = rates.get(asset, execution_costs["crypto_rate_per_side"])
+        commission = notional_usd * float(rate)
+    else:
+        raise ValueError("tipo de activo no admitido para costes hipotéticos")
+
+    # spread_bps is the full bid/ask spread; each side bears half of it.
+    spread = notional_usd * float(execution_costs["spread_bps"]) / 20000.0
+    return commission + spread
+
+
+def _validate_execution_costs(execution_costs):
+    if not isinstance(execution_costs, dict):
+        raise ValueError("execution_costs debe ser un objeto")
+    if str(execution_costs.get("venue", "")).upper() != "ETORO_REAL":
+        raise ValueError("venue de costes no admitido")
+    stock_fee = execution_costs.get("stock_fee_per_side_usd")
+    crypto_rate = execution_costs.get("crypto_rate_per_side")
+    spread_bps = execution_costs.get("spread_bps")
+    if not _finite(stock_fee) or float(stock_fee) < 0:
+        raise ValueError("stock_fee_per_side_usd inválido")
+    if not _finite(crypto_rate) or not 0 <= float(crypto_rate) <= 1:
+        raise ValueError("crypto_rate_per_side inválido")
+    if not _finite(spread_bps) or not 0 <= float(spread_bps) <= 10000:
+        raise ValueError("spread_bps inválido")
+    rates = execution_costs.get("crypto_rate_by_asset", {})
+    if not isinstance(rates, dict):
+        raise ValueError("crypto_rate_by_asset debe ser un objeto")
+    for asset, rate in rates.items():
+        settings = ASSETS.get(str(asset).upper())
+        if (
+            not isinstance(settings, dict)
+            or str(settings.get("type", "")).upper() != "CRYPTO"
+            or str(settings.get("currency", "")).upper() != "USD"
+            or not _finite(rate)
+            or not 0 <= float(rate) <= 1
+        ):
+            raise ValueError("tarifa específica cripto inválida: " + str(asset))
+
+
+def _simulate_portfolio_net(
+    trades,
+    capital_usd=None,
+    max_portfolio_risk_pct=None,
+    max_risk_per_trade_pct=None,
+    economic_registry=None,
+    execution_costs=None,
+):
+    """Run a separate hypothetical net-equity allocation simulation.
+
+    The existing gross allocator supplies validated candidate trades only.
+    This engine then reallocates those candidates using net equity, reserves
+    entry/exit costs with cash, debits entry costs at entry and exit costs at
+    exit, and never marks hypothetical assumptions as verified performance.
+    """
+    _validate_execution_costs(execution_costs)
+    gross = _simulate_portfolio_gross(
+        trades,
+        capital_usd=capital_usd,
+        max_portfolio_risk_pct=max_portfolio_risk_pct,
+        max_risk_per_trade_pct=max_risk_per_trade_pct,
+        economic_registry=economic_registry,
+    )
+    capital = float(gross["summary"]["initial_capital_usd"])
+    portfolio_pct = (
+        MAX_PORTFOLIO_RISK
+        if max_portfolio_risk_pct is None else float(max_portfolio_risk_pct)
+    )
+    trade_pct = (
+        MAX_RISK_PER_TRADE
+        if max_risk_per_trade_pct is None else float(max_risk_per_trade_pct)
+    )
+    portfolio_pct = min(portfolio_pct, HARD_MAX_PORTFOLIO_RISK)
+    trade_pct = min(trade_pct, HARD_MAX_RISK_PER_TRADE)
+
+    candidates = []
+    for row in gross["trades"]:
+        exit_price = row.get("exit_price")
+        if exit_price is None or not _finite(exit_price) or float(exit_price) <= 0:
+            raise ValueError(
+                "NET_SCENARIO_BLOCKED: precio de salida ausente para "
+                + str(row.get("asset"))
+            )
+        quantity = float(row["quantity"])
+        price_pnl = (float(exit_price) - float(row["entry"])) * quantity
+        risk_pnl = float(row["allocated_risk_usd"]) * float(row["result_R"])
+        if abs(price_pnl - risk_pnl) > max(0.01, abs(risk_pnl) * 1e-4):
+            raise ValueError(
+                "NET_SCENARIO_BLOCKED: exit price no concuerda con result_R para "
+                + str(row.get("asset"))
+            )
+        candidates.append({
+            **row,
+            "entry_time": _timestamp(row["entry_time"]),
+            "exit_time": _timestamp(row["exit_time"]),
+            "risk_per_unit": float(row["entry"]) - float(row["stop"]),
+            "requested_risk_pct": min(float(row["requested_risk_pct"]), trade_pct),
+        })
+
+    result = _empty_result(capital)
+    result["summary"]["trades_considered"] = len(trades or [])
+    result["summary"]["portfolio_risk_limit_pct"] = portfolio_pct * 100
+    result["summary"]["gross_ending_equity_usd"] = gross["summary"]["ending_equity_usd"]
+    result["summary"]["gross_pnl_usd"] = gross["summary"]["gross_pnl_usd"]
+    result["summary"]["gross_return_pct"] = gross["summary"]["gross_return_pct"]
+    result["rejections"] = list(gross["rejections"])
+
+    if not candidates:
+        result["summary"].update({
+            "scenario_status": "NO_ACCEPTED_GROSS_CANDIDATES",
+            "net_pnl_usd": 0.0,
+            "net_return_pct": 0.0,
+            "return_pct": 0.0,
+            "return_basis": "net_hypothetical_cost_scenario",
+            "net_performance_validated": False,
+            "costs_included": True,
+            "net_costs_total_usd": 0.0,
+        })
+        return result
+
+    entries, exits = {}, {}
+    for item in candidates:
+        entries.setdefault(item["entry_time"], []).append(item)
+        exits.setdefault(item["exit_time"], []).append(item)
+
+    timeline = sorted(set(entries) | set(exits))
+    open_positions = {}
+    equity = capital
+    equity_peak = capital
+    max_drawdown = 0.0
+    max_drawdown_pct = 0.0
+    peak_open_risk = 0.0
+    peak_open_risk_pct = 0.0
+    peak_open_notional = 0.0
+    risk_limit_breach_events = 0
+    rejected = []
+    gross_pnl_total = 0.0
+    total_entry_costs = 0.0
+    total_exit_costs = 0.0
+    accepted_rows = []
+
+    def update_drawdown():
+        nonlocal equity_peak, max_drawdown, max_drawdown_pct
+        equity_peak = max(equity_peak, equity)
+        drawdown = equity_peak - equity
+        max_drawdown = max(max_drawdown, drawdown)
+        pct = drawdown / equity_peak * 100 if equity_peak > 0 else 0.0
+        max_drawdown_pct = max(max_drawdown_pct, pct)
+
+    for event_time in timeline:
+        batch = sorted(
+            entries.get(event_time, []),
+            key=lambda item: (
+                -float(item["score"]), item["asset"], item["timeframe"],
+                int(item["source_index"]),
+            ),
+        )
+        open_risk = sum(p["allocated_risk_usd"] for p in open_positions.values())
+        open_notional = sum(p["notional_usd"] for p in open_positions.values())
+        reserved_exit_costs = sum(
+            p["exit_cost_usd"] for p in open_positions.values()
+        )
+        available_cash = max(0.0, equity - open_notional - reserved_exit_costs)
+        equity_for_limits = max(0.0, equity)
+        available_risk = max(
+            0.0, equity_for_limits * portfolio_pct - open_risk
+        )
+
+        requests = []
+        for item in batch:
+            requested_risk = equity_for_limits * float(item["requested_risk_pct"])
+            requested_quantity = requested_risk / float(item["risk_per_unit"])
+            requested_notional = float(item["entry"]) * requested_quantity
+            requests.append((item, requested_risk, requested_notional))
+
+        total_requested_risk = sum(row[1] for row in requests)
+        risk_factor = (
+            min(1.0, available_risk / total_requested_risk)
+            if total_requested_risk > 0 else 0.0
+        )
+
+        def projected_costs(factor):
+            entry_cost = 0.0
+            exit_cost = 0.0
+            notional = 0.0
+            for item, requested_risk, _ in requests:
+                quantity = (
+                    requested_risk * factor / float(item["risk_per_unit"])
+                )
+                entry_notional = float(item["entry"]) * quantity
+                exit_notional = float(item["exit_price"]) * quantity
+                notional += entry_notional
+                entry_cost += _scenario_side_cost(
+                    item["asset"], entry_notional, execution_costs
+                )
+                exit_cost += _scenario_side_cost(
+                    item["asset"], exit_notional, execution_costs
+                )
+            return notional, entry_cost, exit_cost
+
+        def feasible(factor):
+            notional, entry_cost, exit_cost = projected_costs(factor)
+            post_entry_equity = equity - entry_cost
+            risk_after = open_risk + total_requested_risk * factor
+            cash_ok = (
+                notional + entry_cost + exit_cost <= available_cash + 1e-9
+            )
+            portfolio_risk_ok = (
+                risk_after <= max(0.0, post_entry_equity) * portfolio_pct + 1e-9
+            )
+            trade_risk_ok = all(
+                requested_risk * factor
+                <= max(0.0, post_entry_equity) * trade_pct + 1e-9
+                for _, requested_risk, _ in requests
+            )
+            return cash_ok and portfolio_risk_ok and trade_risk_ok
+
+        low, high = 0.0, risk_factor
+        if high > 0 and feasible(high):
+            allocation_factor = high
+        else:
+            for _ in range(64):
+                middle = (low + high) / 2.0
+                if feasible(middle):
+                    low = middle
+                else:
+                    high = middle
+            allocation_factor = low
+
+        new_positions = []
+        for item, requested_risk, _ in requests:
+            allocated_risk = requested_risk * allocation_factor
+            if allocated_risk <= 1e-12:
+                rejected.append({
+                    "source_index": item["source_index"],
+                    "asset": item["asset"],
+                    "timeframe": item["timeframe"],
+                    "reason": "net_risk_or_cash_limit",
+                })
+                continue
+            quantity = allocated_risk / float(item["risk_per_unit"])
+            entry_notional = float(item["entry"]) * quantity
+            exit_notional = float(item["exit_price"]) * quantity
+            entry_cost = _scenario_side_cost(
+                item["asset"], entry_notional, execution_costs
+            )
+            exit_cost = _scenario_side_cost(
+                item["asset"], exit_notional, execution_costs
+            )
+            position = {
+                **item,
+                "allocated_risk_usd": allocated_risk,
+                "quantity": quantity,
+                "notional_usd": entry_notional,
+                "allocation_factor": allocation_factor,
+                "entry_cost_usd": entry_cost,
+                "exit_cost_usd": exit_cost,
+            }
+            open_positions[int(item["source_index"])] = position
+            new_positions.append(position)
+
+        entry_cost_event = sum(p["entry_cost_usd"] for p in new_positions)
+        equity -= entry_cost_event
+        total_entry_costs += entry_cost_event
+        update_drawdown()
+
+        open_risk = sum(p["allocated_risk_usd"] for p in open_positions.values())
+        open_notional = sum(p["notional_usd"] for p in open_positions.values())
+        peak_open_risk = max(peak_open_risk, open_risk)
+        peak_open_notional = max(peak_open_notional, open_notional)
+        event_risk_breach = False
+        if equity > 0:
+            current_open_risk_pct = open_risk / equity * 100
+            peak_open_risk_pct = max(peak_open_risk_pct, current_open_risk_pct)
+            event_risk_breach = (
+                current_open_risk_pct > portfolio_pct * 100 + 1e-10
+            )
+        elif open_risk > 0:
+            event_risk_breach = True
+
+        closed = []
+        timestamp_net_pnl = 0.0
+        for item in sorted(
+            exits.get(event_time, []), key=lambda row: int(row["source_index"])
+        ):
+            position = open_positions.pop(int(item["source_index"]), None)
+            if position is None:
+                continue
+            gross_pnl = (
+                position["allocated_risk_usd"] * float(position["result_R"])
+            )
+            exit_cost = float(position["exit_cost_usd"])
+            net_trade_pnl = (
+                gross_pnl - float(position["entry_cost_usd"]) - exit_cost
+            )
+            position["gross_realized_pnl_usd"] = gross_pnl
+            position["realized_pnl_usd"] = net_trade_pnl
+            position["status"] = "CLOSED"
+            position["loss_beyond_planned_gross_stop_risk_usd"] = max(
+                0.0, -gross_pnl - position["allocated_risk_usd"]
+            )
+            position["exceeded_planned_gross_stop_risk"] = (
+                position["loss_beyond_planned_gross_stop_risk_usd"] > 1e-10
+            )
+            closed.append(position)
+            timestamp_net_pnl += gross_pnl - exit_cost
+            gross_pnl_total += gross_pnl
+            total_exit_costs += exit_cost
+
+        if closed:
+            equity += timestamp_net_pnl
+            update_drawdown()
+            remaining_risk = sum(
+                p["allocated_risk_usd"] for p in open_positions.values()
+            )
+            if equity > 0:
+                current_pct = remaining_risk / equity * 100
+                peak_open_risk_pct = max(peak_open_risk_pct, current_pct)
+                event_risk_breach = event_risk_breach or (
+                    current_pct > portfolio_pct * 100 + 1e-10
+                )
+            elif remaining_risk > 0:
+                event_risk_breach = True
+            for position in closed:
+                position["equity_after_exit_usd"] = equity
+                position["gross_pnl_from_exit_price_usd"] = (
+                    float(position["exit_price"]) - float(position["entry"])
+                ) * float(position["quantity"])
+                position["entry_cost_usd"] = round(
+                    float(position["entry_cost_usd"]), 8
+                )
+                position["exit_cost_usd"] = round(
+                    float(position["exit_cost_usd"]), 8
+                )
+                position["total_cost_usd"] = round(
+                    position["entry_cost_usd"] + position["exit_cost_usd"], 8
+                )
+                position["net_result_R"] = (
+                    position["realized_pnl_usd"] / position["allocated_risk_usd"]
+                )
+                accepted_rows.append({
+                    "source_index": position["source_index"],
+                    "asset": position["asset"],
+                    "timeframe": position["timeframe"],
+                    "entry_time": position["entry_time"].isoformat(),
+                    "exit_time": position["exit_time"].isoformat(),
+                    "score": position["score"],
+                    "entry": position["entry"],
+                    "stop": position["stop"],
+                    "exit_price": position["exit_price"],
+                    "result_R": position["result_R"],
+                    "requested_risk_pct": position["requested_risk_pct"],
+                    "allocated_risk_usd": round(position["allocated_risk_usd"], 8),
+                    "quantity": round(position["quantity"], 10),
+                    "notional_usd": round(position["notional_usd"], 8),
+                    "allocation_factor": round(position["allocation_factor"], 8),
+                    "gross_realized_pnl_usd": round(position["gross_realized_pnl_usd"], 8),
+                    "entry_cost_usd": position["entry_cost_usd"],
+                    "exit_cost_usd": position["exit_cost_usd"],
+                    "total_cost_usd": position["total_cost_usd"],
+                    "realized_pnl_usd": round(position["realized_pnl_usd"], 8),
+                    "net_result_R": round(position["net_result_R"], 8),
+                    "equity_after_exit_usd": round(equity, 8),
+                    "costs_included": True,
+                    "costs_verified": False,
+                })
+        if event_risk_breach:
+            risk_limit_breach_events += 1
+
+    if open_positions:
+        raise ValueError("NET_SCENARIO_BLOCKED: quedan posiciones sin cerrar")
+
+    net_pnls = [row["realized_pnl_usd"] for row in accepted_rows]
+    gains = sum(value for value in net_pnls if value > 0)
+    losses = abs(sum(value for value in net_pnls if value < 0))
+    total_costs = total_entry_costs + total_exit_costs
+    gross_return = float(gross["summary"]["gross_return_pct"])
+    net_return = (equity / capital - 1.0) * 100.0
+    result["trades"] = accepted_rows
+    result["rejections"].extend(rejected)
+    result["summary"].update({
+        "scenario_status": "HYPOTHETICAL_NET_SCENARIO_NOT_VERIFIED",
+        "ending_equity_usd": round(equity, 8),
+        "gross_ending_equity_usd": gross["summary"]["ending_equity_usd"],
+        "gross_pnl_usd": round(gross_pnl_total, 8),
+        "net_pnl_usd": round(equity - capital, 8),
+        "net_costs_total_usd": round(total_costs, 8),
+        "entry_costs_usd": round(total_entry_costs, 8),
+        "exit_costs_usd": round(total_exit_costs, 8),
+        "gross_return_pct": round(gross_return, 6),
+        "net_return_pct": round(net_return, 6),
+        "return_pct": round(net_return, 6),
+        "return_basis": "net_hypothetical_cost_scenario",
+        "net_performance_validated": False,
+        "costs_included": True,
+        "cost_model_venue": execution_costs["venue"],
+        "spread_bps_scenario": float(execution_costs["spread_bps"]),
+        "trades_accepted": len(accepted_rows),
+        "trades_rejected": len(result["rejections"]),
+        "win_rate_pct": (
+            round(100.0 * sum(value > 0 for value in net_pnls) / len(net_pnls), 4)
+            if net_pnls else 0.0
+        ),
+        "profit_factor": (
+            round(gains / losses, 6) if losses > 0 else None
+        ),
+        "max_drawdown_usd": round(max_drawdown, 8),
+        "max_drawdown_pct": round(max_drawdown_pct, 6),
+        "drawdown_basis": "realized_net_entry_and_exit_events_only",
+        "intratrade_drawdown_included": False,
+        "unrealized_pnl_included": False,
+        "peak_open_risk_usd": round(peak_open_risk, 8),
+        "peak_open_risk_pct_of_equity": round(peak_open_risk_pct, 6),
+        "risk_limit_breach_events": risk_limit_breach_events,
+        "peak_open_notional_usd": round(peak_open_notional, 8),
+        "portfolio_risk_limit_pct": portfolio_pct * 100,
+    })
+    return result
+
+
+def simulate_portfolio(
+    trades,
+    capital_usd=None,
+    max_portfolio_risk_pct=None,
+    max_risk_per_trade_pct=None,
+    economic_registry=None,
+    execution_costs=None,
+):
+    """Dispatch to gross reference or isolated net scenario allocator."""
+    if execution_costs is None:
+        return _simulate_portfolio_gross(
+            trades,
+            capital_usd=capital_usd,
+            max_portfolio_risk_pct=max_portfolio_risk_pct,
+            max_risk_per_trade_pct=max_risk_per_trade_pct,
+            economic_registry=economic_registry,
+        )
+    return _simulate_portfolio_net(
+        trades,
+        capital_usd=capital_usd,
+        max_portfolio_risk_pct=max_portfolio_risk_pct,
+        max_risk_per_trade_pct=max_risk_per_trade_pct,
+        economic_registry=economic_registry,
+        execution_costs=execution_costs,
+    )
+
