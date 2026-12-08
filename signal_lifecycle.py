@@ -280,6 +280,15 @@ def advance_signal(
         if not isinstance(completed_bars, list):
             raise ValueError("completed_bars must be a list")
         scan_time = _as_utc(now)
+        replay_cursor_values = [
+            signal.get("data_timestamp"),
+            signal.get("last_market_data_timestamp"),
+        ]
+        replay_cursor_values = [value for value in replay_cursor_values if value]
+        replay_cursor = (
+            max(_as_utc(value) for value in replay_cursor_values)
+            if replay_cursor_values else None
+        )
         ordered_bars = []
         for bar in completed_bars:
             if not isinstance(bar, dict):
@@ -287,6 +296,8 @@ def advance_signal(
             bar_time = _as_utc(bar.get("timestamp"))
             # Never process a bar whose timestamp is ahead of the scan clock.
             if bar_time > scan_time:
+                continue
+            if replay_cursor is not None and bar_time <= replay_cursor:
                 continue
             ordered_bars.append((bar_time, bar))
         ordered_bars.sort(key=lambda item: item[0])
