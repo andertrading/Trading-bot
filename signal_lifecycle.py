@@ -522,6 +522,7 @@ class UpstashSignalStateStore:
     _MISSING_VALUE = "__TRADING_BOT_STATE_MISSING__"
     _NO_WRITE = object()
     _MAX_CAS_ATTEMPTS = 5
+    _MAX_REQUEST_BYTES = 10_000_000
     _CAS_SCRIPT = (
         "local current = redis.call('GET', KEYS[1]); "
         "local expected = ARGV[1]; "
@@ -531,14 +532,28 @@ class UpstashSignalStateStore:
         "redis.call('SET', KEYS[1], ARGV[2]); return 1"
     )
 
-    def __init__(self, url: str, token: str, key: str = "tradingbot:signals:v1",
-                 timeout: int = 10):
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        key: str = "tradingbot:signals:v1",
+        timeout: int = 10,
+        max_request_bytes: int = 8_000_000,
+    ):
         if not url or not token:
             raise ValueError("Upstash REST URL and token are required")
         self.url = url.rstrip("/")
         self.token = token
+        if (
+            isinstance(max_request_bytes, bool)
+            or not isinstance(max_request_bytes, int)
+            or max_request_bytes <= 0
+            or max_request_bytes > self._MAX_REQUEST_BYTES
+        ):
+            raise ValueError("Upstash state request byte limit must be between 1 and 10 MB")
         self.key = key
         self.timeout = timeout
+        self.max_request_bytes = max_request_bytes
         self._lock = threading.RLock()
         self._headers = {
             "Authorization": f"Bearer {self.token}",
@@ -584,9 +599,16 @@ class UpstashSignalStateStore:
         command = [
             "EVAL", self._CAS_SCRIPT, 1, self.key, expected, value,
         ]
+        body = json.dumps(
+            command, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        if len(body) > self.max_request_bytes:
+            raise ValueError(
+                "Upstash state write exceeds the configured request byte limit"
+            )
         response = requests.post(
             self.url,
-            data=json.dumps(command, ensure_ascii=False, separators=(",", ":")),
+            data=body,
             headers=self._headers,
             timeout=self.timeout,
         )
