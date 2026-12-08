@@ -171,6 +171,7 @@ jobs:
           test -f strategy_research_status.json
           test -f strategy_research_broker_cost_scenarios.csv
           test -f strategy_research_net_aware_portfolio.csv
+          test -f strategy_research_net_sizing_sweep.csv
           test -f strategy_research_core_net_aware_portfolio.csv
           test -f strategy_research_mtf_asset_class_net_portfolio.csv
           echo "Investigación walk-forward y escenarios netos generados."
@@ -204,6 +205,7 @@ jobs:
               "strategy_research_portfolio.csv",
               "strategy_research_oos_portfolio.csv",
               "strategy_research_net_aware_portfolio.csv",
+              "strategy_research_net_sizing_sweep.csv",
               "strategy_research_core_net_aware_portfolio.csv",
               "strategy_research_mtf_asset_class_net_portfolio.csv",
               "strategy_research_synchronized_calendar.csv",
@@ -506,6 +508,17 @@ jobs:
               "pero su P&L es bruto: no descuenta comisiones, spread, FX ni financiación. "
               "Tampoco modela correlaciones ni concentración por activo.\n"
           )
+
+          sizing_sweep = data.get("strategy_research_net_sizing_sweep.csv")
+          if sizing_sweep is not None:
+              report.append("\\n## Sensibilidad neta del riesgo por operación (validación; costes hipotéticos)\\n")
+              report.append(
+                  "Cada fila vuelve a simular la cartera con el mismo conjunto de señales de entrada, "
+                  "pero el motor aplica primero una validación/asignación bruta de candidatos. "
+                  "Revisar gross_trades_accepted/rejected junto a trades_accepted/rejected; "
+                  "si difieren entre límites, la comparación de sizing no es plenamente equivalente.\\n"
+              )
+              report.append(markdown_table(sizing_sweep, 100))
 
           net_research = data.get("strategy_research_net_aware_portfolio.csv")
           if net_research is not None:
