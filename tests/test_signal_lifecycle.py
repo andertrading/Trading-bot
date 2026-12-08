@@ -44,6 +44,32 @@ class FakeResponse:
         return self.payload
 
 
+
+
+def fake_upstash_eval(remote, writes=None, before_compare=None):
+    """Emulate the single-key atomic EVAL compare-and-set endpoint."""
+    def fake_post(url, data=None, **kwargs):
+        command = json.loads(data)
+        if len(command) != 6 or command[0] != "EVAL" or command[2] != 1:
+            raise AssertionError("unexpected Upstash EVAL command")
+        if before_compare is not None:
+            before_compare()
+        expected = command[4]
+        current = remote.get("state")
+        if expected == "__TRADING_BOT_STATE_MISSING__":
+            matches = current is None
+        else:
+            matches = current == expected
+        if not matches:
+            return FakeResponse({"result": 0})
+        remote["state"] = command[5]
+        if writes is not None:
+            writes.append(command[5])
+        return FakeResponse({"result": 1})
+
+    return fake_post
+
+
 class SignalLifecycleTests(unittest.TestCase):
     def test_signal_id_is_stable_for_same_candle(self):
         first = make_signal_id("nvda", "15M", "2026-11-21T11:45:00Z")
@@ -467,9 +493,7 @@ class SignalLifecycleTests(unittest.TestCase):
         def fake_get(url, **kwargs):
             return FakeResponse({"result": remote.get("state")})
 
-        def fake_post(url, data=None, **kwargs):
-            remote["state"] = data.decode("utf-8")
-            return FakeResponse({"result": "OK"})
+        fake_post = fake_upstash_eval(remote)
 
         with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
             "signal_lifecycle.requests.post", side_effect=fake_post
@@ -557,9 +581,7 @@ class SignalLifecycleTests(unittest.TestCase):
         def fake_get(url, **kwargs):
             return FakeResponse({"result": remote["state"]})
 
-        def fake_post(url, data=None, **kwargs):
-            remote["state"] = data.decode("utf-8")
-            return FakeResponse({"result": "OK"})
+        fake_post = fake_upstash_eval(remote)
 
         with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
             "signal_lifecycle.requests.post", side_effect=fake_post
@@ -597,10 +619,7 @@ class SignalLifecycleTests(unittest.TestCase):
         def fake_get(url, **kwargs):
             return FakeResponse({"result": remote.get("state")})
 
-        def fake_post(url, data=None, **kwargs):
-            writes.append(data.decode("utf-8"))
-            remote["state"] = writes[-1]
-            return FakeResponse({"result": "OK"})
+        fake_post = fake_upstash_eval(remote, writes=writes)
 
         with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
             "signal_lifecycle.requests.post", side_effect=fake_post
@@ -623,6 +642,44 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(
             loaded["paper_forward_verified"]["trades"]["b"]["status"], "CLOSED"
         )
+
+
+
+    def test_upstash_cas_retries_and_preserves_a_concurrent_writer(self):
+        remote = {}
+        race = {"injected": False}
+
+        def inject_concurrent_update():
+            if race["injected"]:
+                return
+            payload = {
+                "schema_version": 1,
+                "signals": {},
+                "external_writer_marker": "preserved",
+            }
+            remote["state"] = json.dumps(payload, sort_keys=True)
+            race["injected"] = True
+
+        fake_post = fake_upstash_eval(
+            remote, before_compare=inject_concurrent_update
+        )
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote["state"]})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post", side_effect=fake_post
+        ):
+            store = UpstashSignalStateStore(
+                "https://example.upstash.io", "test-token"
+            )
+            signal = build_signal_record(candidate(), NOW, 30)
+            self.assertTrue(store.upsert(signal))
+            loaded = store.load()
+
+        self.assertTrue(race["injected"])
+        self.assertEqual(loaded["external_writer_marker"], "preserved")
+        self.assertIn(signal["signal_id"], loaded["signals"])
 
     def test_upstash_atomic_paper_update_rejects_live_ledger(self):
         store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
