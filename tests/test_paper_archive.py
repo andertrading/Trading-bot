@@ -5,10 +5,13 @@ import unittest
 from paper_archive import (
     build_archive_manifest,
     build_archive_record,
+    build_archive_segment_manifest,
     build_reconciled_archive_bundle,
     compact_reconciled_paper_state,
     verify_archive_manifest,
     verify_archive_record,
+    verify_archive_manifest_chain,
+    verify_archive_segment_manifest,
     verify_reconciled_archive_bundle,
 )
 
@@ -261,6 +264,64 @@ class PaperArchiveCompactionTests(unittest.TestCase):
         self.assertEqual(
             paper_summary(compacted)["by_timeframe"]["1d"]["closed_trades"], 1
         )
+
+
+    def test_append_only_manifest_chain_verifies_parent_and_exact_segments(self):
+        first_record = build_archive_record(
+            "paper_forward", "signal-1", closed_trade("signal-1")
+        )
+        second_record = build_archive_record(
+            "paper_forward", "signal-2", closed_trade("signal-2")
+        )
+        first = build_archive_segment_manifest(
+            "paper_forward", None, 0, [first_record]
+        )
+        second = build_archive_segment_manifest(
+            "paper_forward", first["manifest_id"], 1, [second_record]
+        )
+        self.assertTrue(verify_archive_segment_manifest(first, [first_record]))
+        result = verify_archive_manifest_chain(
+            [first, second], [[first_record], [second_record]]
+        )
+        self.assertEqual(result["head_manifest_id"], second["manifest_id"])
+        self.assertEqual(result["record_count"], 2)
+        self.assertEqual(result["ledger"], "paper_forward")
+
+    def test_manifest_chain_rejects_bad_parent_duplicate_or_wrong_record(self):
+        first_record = build_archive_record(
+            "paper_forward", "signal-1", closed_trade("signal-1")
+        )
+        second_record = build_archive_record(
+            "paper_forward", "signal-2", closed_trade("signal-2")
+        )
+        first = build_archive_segment_manifest(
+            "paper_forward", None, 0, [first_record]
+        )
+        wrong_parent = build_archive_segment_manifest(
+            "paper_forward", "0" * 64, 1, [second_record]
+        )
+        with self.assertRaisesRegex(ValueError, "parent ID"):
+            verify_archive_manifest_chain(
+                [first, wrong_parent], [[first_record], [second_record]]
+            )
+
+        duplicate = build_archive_segment_manifest(
+            "paper_forward", first["manifest_id"], 1, [first_record]
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            verify_archive_manifest_chain(
+                [first, duplicate], [[first_record], [first_record]]
+            )
+
+        tampered = copy.deepcopy(second_record)
+        tampered["trade"]["gross_pnl_usd"] = 50
+        valid_second = build_archive_segment_manifest(
+            "paper_forward", first["manifest_id"], 1, [second_record]
+        )
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verify_archive_manifest_chain(
+                [first, valid_second], [[first_record], [tampered]]
+            )
 
     def test_compaction_rejects_unverified_or_incomplete_archive_bundle(self):
         state = reconciled_paper_state()
