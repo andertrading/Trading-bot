@@ -1835,10 +1835,29 @@ def _download_twelvedata(
 
         return df
 
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        # Keep credentials and full request URLs out of logs: Twelve Data
+        # places the API key in the query string. HTTP status/reason and the
+        # exception class are sufficient to distinguish auth, quota, server,
+        # timeout, DNS and transport failures without leaking the key.
+        response = getattr(exc, "response", None)
+        status_code = (
+            getattr(response, "status_code", None)
+            if response is not None
+            else None
+        )
+        reason = (
+            getattr(response, "reason", None)
+            if response is not None
+            else None
+        )
         logger.error(
-            "Error de conexión Twelve Data para %s",
+            "Error de solicitud Twelve Data | %s | exception=%s | "
+            "status=%s | reason=%s",
             asset,
+            type(exc).__name__,
+            status_code if status_code is not None else "sin respuesta HTTP",
+            reason or "no disponible",
         )
         return None
 
