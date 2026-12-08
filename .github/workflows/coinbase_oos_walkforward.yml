@@ -34,10 +34,10 @@ jobs:
       - name: Download retained Coinbase-only OHLCV artifact
         uses: actions/download-artifact@v4
         with:
-          name: coinbase-only-ohlcv-45233527066
+          name: coinbase-only-ohlcv-48181316704
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: 45233527066
+          run-id: 48181316704
           path: data/coinbase_only
 
       - name: Run chronological validation and test folds
