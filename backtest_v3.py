@@ -235,6 +235,15 @@ def _sha256_file(path):
 
 
 def _provider_for_asset(asset, interval):
+    if (
+        interval == "1d"
+        and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
+        and os.getenv(
+            "BACKTEST_DAILY_YAHOO_FALLBACK", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
+        return "yahoo"
     if asset in LONDON_ASSETS and interval == "1d":
         if os.getenv(
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
@@ -487,7 +496,11 @@ def _load_snapshot(asset, ticker, interval):
         "adjustment_policy": (
             "raw_unadjusted_intraday"
             if interval == "15m"
-            else "split_adjusted_ohlc_no_dividend_adjustment"
+            else (
+                "raw_unadjusted_crypto_spot"
+                if asset in CRYPTO_ASSETS
+                else "split_adjusted_ohlc_no_dividend_adjustment"
+            )
         ),
         "price_adjustment_verified": True,
     }
@@ -500,7 +513,11 @@ def _load_snapshot(asset, ticker, interval):
                 f"recibido={metadata.get(key)}"
             )
 
-    if interval == "1d" and metadata.get("provider") == "twelvedata":
+    if (
+        interval == "1d"
+        and asset not in CRYPTO_ASSETS
+        and metadata.get("provider") == "twelvedata"
+    ):
         if (
             metadata.get("price_adjustment_verification_status")
             != "INDEPENDENTLY_VERIFIED"
@@ -1200,7 +1217,11 @@ def download_history(ticker, interval, asset=None):
         expected_adjustment = (
             "raw_unadjusted_intraday"
             if interval == "15m"
-            else "split_adjusted_ohlc_no_dividend_adjustment"
+            else (
+                "raw_unadjusted_crypto_spot"
+                if asset in CRYPTO_ASSETS
+                else "split_adjusted_ohlc_no_dividend_adjustment"
+            )
         )
         if data.attrs.get("data_provider") != expected_provider:
             raise ValueError("El motor no confirma el proveedor del histórico")
@@ -1210,6 +1231,7 @@ def download_history(ticker, interval, asset=None):
             raise ValueError("El ajuste de precios no está verificado")
         if (
             interval == "1d"
+            and asset not in CRYPTO_ASSETS
             and expected_provider == "twelvedata"
             and (
                 data.attrs.get("price_adjustment_verification_status")

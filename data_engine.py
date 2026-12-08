@@ -1363,18 +1363,20 @@ def _has_daily_gaps(df, asset):
         )
         return True
 
-    # El motor utiliza como máximo dos años para los indicadores
-    # operativos. Comprobar huecos solo dentro de esa ventana evita
-    # rechazar históricos por discontinuidades anteriores al periodo
-    # que realmente puede utilizar el sistema.
-    extended_daily_backtest = os.getenv(
-        "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
-    ).strip().lower() in {"1", "true", "yes", "on"}
-    recent_cutoff = (
-        session_dates[0]
-        if extended_daily_backtest
-        else session_dates[-1] - timedelta(days=730)
-    )
+    # Validate only the date range that the backtest will actually retain.
+    # BACKTEST_EXTENDED_DAILY_HISTORY may download older context for research
+    # or ETF repair, but backtest_v3 trims daily data to
+    # BACKTEST_DAILY_LOOKBACK_DAYS before indicators and trades are computed.
+    # Gaps before that cutoff must not invalidate an otherwise complete sample.
+    try:
+        lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "730"))
+    except (TypeError, ValueError):
+        logger.error("BACKTEST_DAILY_LOOKBACK_DAYS inválido | %s", asset)
+        return True
+    if lookback_days < 1 or lookback_days > 3650:
+        logger.error("BACKTEST_DAILY_LOOKBACK_DAYS fuera de rango | %s", asset)
+        return True
+    recent_cutoff = session_dates[-1] - timedelta(days=lookback_days)
 
     if asset in CRYPTO_ASSETS:
         recent_timestamps = timestamps[
@@ -1608,9 +1610,13 @@ def _download_twelvedata(
         "symbol": symbol,
         "interval": INTERVAL_MAP[interval],
         "timezone": "UTC",
-        # Explicitly pin the documented corporate-action policy:
-        # daily bars are split-adjusted; intraday bars remain raw.
-        "adjust": "splits" if interval == "1d" else "none",
+        # Crypto spot series have no stock-split adjustment; request raw OHLC.
+        # Equities use split-adjusted daily bars; intraday bars remain raw.
+        "adjust": (
+            "none"
+            if interval != "1d" or asset in CRYPTO_ASSETS
+            else "splits"
+        ),
         "apikey": api_key,
     }
     # Ask Twelve Data for the configured listing rather than relying on
@@ -1629,8 +1635,31 @@ def _download_twelvedata(
         raise ValueError("start_date and end_date must be supplied together")
 
     try:
-        response = _twelvedata_request(params)
-        response.raise_for_status()
+        try:
+            response = _twelvedata_request(params)
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            # Some provider listings reject an otherwise valid ticker when
+            # exchange/MIC filters are supplied. Retry symbol-only once on
+            # HTTP 404, then rely on the strict response-metadata checks below
+            # before accepting any data. Never relax identity validation.
+            failed_response = getattr(exc, "response", None)
+            if (
+                getattr(failed_response, "status_code", None) != 404
+                or not (params.get("exchange") or params.get("mic_code"))
+            ):
+                raise
+
+            fallback_params = dict(params)
+            fallback_params.pop("exchange", None)
+            fallback_params.pop("mic_code", None)
+            logger.warning(
+                "Twelve Data 404 con filtros de listing; reintentando "
+                "solo por símbolo y validando metadata estricta | %s",
+                asset,
+            )
+            response = _twelvedata_request(fallback_params)
+            response.raise_for_status()
 
         payload = response.json()
 
@@ -1835,10 +1864,48 @@ def _download_twelvedata(
 
         return df
 
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        # Keep credentials and full request URLs out of logs: Twelve Data
+        # places the API key in the query string. HTTP status/reason and the
+        # exception class are sufficient to distinguish auth, quota, server,
+        # timeout, DNS and transport failures without leaking the key.
+        response = getattr(exc, "response", None)
+        status_code = (
+            getattr(response, "status_code", None)
+            if response is not None
+            else None
+        )
+        reason = (
+            getattr(response, "reason", None)
+            if response is not None
+            else None
+        )
+        api_code = None
+        api_message = None
+        if response is not None:
+            try:
+                error_payload = response.json()
+            except (ValueError, AttributeError):
+                error_payload = None
+            if isinstance(error_payload, dict):
+                api_code = error_payload.get("code")
+                api_message = error_payload.get("message")
+        if isinstance(api_message, str):
+            # Error bodies are provider-controlled. Redact the credential and
+            # bound the text before logging; never log the response or URL.
+            api_message = api_message.replace(api_key, "[REDACTED]")[:240]
+            api_message = " ".join(api_message.split())
+        else:
+            api_message = "no disponible"
         logger.error(
-            "Error de conexión Twelve Data para %s",
+            "Error de solicitud Twelve Data | %s | exception=%s | "
+            "status=%s | reason=%s | api_code=%s | api_message=%s",
             asset,
+            type(exc).__name__,
+            status_code if status_code is not None else "sin respuesta HTTP",
+            reason or "no disponible",
+            api_code if api_code is not None else "no disponible",
+            api_message,
         )
         return None
 
@@ -1968,9 +2035,11 @@ def _download_twelvedata_extended(asset, config, interval):
 # YAHOO FINANCE
 # ---------------------------------------------------------------------
 
-def _yahoo_repair_enabled(interval):
+def _yahoo_repair_enabled(interval, asset=None):
+    """Enable same-ISIN SIX listing repairs only for the London ETFs they cover."""
     return (
         interval == "1d"
+        and asset in LONDON_ASSETS
         and os.getenv(
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
@@ -2369,7 +2438,12 @@ def _download_yahoo(asset, config, interval):
 
     if interval == "15m":
         start = now - timedelta(days=60)
-    elif _yahoo_repair_enabled(interval):
+    elif (
+        interval == "1d"
+        and os.getenv(
+            "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
         try:
             start = _extended_daily_yahoo_start(now)
         except ValueError as error:
@@ -2513,7 +2587,7 @@ def _download_yahoo(asset, config, interval):
             return None
 
         repair_metadata = None
-        if _yahoo_repair_enabled(interval):
+        if _yahoo_repair_enabled(interval, asset):
             df = _download_yahoo_daily_history(
                 ticker,
                 start,
@@ -2705,17 +2779,31 @@ def _attach_market_data_metadata(dataframe, asset, interval):
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
     )
+    # Historical Yahoo fallback is equity-only; crypto keeps its configured
+    # Twelve Data source to avoid introducing an unrelated quote series.
+    backtest_daily_yahoo_fallback = (
+        interval == "1d"
+        and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
+        and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
     provider = (
         "yahoo"
-        if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
+        if backtest_daily_yahoo_fallback
         else (
-            "eodhd"
-            if asset in LONDON_ASSETS and interval == "1d"
-            else PROVIDER_MAP.get(asset)
+            "yahoo"
+            if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
+            else (
+                "eodhd"
+                if asset in LONDON_ASSETS and interval == "1d"
+                else PROVIDER_MAP.get(asset)
+            )
         )
     )
     if interval == "15m":
         policy = "raw_unadjusted_intraday"
+    elif asset in CRYPTO_ASSETS:
+        policy = "raw_unadjusted_crypto_spot"
     else:
         policy = "split_adjusted_ohlc_no_dividend_adjustment"
 
@@ -2723,7 +2811,16 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     dataframe.attrs["data_provider"] = provider
     dataframe.attrs["price_adjustment_policy"] = policy
 
-    if provider == "twelvedata" and interval == "1d":
+    if asset in CRYPTO_ASSETS and interval == "1d":
+        # Crypto spot has no stock split/dividend corporate-action adjustment.
+        # Twelve Data is explicitly queried with adjust=none for these series.
+        dataframe.attrs["price_adjustment_verified"] = True
+        dataframe.attrs["price_adjustment_verification_status"] = (
+            "NOT_APPLICABLE_CRYPTO_SPOT"
+        )
+        dataframe.attrs["price_adjustment_verification_source"] = None
+        dataframe.attrs["price_adjustment_verified_at"] = None
+    elif provider == "twelvedata" and interval == "1d":
         # This flag may only be enabled for an asset after independent
         # corporate-action reconciliation has been completed and recorded.
         independently_verified = is_twelvedata_daily_adjustment_verified(asset)
@@ -2820,7 +2917,22 @@ def download_data(asset, interval="15m"):
         with _cache_lock:
             _data_cache.pop((asset, interval), None)
 
-    if asset in LONDON_ASSETS and interval == "1d":
+    # Historical Yahoo fallback is equity-only; crypto keeps its configured
+    # Twelve Data source to avoid introducing an unrelated quote series.
+    backtest_daily_yahoo_fallback = (
+        interval == "1d"
+        and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
+        and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
+
+    if backtest_daily_yahoo_fallback:
+        # Historical research only: use Yahoo's independently sourced daily
+        # series when Twelve Data's daily adjustment cannot be certified.
+        # The flag is opt-in and never enabled by the production scanner.
+        dataframe = _download_yahoo(asset, config, interval)
+
+    elif asset in LONDON_ASSETS and interval == "1d":
         if extended_daily_backtest:
             # Backtests only: Yahoo provides a longer daily history than
             # the EODHD free tier's one-year window. Live scans keep EODHD.

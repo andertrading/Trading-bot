@@ -1,10 +1,16 @@
-
 name: Trading Bot 3.0 - Backtest
 
 on:
   # Manual para no agotar los límites diarios de los proveedores gratuitos.
-  # La suite de tests sigue ejecutándose automáticamente en cada PR y push.
+  # Permite ejecutar un universo explícito cuando un proveedor bloquea
+  # temporalmente uno o varios activos; vacío conserva el universo completo.
   workflow_dispatch:
+    inputs:
+      assets:
+        description: "Activos separados por comas (vacío = todos los activos habilitados)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -17,6 +23,11 @@ jobs:
     env:
       BACKTEST_DATA_MODE: download
       BACKTEST_SNAPSHOT_DIR: historicos_backtest_v3
+      BACKTEST_DAILY_YAHOO_FALLBACK: "true"
+      BACKTEST_EXTENDED_DAILY_HISTORY: "true"
+      # Historical research only: use the maximum supported 10-year daily window.
+      BACKTEST_DAILY_LOOKBACK_DAYS: "3650"
+      BACKTEST_ASSETS: ${{ inputs.assets }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
 
@@ -40,7 +51,9 @@ jobs:
           python -c "import pandas, numpy, yfinance; print('Pandas:', pandas.__version__); print('NumPy:', numpy.__version__); print('yfinance:', yfinance.__version__)"
 
       - name: Ejecutar backtest
-        run: python backtest_v3.py
+        run: |
+          echo "Universo solicitado: ${BACKTEST_ASSETS:-todos los activos habilitados}"
+          python backtest_v3.py
 
       - name: Comprobar resultados
         run: |

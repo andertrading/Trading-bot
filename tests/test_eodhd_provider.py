@@ -219,6 +219,22 @@ class TestEODHDProvider(unittest.TestCase):
         self.assertEqual(request.call_count, 2)
         pd.testing.assert_frame_equal(first, second)
 
+
+    def test_eodhd_http_status_is_logged_without_token_or_exception_text(self):
+        response = requests.Response()
+        response.status_code = 403
+        error = requests.HTTPError("secret-must-not-leak", response=response)
+        with patch.dict("os.environ", {"EODHD_API_KEY": "secret-must-not-leak"}), patch.object(
+            provider.requests, "get", side_effect=error
+        ), self.assertLogs("eodhd_provider", level="ERROR") as captured:
+            result = provider.download_eodhd_daily(
+                "CSPX", "USD", lambda f, i, a: f, lambda f, a: False
+            )
+        output = "\\n".join(captured.output)
+        self.assertIsNone(result)
+        self.assertIn("status=403", output)
+        self.assertNotIn("secret-must-not-leak", output)
+
     def test_http_error_does_not_expose_exception_or_token(self):
         with patch.dict("os.environ", {"EODHD_API_KEY": "secret-must-not-leak"}), patch.object(
             provider.requests,
