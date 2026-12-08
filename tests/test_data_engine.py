@@ -1642,6 +1642,32 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
         self.assertIn("reason=Unauthorized", output)
         self.assertNotIn("secret-test-key", output)
 
+    def test_transport_failure_logs_exception_class_without_request_url(self):
+        error = requests.ConnectionError(
+            "connection failed for https://api.twelvedata.com/time_series?apikey=secret"
+        )
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        output = "\\n".join(captured.output)
+        self.assertIn("exception=ConnectionError", output)
+        self.assertIn("status=sin respuesta HTTP", output)
+        self.assertNotIn("secret", output)
+
 
 # ---------------------------------------------------------------------
 # HUECOS EN HISTÓRICOS DIARIOS
