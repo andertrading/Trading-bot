@@ -1109,6 +1109,10 @@ def main():
         "locked_final_holdout_fraction": 0.15,
         "final_holdout_policy": "RESERVED_NOT_EVALUATED_DURING_RESEARCH",
         "final_holdout_used_for_strategy_selection": False,
+        "research_history_minimum_bar_policy": (
+            "MIN_BARS + max_bars permits at least one fully evaluable entry; "
+            "statistical sufficiency is separately assessed at 100 trades per validation fold."
+        ),
         "oos_calendar_policy": "VALIDATION_ONLY_PER_ASSET_TIMEFRAME_HISTORY_BOUNDS",
         "oos_portfolio_calendar_comparable": False,
         "oos_portfolio_note": (
@@ -1338,7 +1342,7 @@ def main():
             "timeframe": timeframe,
             **status,
             "status": (
-                "SUFFICIENT"
+                "MINIMUM_EXECUTION_WINDOW_AVAILABLE"
                 if status["available_bars"] >= status["required_bars"]
                 else "INSUFFICIENT_AFTER_LOCKED_HOLDOUT"
             ),
