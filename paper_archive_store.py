@@ -6,6 +6,7 @@ updates the operational paper ledger or performs final compaction.
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 from urllib.parse import quote
 
@@ -70,6 +71,7 @@ class UpstashPaperArchiveStore:
     ):
         if (
             not isinstance(url, str) or not url.strip()
+            or not url.startswith("https://")
             or not isinstance(token, str) or not token.strip()
         ):
             raise ValueError("Upstash REST URL and token are required")
@@ -87,6 +89,7 @@ class UpstashPaperArchiveStore:
         if (
             isinstance(timeout, bool)
             or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
             or timeout <= 0
         ):
             raise ValueError("Upstash timeout must be a positive number")
@@ -622,6 +625,11 @@ class UpstashPaperArchiveStore:
         """Reconcile a PAPER_ONLY ledger against every archived record reference."""
         from paper_forward import _validate_realized_ledger, _validate_state
 
+        if (
+            not isinstance(ledger_name, str)
+            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+        ):
+            raise ValueError("unsupported paper ledger key")
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
             raise ValueError("archive audit requires a PAPER_ONLY ledger")
         _validate_state(paper_state)
