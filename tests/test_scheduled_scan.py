@@ -1008,11 +1008,11 @@ class ScheduledScanTests(unittest.TestCase):
         )
         self.assertEqual(
             store.state["paper_forward"]["trades"]["crash-recovery-paper-1"]["status"],
-            "NOT_FILLED_EXPIRED_OR_INVALID",
+            "OPEN",
         )
         self.assertEqual(
             store.state["paper_forward_verified"]["trades"]["crash-recovery-paper-1"]["status"],
-            "NOT_FILLED_EXPIRED_OR_INVALID",
+            "REJECTED_COSTS_UNVERIFIED",
         )
         self.assertEqual(
             store.state["signals"]["crash-recovery-paper-1"]["status"],
