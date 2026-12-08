@@ -34,6 +34,7 @@ SWING_INTERVAL = "1d"
 MAX_HOLD_BARS_BY_TIMEFRAME = {"15m": 32, "1d": 60}
 MIN_EXECUTION_RR = 2.0
 MIN_REMAINING_RISK_FRACTION = 0.5
+EXECUTION_RR_TOLERANCE = 1e-6
 
 # Activos candidatos. Las comisiones se centralizan en transaction_costs.py.
 # La moneda de cuenta es USD.
