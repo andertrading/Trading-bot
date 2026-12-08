@@ -707,6 +707,11 @@ class TestNextExpectedCompletedBars(unittest.TestCase):
                 "BTC", "2026-12-08T23:45:00+00:00"
             )
         )
+        self.assertFalse(
+            engine.is_last_intraday_session_bar(
+                "AAPL", "2026-11-22T10:15:00+00:00"
+            )
+        )
 
     def test_next_expected_completed_bar_rejects_naive_cursor(self):
         with self.assertRaisesRegex(ValueError, "timezone"):
