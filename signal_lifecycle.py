@@ -291,7 +291,6 @@ def advance_signal(
             ordered_bars.append((bar_time, bar))
         ordered_bars.sort(key=lambda item: item[0])
         replayed = dict(signal)
-        first_event = None
         for index, (bar_time, bar) in enumerate(ordered_bars):
             is_latest_bar = index == len(ordered_bars) - 1
             replayed, replay_event = advance_signal(
@@ -305,11 +304,11 @@ def advance_signal(
                 latest_low=bar.get("low"),
                 latest_data_timestamp=bar_time,
             )
+            # Preserve event order across scheduler runs. Once an event is
+            # emitted, persist its cursor and let the next run replay later bars.
             if replay_event:
-                first_event = replay_event
-                if replayed.get("monitor_status") != "ACTIVE":
-                    return replayed, replay_event
-        replayed, final_event = advance_signal(
+                return replayed, replay_event
+        return advance_signal(
             replayed,
             scan_time,
             latest_price=latest_price,
@@ -318,7 +317,6 @@ def advance_signal(
             latest_low=latest_low,
             latest_data_timestamp=latest_data_timestamp,
         )
-        return replayed, final_event or first_event
 
     updated = dict(signal)
     current = _as_utc(now)
