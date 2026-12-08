@@ -30,6 +30,10 @@ class MemoryStore:
     def update_paper_state(self, paper_state, *, ledger_key="paper_forward"):
         self.state[ledger_key] = copy.deepcopy(paper_state)
 
+    def update_paper_states(self, paper_state, verified_paper_state):
+        self.state["paper_forward"] = copy.deepcopy(paper_state)
+        self.state["paper_forward_verified"] = copy.deepcopy(verified_paper_state)
+
     def prune(self, **kwargs):
         return 0
 
