@@ -1277,6 +1277,23 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
+    def test_crypto_daily_twelvedata_uses_raw_spot_policy_without_split_evidence(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        result = engine._attach_market_data_metadata(frame, "BTC", "1d")
+        self.assertEqual(result.attrs["data_provider"], "twelvedata")
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "NOT_APPLICABLE_CRYPTO_SPOT",
+        )
+        self.assertIsNone(result.attrs["price_adjustment_verification_source"])
+
     def test_twelvedata_intraday_raw_mode_remains_documented(self):
         frame = make_ohlcv(
             pd.date_range("2026-11-18T14:30:00Z", periods=5, freq="15min")
@@ -3244,7 +3261,7 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
     @patch.object(engine, "_get_cached_data", return_value=None)
     @patch.object(engine, "_save_cached_data")
     @patch.object(engine, "_download_yahoo")
-    def test_opt_in_daily_backtest_uses_yahoo_without_changing_live_provider(
+    def test_opt_in_daily_backtest_uses_yahoo_for_equities_without_changing_live_provider(
         self, download_yahoo, save_cache, get_cache
     ):
         index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
@@ -3260,12 +3277,12 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
         )
         download_yahoo.return_value = frame
 
-        result = engine.download_data("BTC", "1d")
+        result = engine.download_data("AAPL", "1d")
 
         self.assertIsNotNone(result)
         self.assertEqual(result.attrs["data_provider"], "yahoo")
         self.assertTrue(result.attrs["price_adjustment_verified"])
-        download_yahoo.assert_called_once_with("BTC", engine._asset_config("BTC"), "1d")
+        download_yahoo.assert_called_once_with("AAPL", engine._asset_config("AAPL"), "1d")
         save_cache.assert_called_once()
 
     @patch.dict(os.environ, {}, clear=True)
@@ -3292,7 +3309,15 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
 
         self.assertIsNotNone(result)
         self.assertEqual(result.attrs["data_provider"], "twelvedata")
-        self.assertFalse(result.attrs["price_adjustment_verified"])
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "NOT_APPLICABLE_CRYPTO_SPOT",
+        )
         download_twelvedata.assert_called_once_with("BTC", engine._asset_config("BTC"), "1d")
         save_cache.assert_called_once()
 
