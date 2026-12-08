@@ -273,6 +273,9 @@ def advance_signal(
     provider returns several newly completed bars after a delay, replay them
     chronologically so intermediate stop/target touches are not lost.
     """
+    if not isinstance(signal, dict):
+        return {}, None
+
     if completed_bars is not None:
         if not isinstance(completed_bars, list):
             raise ValueError("completed_bars must be a list")
@@ -311,9 +314,6 @@ def advance_signal(
             latest_low=latest_low,
             latest_data_timestamp=latest_data_timestamp,
         )
-
-    if not isinstance(signal, dict):
-        return {}, None
 
     updated = dict(signal)
     current = _as_utc(now)
