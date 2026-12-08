@@ -527,7 +527,7 @@ class UpstashSignalStateStore:
         "local expected = ARGV[1]; "
         "if expected == '" + _MISSING_VALUE + "' then "
         "if current then return 0 end; "
-        "else if (not current) or current ~= expected then return 0 end; end; "
+        "else if (not current) or redis.sha1hex(current) ~= expected then return 0 end; end; "
         "redis.call('SET', KEYS[1], ARGV[2]); return 1"
     )
 
@@ -577,7 +577,9 @@ class UpstashSignalStateStore:
     def _compare_and_set_raw(self, expected_raw: str | None, value: str) -> bool:
         """Atomically replace the state only if its raw value is unchanged."""
         expected = (
-            self._MISSING_VALUE if expected_raw is None else expected_raw
+            self._MISSING_VALUE
+            if expected_raw is None
+            else hashlib.sha1(expected_raw.encode("utf-8")).hexdigest()
         )
         command = [
             "EVAL", self._CAS_SCRIPT, 1, self.key, expected, value,
