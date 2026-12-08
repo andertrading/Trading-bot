@@ -182,6 +182,8 @@ class SignalLifecycleTests(unittest.TestCase):
                     build_signal_record(
                         candidate(max_hold_bars=value), NOW, 30
                     )
+        with self.assertRaisesRegex(ValueError, "timeframe is unsupported"):
+            build_signal_record(candidate(timeframe="5m"), NOW, 30)
 
     def test_build_signal_requires_exactly_one_expiry_policy(self):
         with self.assertRaises(ValueError):
