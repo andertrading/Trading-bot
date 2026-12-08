@@ -6,8 +6,9 @@ updates the operational paper ledger or performs final compaction.
 from __future__ import annotations
 
 import hashlib
+import math
 import json
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -68,13 +69,34 @@ class UpstashPaperArchiveStore:
         timeout: int = 10,
         max_request_bytes: int = 8_000_000,
     ):
-        if not url or not token:
+        if (
+            not isinstance(url, str) or not url.strip()
+            or urlparse(url).scheme != "https"
+            or not urlparse(url).netloc
+            or not isinstance(token, str) or not token.strip()
+        ):
             raise ValueError("Upstash REST URL and token are required")
-        if not isinstance(namespace, str) or not namespace.strip():
+        if not isinstance(namespace, str):
             raise ValueError("archive namespace is required")
+        normalized_namespace = namespace.strip().strip(":")
+        allowed_namespace_chars = (
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_-"
+        )
+        if (
+            not normalized_namespace
+            or any(char not in allowed_namespace_chars for char in normalized_namespace)
+        ):
+            raise ValueError("archive namespace contains invalid characters")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or timeout <= 0
+        ):
+            raise ValueError("Upstash timeout must be a positive number")
         self.url = url.rstrip("/")
         self.token = token
-        self.namespace = namespace.strip(":")
+        self.namespace = normalized_namespace
         if (
             isinstance(max_request_bytes, bool)
             or not isinstance(max_request_bytes, int)
@@ -274,7 +296,10 @@ class UpstashPaperArchiveStore:
             raise ValueError("expected source state must be its exact raw JSON string")
         if not isinstance(source_state_key, str) or not source_state_key.strip():
             raise ValueError("source state key is required")
-        if ledger_name not in {"paper_forward", "paper_forward_verified"}:
+        if (
+            not isinstance(ledger_name, str)
+            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+        ):
             raise ValueError("unsupported paper ledger key")
 
         manifest, records = self._verify_bundle(bundle)
@@ -350,10 +375,6 @@ class UpstashPaperArchiveStore:
             "total_record_count": manifest["total_record_count"],
         })
 
-        # Ensure staged immutable records and manifest exist and read back
-        # exactly before attempting the single atomic source/head transition.
-        self.stage_bundle(bundle)
-
         keys = [
             source_state_key,
             head_key,
@@ -379,6 +400,10 @@ class UpstashPaperArchiveStore:
             raise ValueError(
                 "archive finalization exceeds the configured Upstash request byte limit"
             )
+
+        # Preflight the final atomic request before staging anything. If it is
+        # too large, fail without consuming archive storage or leaving orphans.
+        self.stage_bundle(bundle)
 
         response = requests.post(
             self.url,
@@ -442,7 +467,10 @@ class UpstashPaperArchiveStore:
         max_records: int = 10000,
     ) -> dict:
         """Read-only audit of every committed segment, record and commit marker."""
-        if ledger_name not in {"paper_forward", "paper_forward_verified"}:
+        if (
+            not isinstance(ledger_name, str)
+            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+        ):
             raise ValueError("unsupported paper ledger key")
         for value, label in (
             (max_segments, "max_segments"),
@@ -598,6 +626,11 @@ class UpstashPaperArchiveStore:
         """Reconcile a PAPER_ONLY ledger against every archived record reference."""
         from paper_forward import _validate_realized_ledger, _validate_state
 
+        if (
+            not isinstance(ledger_name, str)
+            or ledger_name not in {"paper_forward", "paper_forward_verified"}
+        ):
+            raise ValueError("unsupported paper ledger key")
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
             raise ValueError("archive audit requires a PAPER_ONLY ledger")
         _validate_state(paper_state)

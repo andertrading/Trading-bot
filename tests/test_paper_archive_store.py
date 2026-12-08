@@ -228,6 +228,55 @@ def fake_finalization_backend(remote, *, mutate_before_finalize=None, lose_respo
 
 
 class UpstashPaperArchiveStoreTests(unittest.TestCase):
+
+
+    def test_oversized_atomic_finalize_fails_before_archive_staging(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, sort_keys=True, separators=(",", ":"))
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=1,
+        )
+        with patch.object(store, "stage_bundle") as stage_mock:
+            with self.assertRaisesRegex(ValueError, "finalization exceeds"):
+                store.finalize_bundle(bundle, source_raw, "paper_forward")
+        stage_mock.assert_not_called()
+
+    def test_archive_store_rejects_unsafe_connection_configuration(self):
+        invalid_configs = [
+            {"url": "http://example.upstash.io"},
+            {"url": "https://"},
+            {"namespace": ":"},
+            {"namespace": "bad/name"},
+            {"timeout": float("nan")},
+            {"timeout": float("inf")},
+            {"token": 123},
+        ]
+        for overrides in invalid_configs:
+            with self.subTest(overrides=overrides):
+                kwargs = {
+                    "url": "https://example.upstash.io",
+                    "token": "test-token",
+                }
+                kwargs.update(overrides)
+                with self.assertRaises(ValueError):
+                    UpstashPaperArchiveStore(**kwargs)
+
+    def test_archive_audit_rejects_invalid_ledger_names_without_network(self):
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get") as get_mock:
+            with self.assertRaisesRegex(ValueError, "unsupported paper ledger"):
+                store.verify_committed_archive_chain([], None)
+            with self.assertRaisesRegex(ValueError, "unsupported paper ledger"):
+                store.verify_paper_state_archive([], empty_paper_state())
+        get_mock.assert_not_called()
+
     def test_stage_bundle_writes_records_before_manifest_and_is_idempotent(self):
         remote = {}
         fake_get, fake_post, state = fake_upstash(remote)
