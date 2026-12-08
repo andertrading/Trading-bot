@@ -269,7 +269,7 @@ class SignalLifecycleTests(unittest.TestCase):
         bars = [
             {
                 "timestamp": "2026-11-21T12:00:00+00:00",
-                "open": 180.0, "high": 181.0, "low": 179.0, "close": 180.5,
+                "open": 180.0, "high": 181.0, "low": 179.0, "close": 180.0,
             },
             {
                 "timestamp": "2026-11-21T12:15:00+00:00",
