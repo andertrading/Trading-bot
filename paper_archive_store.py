@@ -550,12 +550,15 @@ class UpstashPaperArchiveStore:
                 raise ValueError("archive commit marker is not canonical JSON")
             if (
                 not isinstance(commit, dict)
-                or commit.get("archive_schema_version") != 1
+                or type(commit.get("archive_schema_version")) is not int
+                or commit["archive_schema_version"] != 1
                 or commit.get("ledger") != ledger_name
                 or commit.get("manifest_id") != current_manifest_id
                 or commit.get("parent_manifest_id") != manifest["parent_manifest_id"]
-                or commit.get("record_count") != manifest["segment_record_count"]
-                or commit.get("total_record_count") != manifest["total_record_count"]
+                or type(commit.get("record_count")) is not int
+                or commit["record_count"] != manifest["segment_record_count"]
+                or type(commit.get("total_record_count")) is not int
+                or commit["total_record_count"] != manifest["total_record_count"]
                 or not self._is_hex_digest(commit.get("source_state_sha1"), 40)
                 or not self._is_hex_digest(commit.get("compacted_state_sha1"), 40)
             ):
@@ -597,15 +600,24 @@ class UpstashPaperArchiveStore:
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
             raise ValueError("archive audit requires a PAPER_ONLY ledger")
         _validate_state(paper_state)
-        closed_trades = [
-            trade for trade in paper_state["trades"].values()
-            if trade.get("status") == "CLOSED"
-        ]
+        closed_trades = []
+        archived_trades = []
+        for signal_id, trade in paper_state["trades"].items():
+            if trade.get("status") != "CLOSED":
+                continue
+            if trade.get("signal_id") != signal_id:
+                raise ValueError("paper trade key does not match signal_id")
+            closed_trades.append(trade)
+            has_archive_reference = any(
+                field in trade for field in (
+                    "archive_id", "archive_checksum_sha256", "archive_manifest_id"
+                )
+            )
+            if trade.get("archived") is True:
+                archived_trades.append(trade)
+            elif "archived" in trade or has_archive_reference:
+                raise ValueError("uncommitted archive reference in paper ledger")
         _validate_realized_ledger(paper_state, closed_trades)
-
-        archived_trades = [
-            trade for trade in closed_trades if trade.get("archived") is True
-        ]
         expected_count = paper_state.get("archive_record_count", 0)
         if (
             isinstance(expected_count, bool)
