@@ -531,6 +531,8 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
                 + first_manifest_id
             )
             parent_commit_raw = remote[parent_commit_key]
+            # Model the scheduler's legitimate update that adds the new CLOSED trade.
+            remote["tradingbot:signals:v1"] = second_source_raw
             remote.pop(parent_commit_key)
 
             with self.assertRaisesRegex(ValueError, "missing or mismatched"):
