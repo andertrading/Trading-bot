@@ -1,0 +1,42 @@
+name: Upstash isolated probe (authorized)
+
+on:
+  pull_request:
+    branches:
+      - feat/upstash-storage-budget-diagnostics-20261208
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstash-isolated-probe-pr-303
+  cancel-in-progress: false
+
+jobs:
+  isolated_probe:
+    if: ${{ github.event.pull_request.number == 303 && github.event.pull_request.head.ref == 'ops/upstash-isolated-probe-ci-20261208' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout authorized probe revision
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pinned REST client
+        run: |
+          python -m pip install --disable-pip-version-check requests==2.32.4
+
+      - name: Execute one-key isolated probe
+        env:
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          python upstash_isolated_probe.py
