@@ -1,11 +1,10 @@
-"""Portfolio-level, long-only backtest allocator.
+"""Portfolio-level, long-only backtest allocation and cost scenarios.
 
-This module combines independently simulated trade outcomes in chronological
-order. It is deliberately a conservative *risk/cash allocation layer*, not
-a tick-level portfolio execution engine. Portfolio equity and allocation remain
-gross. When actual exit prices are supplied, verified costs are recomputed at
-the portfolio-allocated quantity as a separate diagnostic; they are not included
-in equity or treated as validated net portfolio performance.
+The default allocator remains the gross reference path. When explicit
+execution_costs are supplied, a separate hypothetical net allocator
+reallocates candidates against net equity and cash after modeled entry/exit
+costs. Neither path is a tick-level execution engine, and hypothetical fee
+assumptions are never treated as verified costs or validated performance.
 """
 import math
 
