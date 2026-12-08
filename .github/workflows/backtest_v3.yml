@@ -12,7 +12,7 @@ permissions:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     env:
       BACKTEST_DATA_MODE: download
@@ -144,6 +144,22 @@ jobs:
               f"({', '.join(timeframes)})"
           )
           PY
+
+      - name: Ejecutar investigación walk-forward y escenarios netos
+        env:
+          BACKTEST_DATA_MODE: replay
+        run: python strategy_research.py
+
+      - name: Comprobar resultados de investigación
+        run: |
+          set -e
+          test -f strategy_research_summary.csv
+          test -f strategy_research_walkforward.csv
+          test -f strategy_research_status.json
+          test -f strategy_research_net_aware_portfolio.csv
+          test -f strategy_research_core_net_aware_portfolio.csv
+          test -f strategy_research_mtf_asset_class_net_portfolio.csv
+          echo "Investigación walk-forward y escenarios netos generados."
 
       - name: Generar informe técnico ampliado
         if: always()
