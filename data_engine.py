@@ -1851,13 +1851,32 @@ def _download_twelvedata(
             if response is not None
             else None
         )
+        api_code = None
+        api_message = None
+        if response is not None:
+            try:
+                error_payload = response.json()
+            except (ValueError, AttributeError):
+                error_payload = None
+            if isinstance(error_payload, dict):
+                api_code = error_payload.get("code")
+                api_message = error_payload.get("message")
+        if isinstance(api_message, str):
+            # Error bodies are provider-controlled. Redact the credential and
+            # bound the text before logging; never log the response or URL.
+            api_message = api_message.replace(api_key, "[REDACTED]")[:240]
+            api_message = " ".join(api_message.split())
+        else:
+            api_message = "no disponible"
         logger.error(
             "Error de solicitud Twelve Data | %s | exception=%s | "
-            "status=%s | reason=%s",
+            "status=%s | reason=%s | api_code=%s | api_message=%s",
             asset,
             type(exc).__name__,
             status_code if status_code is not None else "sin respuesta HTTP",
             reason or "no disponible",
+            api_code if api_code is not None else "no disponible",
+            api_message,
         )
         return None
 
