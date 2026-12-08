@@ -52,16 +52,31 @@ def load_stock_snapshot(root: Path, asset: str):
 
     wf = pd.read_csv(walkforward_path)
     asset_wf = wf[(wf["asset"] == asset) & (wf["timeframe"] == "1d")]
-    validation_starts = asset_wf.loc[
-        asset_wf["period"] == "OUT_OF_SAMPLE_FOLD_1", "fold_start_utc"
-    ].dropna().unique()
+    folds = asset_wf[
+        asset_wf["period"].isin((
+            "OUT_OF_SAMPLE_FOLD_1",
+            "OUT_OF_SAMPLE_FOLD_2",
+            "OUT_OF_SAMPLE_FOLD_3",
+        ))
+    ][["period", "fold_start_utc", "fold_end_utc"]].drop_duplicates()
+    folds = folds.sort_values("fold_start_utc")
     holdout_starts = asset_wf.loc[
         asset_wf["period"] == "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED", "fold_start_utc"
     ].dropna().unique()
-    if len(validation_starts) != 1 or len(holdout_starts) != 1:
-        raise ValueError(f"{asset}: walk-forward validation/holdout boundaries are ambiguous")
-    validation_start = pd.Timestamp(validation_starts[0])
+    if len(folds) != 3 or len(holdout_starts) != 1:
+        raise ValueError(f"{asset}: expected exactly three OOS folds and one locked holdout")
+    fold_starts = [pd.Timestamp(value) for value in folds["fold_start_utc"]]
+    fold_ends = [pd.Timestamp(value) for value in folds["fold_end_utc"]]
+    if any(pd.isna(value) for value in fold_starts + fold_ends):
+        raise ValueError(f"{asset}: OOS fold boundaries contain invalid timestamps")
+    if any(fold_starts[i].tzinfo is None or fold_ends[i].tzinfo is None for i in range(3)):
+        raise ValueError(f"{asset}: OOS fold boundaries must be timezone-aware")
+    if any(fold_ends[i] != fold_starts[i + 1] for i in range(2)):
+        raise ValueError(f"{asset}: OOS validation folds are not contiguous")
+    validation_start = fold_starts[0]
     holdout_start = pd.Timestamp(holdout_starts[0])
+    if fold_ends[-1] != holdout_start:
+        raise ValueError(f"{asset}: final OOS fold does not end at locked holdout start")
     if validation_start.tzinfo is None or holdout_start.tzinfo is None:
         raise ValueError(f"{asset}: walk-forward boundaries must be timezone-aware")
     validation_start = validation_start.tz_convert("UTC")
@@ -129,7 +144,7 @@ def load_stock_snapshot(root: Path, asset: str):
         "price_adjustment_policy": metadata["adjustment_policy"],
         "price_adjustment_verified": metadata["price_adjustment_verified"],
     })
-    return frame, metadata, digest, validation_start, holdout_start, full_row_count
+    return frame, metadata, digest, validation_start, holdout_start, full_row_count, len(folds)
 
 
 def run_variant(data, asset: str, volume_bonus_enabled: bool,
@@ -260,9 +275,10 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
-    data, metadata, digest, validation_start, holdout_start, full_row_count = (
-        load_stock_snapshot(args.snapshot_root, args.asset)
-    )
+    (
+        data, metadata, digest, validation_start, holdout_start,
+        full_row_count, validation_fold_count,
+    ) = load_stock_snapshot(args.snapshot_root, args.asset)
     with_bonus = run_variant(data, args.asset, True, validation_start, holdout_start)
     without_bonus = run_variant(data, args.asset, False, validation_start, holdout_start)
 
@@ -274,6 +290,7 @@ def main():
         "production_changes": False,
         "same_ohlcv_snapshot_for_both_variants": True,
         "evaluation_period": "VALIDATION_ONLY",
+        "validation_fold_count": validation_fold_count,
         "validation_start_utc": validation_start.isoformat(),
         "locked_holdout_start_utc": holdout_start.isoformat(),
         "final_holdout_used": False,
