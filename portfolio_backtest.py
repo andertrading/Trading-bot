@@ -126,7 +126,7 @@ def _simulate_portfolio_gross(
     per_trade_limit_pct = min(float(trade_pct), HARD_MAX_RISK_PER_TRADE)
 
     result = _empty_result(capital)
-    result["summary"]["trades_considered"] = len(all_trades)
+    result["summary"]["trades_considered"] = len(trades or [])
     result["summary"]["portfolio_risk_limit_pct"] = portfolio_limit_pct * 100
 
     entries = {}
