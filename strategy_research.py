@@ -1549,9 +1549,10 @@ def main():
                         **net_portfolio["summary"],
                     })
 
-            # Isolate stock and crypto economics for the single best-performing
+            # Isolate stock and crypto economics for one explicitly named
             # research hypothesis, without allowing one class to subsidize the
-            # other. Each class receives its own independent virtual $1,000.
+            # other. This exploratory breakdown is not a strategy ranking or
+            # approval. Each class receives its own independent virtual $1,000.
             if (
                 strategy_name == "mtf_daily_price_confirmed_pullback"
                 and str(timeframe).lower() == "15m"
