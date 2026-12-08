@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import math
 from typing import Any
 
+from config import MIN_EXECUTION_RR, MIN_REMAINING_RISK_FRACTION
 from data_engine import is_last_intraday_session_bar
 
 PAPER_SCHEMA_VERSION = 1
@@ -758,11 +759,11 @@ def process_signal_bar(
                     planned_risk = entry - stop
                     actual_risk = fill - stop
                     minimum_remaining = _number(
-                        signal.get("minimum_remaining_risk_fraction", 0.5),
+                        signal.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
                         "signal.minimum_remaining_risk_fraction",
                     )
                     minimum_rr = _number(
-                        signal.get("minimum_risk_reward", 2.0),
+                        signal.get("minimum_risk_reward", MIN_EXECUTION_RR),
                         "signal.minimum_risk_reward",
                     )
                     if minimum_remaining > 1.0:
