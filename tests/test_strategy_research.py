@@ -5,6 +5,7 @@ import pandas as pd
 from strategy_research import (
     _chronological_period_bounds,
     _out_of_sample_trades,
+    _walk_forward_rows,
     _snapshot_coverage,
     _broker_cost_sensitivity_rows,
     _history_calendar_coverage,
@@ -713,6 +714,50 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0]["entry_time"], "2025-12-30T00:00:00Z")
         self.assertGreater(pd.Timestamp(selected[0]["entry_time"]), early_end)
+
+
+    def test_oos_selector_excludes_trades_that_exit_after_history_window(self):
+        trades = [
+            {"entry_time": "2025-08-01T00:00:00Z",
+             "exit_time": "2025-12-20T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-08-01T00:00:00Z",
+             "exit_time": "2026-01-02T00:00:00Z", "result_R": 9.0},
+            {"entry_time": "2025-07-01T00:00:00Z",
+             "exit_time": "2025-08-01T00:00:00Z", "result_R": 8.0},
+        ]
+        selected = _out_of_sample_trades(
+            trades, "2025-01-01T00:00:00Z", "2025-12-31T00:00:00Z"
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["result_R"], 1.0)
+
+    def test_walk_forward_excludes_trades_resolving_after_each_fold(self):
+        start = "2025-01-01T00:00:00Z"
+        end = "2026-01-01T00:00:00Z"
+        bounds = _chronological_period_bounds(start, end)
+        _, early_end, _, folds = bounds
+        fold1_start, fold1_end = folds[0]
+        fold2_start, fold2_end = folds[1]
+        trades = [
+            {"entry_time": (early_end + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (fold1_end - pd.Timedelta(days=1)).isoformat(),
+             "result_R": 1.0, "duration_bars": 2},
+            {"entry_time": (fold1_end - pd.Timedelta(days=2)).isoformat(),
+             "exit_time": (fold2_start + pd.Timedelta(days=2)).isoformat(),
+             "result_R": 50.0, "duration_bars": 8},
+            {"entry_time": (fold2_start + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (fold2_end - pd.Timedelta(days=1)).isoformat(),
+             "result_R": -1.0, "duration_bars": 2},
+        ]
+        rows = _walk_forward_rows(
+            "test", trades, "AAPL", "1d", start, end
+        )
+        fold1 = next(row for row in rows if row["period"] == "OUT_OF_SAMPLE_FOLD_1")
+        fold2 = next(row for row in rows if row["period"] == "OUT_OF_SAMPLE_FOLD_2")
+        self.assertEqual(fold1["trades"], 1)
+        self.assertEqual(fold1["total_R"], 1.0)
+        self.assertEqual(fold2["trades"], 1)
+        self.assertEqual(fold2["total_R"], -1.0)
 
     def test_invalid_or_missing_history_bounds_fail_closed(self):
         self.assertIsNone(_chronological_period_bounds(None, None))
