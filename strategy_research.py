@@ -1232,7 +1232,7 @@ def main():
                     "strategy": strategy_name,
                     "asset": asset,
                     "timeframe": timeframe,
-                    "sample": "DEVELOPMENT_AND_VALIDATION_ONLY",
+                    "sample": "DEVELOPMENT_AND_VALIDATION_DIAGNOSTIC_NOT_FOR_SELECTION",
                     **metrics,
                 })
                 all_walk_forward.extend(
