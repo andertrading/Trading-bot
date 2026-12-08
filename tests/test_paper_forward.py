@@ -41,6 +41,37 @@ class PaperForwardTests(unittest.TestCase):
     def setUp(self):
         self.state = new_paper_state()
 
+    def test_equity_intraday_paper_trade_closes_at_session_close(self):
+        item = signal("equity-session-close")
+        item.update({
+            "asset": "AAPL",
+            "data_timestamp": "2026-12-04T20:15:00+00:00",
+            "generated_at": "2026-12-04T20:15:00+00:00",
+            "expires_at": "2026-12-04T21:15:00+00:00",
+            "monitoring_expires_at": "2026-12-05T04:15:00+00:00",
+        })
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-12-04T20:30:00+00:00", 100, 100.5, 99.5, 100),
+        )
+        self.assertEqual(
+            self.state["trades"]["equity-session-close"]["status"], "OPEN"
+        )
+
+        process_signal_bar(
+            self.state,
+            item,
+            bar("2026-12-04T20:45:00+00:00", 100, 101, 99.5, 100.5),
+        )
+
+        trade = self.state["trades"]["equity-session-close"]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["exit_reason"], "SESSION_CLOSE")
+        self.assertAlmostEqual(trade["exit_fill_price"], 100.5)
+
+
     def test_equity_drawdown_ignores_forged_equity_history_cache(self):
         state = new_paper_state()
         state["trades"] = {
