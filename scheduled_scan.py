@@ -25,6 +25,7 @@ from paper_forward import (
     paper_portfolio_snapshot,
     process_signal_bar,
     new_bar_admission_context,
+    prune_terminal_processed_bars,
 )
 
 
@@ -319,6 +320,33 @@ def run_scheduled_scan(timeframe: str) -> dict:
     for stored_signal in list(state["signals"].values()):
         if stored_signal.get("timeframe") != timeframe:
             continue
+        signal_id = str(stored_signal.get("signal_id") or "")
+        if not signal_id:
+            raise ValueError("stored paper signal is missing signal_id")
+        diagnostic_trade = paper_state.get("trades", {}).get(signal_id)
+        verified_trade = verified_paper_state.get("trades", {}).get(signal_id)
+        terminal_statuses = {
+            "CLOSED",
+            "NO_FILL_AMBIGUOUS_ENTRY_STOP",
+            "NO_FILL_AMBIGUOUS_ENTRY_TARGET",
+            "NO_FILL_STOP_TOUCHED",
+            "NO_FILL_GAP_PAST_TARGET",
+            "NOT_FILLED_EXPIRED_OR_INVALID",
+            "REJECTED_INVALID_RISK_POLICY",
+            "REJECTED_COSTS_UNVERIFIED",
+            "REJECTED_PORTFOLIO_RISK",
+            "REJECTED_NO_LEVERAGE_CASH",
+        }
+        # A signal is fully terminal only when both isolated ledgers agree
+        # that no further bar can change its trade. Keep processing if either
+        # ledger is missing or still WAITING/OPEN.
+        if (
+            isinstance(diagnostic_trade, dict)
+            and isinstance(verified_trade, dict)
+            and diagnostic_trade.get("status") in terminal_statuses
+            and verified_trade.get("status") in terminal_statuses
+        ):
+            continue
         current = by_asset.get(stored_signal.get("asset"))
         if not current or current.get("data_valid") is not True:
             continue
@@ -417,6 +445,10 @@ def run_scheduled_scan(timeframe: str) -> dict:
         ):
             verified_paper_bars_processed += 1
 
+    # Remove per-signal replay cursors after both ledgers reach terminal
+    # states. Closed trade evidence remains intact for all accounting metrics.
+    prune_terminal_processed_bars(paper_state)
+    prune_terminal_processed_bars(verified_paper_state)
     store.update_paper_states(paper_state, verified_paper_state)
     transitions = 0
     retried_alerts = 0
