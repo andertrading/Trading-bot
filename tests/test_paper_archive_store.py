@@ -567,7 +567,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
-            receipt = store.stage_bundle(bundle)
+            receipt = store.stage_bundle(bundle, allow_archive_writes=True)
 
         self.assertEqual(receipt["record_count"], 2)
         self.assertEqual(len(remote), 3)
@@ -591,7 +591,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
             with self.assertRaisesRegex(ValueError, "read-back"):
-                store.stage_bundle(bundle)
+                store.stage_bundle(bundle, allow_archive_writes=True)
 
 
 
@@ -614,7 +614,7 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
         )
         with patch("paper_archive_store.requests.post") as post_mock:
             with self.assertRaisesRegex(ValueError, "byte limit"):
-                store.stage_bundle(bundle)
+                store.stage_bundle(bundle, allow_archive_writes=True)
         post_mock.assert_not_called()
 
     def test_stage_supports_append_only_manifest_segments(self):
