@@ -16,6 +16,9 @@ from config import (
     INITIAL_CAPITAL_USD,
     ETORO_EXECUTION_TYPES,
     ETORO_MARKET_SPREAD_BPS,
+    MAX_HOLD_BARS_BY_TIMEFRAME,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
 )
 from data_engine import (
     _is_trading_day,
@@ -39,8 +42,8 @@ from transaction_costs import (
 VERSION = "3.19"
 
 PERIODS = {
-    "15m": {"period": "60d", "max_bars": 32},
-    "1d": {"period": "2y", "max_bars": 60},
+    "15m": {"period": "60d", "max_bars": MAX_HOLD_BARS_BY_TIMEFRAME["15m"]},
+    "1d": {"period": "2y", "max_bars": MAX_HOLD_BARS_BY_TIMEFRAME["1d"]},
 }
 
 MIN_BARS = 220
@@ -64,12 +67,7 @@ def _parse_daily_lookback_days():
 
 BACKTEST_DAILY_LOOKBACK_DAYS = _parse_daily_lookback_days()
 
-MIN_EXECUTION_RR = 2.0
 RR_TOLERANCE = 1e-6
-
-# Evita ejecutar una entrada cuyo gap haya consumido más de la mitad
-# de la distancia de riesgo prevista entre la referencia y el stop.
-MIN_REMAINING_RISK_FRACTION = 0.5
 
 # ---------------------------------------------------------
 # REPRODUCIBILIDAD
