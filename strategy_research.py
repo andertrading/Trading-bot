@@ -1255,6 +1255,7 @@ def main():
         oos_portfolio_rows.append({
             "strategy": strategy_name,
             "sample": "VALIDATION_ONLY_FINAL_15PCT_LOCKED",
+            "evaluation_period": "VALIDATION_ONLY",
             "universe_coverage_status": coverage_summary["status"],
             "universe_expected_combinations": coverage_summary["expected_combinations"],
             "universe_available_combinations": coverage_summary["available_combinations"],
@@ -1322,6 +1323,7 @@ def main():
                     "strategy": strategy_name,
                     "timeframe": timeframe,
                     "status": "NO_COMMON_CALENDAR_WINDOW",
+                    "evaluation_period": "VALIDATION_ONLY",
                     "common_start_utc": timeframe_window["common_start_utc"],
                     "common_end_utc": timeframe_window["common_end_utc"],
                     "oos_start_utc": None,
@@ -1339,7 +1341,7 @@ def main():
         common_start = timeframe_window["common_start_utc"]
         common_end = timeframe_window["common_end_utc"]
         split_bounds = _chronological_period_bounds(common_start, common_end)
-        _, development_end, _, validation_folds = split_bounds
+        _, _, _, validation_folds = split_bounds
         validation_start = validation_folds[0][0]
         validation_end = validation_folds[-1][1]
         timeframe_universe_status = timeframe_window["status"]
@@ -1384,6 +1386,7 @@ def main():
                 "strategy": strategy_name,
                 "timeframe": timeframe,
                 "status": timeframe_universe_status,
+                "evaluation_period": "VALIDATION_ONLY",
                 "common_start_utc": common_start,
                 "common_end_utc": common_end,
                 "oos_start_utc": validation_start.isoformat(),
@@ -1414,9 +1417,12 @@ def main():
             allocated_cost_trades = _portfolio_allocated_cost_trades(
                 selected, portfolio.get("trades", [])
             )
-            synchronized_cost_rows.extend(
-                _broker_cost_sensitivity_rows(allocated_cost_trades)
+            allocated_cost_rows = _broker_cost_sensitivity_rows(
+                allocated_cost_trades
             )
+            for row in allocated_cost_rows:
+                row["evaluation_period"] = "VALIDATION_ONLY"
+            synchronized_cost_rows.extend(allocated_cost_rows)
 
     # The two ETFs have only ~59 days of shared 15m history. Run a second,
     # separately labelled OOS portfolio for the 10 stocks/crypto assets whose
@@ -1450,7 +1456,7 @@ def main():
         core_start = core_window["common_start_utc"]
         core_end = core_window["common_end_utc"]
         core_split = _chronological_period_bounds(core_start, core_end)
-        _, core_development_end, _, core_validation_folds = core_split
+        _, _, _, core_validation_folds = core_split
         core_validation_start = core_validation_folds[0][0]
         core_validation_end = core_validation_folds[-1][1]
 
