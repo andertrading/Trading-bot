@@ -248,10 +248,10 @@ def _entry_zone_is_valid(signal: dict, price: float) -> bool:
     stop = _positive_number(signal.get("stop"), "stop")
     target = _positive_number(signal.get("target"), "target")
     minimum_rr = _policy_number(
-        signal.get("minimum_risk_reward", 2.0), "minimum_risk_reward"
+        signal.get("minimum_risk_reward", MIN_EXECUTION_RR), "minimum_risk_reward"
     )
     minimum_remaining = _policy_number(
-        signal.get("minimum_remaining_risk_fraction", 0.5),
+        signal.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
         "minimum_remaining_risk_fraction",
         maximum=1.0,
     )
