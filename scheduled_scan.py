@@ -656,6 +656,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             and alerts_enabled
             and data_is_valid
             and not lifecycle_history_gap
+            and str(updated.get("asset", "")).upper() not in replay_gap_assets
             and not updated.get("alert_sent")
             and current.get("action") == "BUY CANDIDATE"
         ):
