@@ -671,7 +671,7 @@ def process_signal_bar(
         expiry = _timestamp(signal.get("expires_at"), "signal.expires_at")
         if timestamp > signal_time and trade["status"] == "WAITING":
             entry, stop, target = _levels(signal)
-            if timestamp <= expiry and signal.get("status", "PENDING") == "PENDING":
+            if timestamp < expiry and signal.get("status", "PENDING") == "PENDING":
                 entry_touched = high >= entry
                 stop_touched = low <= stop
                 target_touched = high >= target
