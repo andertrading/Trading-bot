@@ -386,26 +386,38 @@ class TestPortfolioBacktest(unittest.TestCase):
             result_R=1.0,
             exit_price=110.0,
         ))
-        result = simulate_portfolio(
+        execution_costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 0,
+        }
+        high_risk = simulate_portfolio(
+            trades,
+            capital_usd=1000.0,
+            max_portfolio_risk_pct=0.03,
+            max_risk_per_trade_pct=0.0075,
+            execution_costs=execution_costs,
+        )
+        low_risk = simulate_portfolio(
             trades,
             capital_usd=1000.0,
             max_portfolio_risk_pct=0.03,
             max_risk_per_trade_pct=0.0025,
-            execution_costs={
-                "venue": "ETORO_REAL",
-                "stock_fee_per_side_usd": 1.0,
-                "crypto_rate_per_side": 0.01,
-                "spread_bps": 0,
-            },
+            execution_costs=execution_costs,
         )
-        summary = result["summary"]
-        self.assertEqual(summary["trades_considered"], 7)
-        self.assertEqual(summary["net_candidates_validated"], 7)
-        self.assertEqual(summary["gross_trades_accepted"], 6)
-        self.assertEqual(summary["gross_trades_rejected"], 1)
-        self.assertEqual(summary["trades_accepted"], 7)
+        high = high_risk["summary"]
+        low = low_risk["summary"]
+        self.assertEqual(high["trades_considered"], 7)
+        self.assertEqual(high["net_candidates_validated"], 7)
+        self.assertEqual(high["gross_trades_accepted"], 6)
+        self.assertEqual(high["gross_trades_rejected"], 1)
+        self.assertEqual(high["trades_accepted"], 6)
+        self.assertEqual(low["net_candidates_validated"], 7)
+        self.assertEqual(low["gross_trades_accepted"], 7)
+        self.assertEqual(low["trades_accepted"], 7)
         self.assertEqual(
-            {row["source_index"] for row in result["trades"]},
+            {row["source_index"] for row in low_risk["trades"]},
             set(range(7)),
         )
 
