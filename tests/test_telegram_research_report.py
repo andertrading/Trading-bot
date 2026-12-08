@@ -88,6 +88,9 @@ class TestTelegramResearchReport(unittest.TestCase):
         self.assertIn("5.00 USD", report)
         self.assertIn("suponiendo que el tamaño se ajusta al riesgo", report)
         self.assertIn("antes de costes y slippage", report)
+        self.assertIn("Riesgo de gap", report)
+        self.assertIn("el stop no garantiza el precio de salida", report)
+        self.assertIn("puede superar la pérdida teórica", report)
 
     def test_report_separates_strategy_reasons_from_validation_blockers(self):
         report = Bot.build_telegram_messages(self.scan)[1]
