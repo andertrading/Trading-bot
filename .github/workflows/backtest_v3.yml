@@ -156,6 +156,7 @@ jobs:
           test -f strategy_research_summary.csv
           test -f strategy_research_walkforward.csv
           test -f strategy_research_status.json
+          test -f strategy_research_broker_cost_scenarios.csv
           test -f strategy_research_net_aware_portfolio.csv
           test -f strategy_research_core_net_aware_portfolio.csv
           test -f strategy_research_mtf_asset_class_net_portfolio.csv
@@ -195,6 +196,7 @@ jobs:
               "strategy_research_synchronized_calendar.csv",
               "strategy_research_core_synchronized_calendar.csv",
               "strategy_research_coverage.csv",
+              "strategy_research_broker_cost_scenarios.csv",
               "strategy_research_history_calendar_coverage.csv",
               "strategy_research_core_history_calendar_coverage.csv",
               "strategy_research_synchronized_broker_cost_scenarios.csv",
@@ -606,6 +608,7 @@ jobs:
             strategy_research_synchronized_calendar.csv
             strategy_research_core_synchronized_calendar.csv
             strategy_research_coverage.csv
+            strategy_research_broker_cost_scenarios.csv
             strategy_research_status.json
             strategy_research_history_calendar_coverage.csv
             strategy_research_core_history_calendar_coverage.csv
