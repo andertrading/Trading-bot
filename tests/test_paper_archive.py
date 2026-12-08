@@ -273,6 +273,8 @@ class PaperArchiveCompactionTests(unittest.TestCase):
         second_record = build_archive_record(
             "paper_forward", "signal-2", closed_trade("signal-2")
         )
+        with self.assertRaisesRegex(ValueError, "at least one record"):
+            build_archive_segment_manifest("paper_forward", None, 0, [])
         first = build_archive_segment_manifest(
             "paper_forward", None, 0, [first_record]
         )
