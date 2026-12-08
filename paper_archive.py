@@ -256,14 +256,35 @@ def verify_reconciled_archive_bundle(
         raise ValueError("paper archive bundle fields are invalid")
     expected = build_reconciled_archive_bundle(ledger_name, paper_state)
     records = bundle.get("records")
-    if records != expected["records"]:
-        raise ValueError("paper archive bundle does not match the reconciled source ledger")
-    if bundle.get("manifest") != expected["manifest"]:
-        raise ValueError("paper archive bundle manifest does not match the source ledger")
+    if not isinstance(records, list):
+        raise ValueError("paper archive bundle records are invalid")
+
     if expected["manifest"] is None:
-        if records:
+        if records or bundle.get("manifest") is not None:
             raise ValueError("empty archive segment unexpectedly contains records")
         return True
+
+    # A committed segment may contain a deterministic prefix of the remaining
+    # archive records. This allows byte-bounded compaction to advance in safe
+    # steps while preserving the source order and append-only manifest chain.
+    expected_records = expected["records"]
+    if (
+        not records
+        or len(records) > len(expected_records)
+        or records != expected_records[:len(records)]
+    ):
+        raise ValueError(
+            "paper archive bundle does not match a prefix of the reconciled source ledger"
+        )
+
+    expected_manifest = build_archive_segment_manifest(
+        ledger_name,
+        expected["manifest"]["parent_manifest_id"],
+        expected["manifest"]["parent_record_count"],
+        records,
+    )
+    if bundle.get("manifest") != expected_manifest:
+        raise ValueError("paper archive bundle manifest does not match the source ledger")
     verify_archive_segment_manifest(bundle["manifest"], records)
     return True
 
