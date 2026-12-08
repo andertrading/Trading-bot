@@ -1361,6 +1361,8 @@ def main():
     synchronized_rows = []
     synchronized_cost_rows = []
     net_portfolio_rows = []
+    net_sizing_sweep_rows = []
+    sizing_caps = (0.0025, 0.005, 0.0075)
     for timeframe in timeframes:
         timeframe_window = calendar_summary["by_timeframe"][str(timeframe).lower()]
         if not timeframe_window["common_window_exists"]:
@@ -1428,6 +1430,39 @@ def main():
                         "spread_bps_scenario": spread_bps,
                         **net_portfolio["summary"],
                     })
+
+                    if (
+                        strategy_name == "daily_swing_donchian_breakout"
+                        and str(timeframe).lower() == "1d"
+                    ):
+                        for sizing_cap in sizing_caps:
+                            sized_portfolio = bt.simulate_portfolio(
+                                selected,
+                                capital_usd=bt.INITIAL_CAPITAL_USD,
+                                max_portfolio_risk_pct=0.03,
+                                max_risk_per_trade_pct=sizing_cap,
+                                execution_costs={
+                                    **cost_model,
+                                    "spread_bps": spread_bps,
+                                },
+                            )
+                            net_sizing_sweep_rows.append({
+                                "strategy": strategy_name,
+                                "timeframe": timeframe,
+                                "evaluation_period": "VALIDATION_ONLY",
+                                "validation_start_utc": validation_start.isoformat(),
+                                "validation_end_exclusive_utc": validation_end.isoformat(),
+                                "locked_holdout_start_utc": validation_end.isoformat(),
+                                "locked_holdout_end_utc": common_end,
+                                "candidate_trades_same_input": len(selected),
+                                "max_risk_per_trade_pct": sizing_cap,
+                                "max_portfolio_risk_pct": 0.03,
+                                "broker_scenario": broker_scenario,
+                                "fee_model_note": fee_model_note,
+                                "spread_bps_scenario": spread_bps,
+                                "net_scenario_status": "HYPOTHETICAL_NET_SCENARIO_NOT_VERIFIED",
+                                **sized_portfolio["summary"],
+                            })
             synchronized_rows.append({
                 "strategy": strategy_name,
                 "timeframe": timeframe,
@@ -1666,6 +1701,10 @@ def main():
     )
     pd.DataFrame(net_portfolio_rows).to_csv(
         "strategy_research_net_aware_portfolio.csv",
+        index=False,
+    )
+    pd.DataFrame(net_sizing_sweep_rows).to_csv(
+        "strategy_research_net_sizing_sweep.csv",
         index=False,
     )
     for portfolio_row in oos_portfolio_rows:
