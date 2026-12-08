@@ -275,15 +275,21 @@ def _paper_replay_cursor(signal, paper_states):
         signal.get("data_timestamp") or signal.get("generated_at"),
         "signal data timestamp",
     )
-    cursors = [baseline]
+    # The signal's original candle is only the fallback when either
+    # isolated ledger has never recorded progress. Once both ledgers have
+    # cursors, compare the provider's history against the slower ledger;
+    # keeping the original baseline in the minimum would report a permanent
+    # false gap after both ledgers had already advanced.
+    cursors = []
     for paper_state in paper_states:
         processed = paper_state.get("processed_bars", {}).get(signal_id)
-        if processed:
-            cursors.append(max(
-                baseline,
-                _parse_utc_cursor(processed, "paper processed-bar cursor"),
-            ))
-    return min(cursors)
+        if not processed:
+            return baseline
+        cursors.append(max(
+            baseline,
+            _parse_utc_cursor(processed, "paper processed-bar cursor"),
+        ))
+    return min(cursors) if cursors else baseline
 
 
 def _paper_replay_has_history_gap(signal, current, paper_states, timeframe):
