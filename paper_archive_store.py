@@ -46,7 +46,7 @@ class UpstashPaperArchiveStore:
         "local parent_commit = redis.call('GET', KEYS[5]); "
         "if not parent_commit then return -1 end; "
         "local parent_ok, parent_data = pcall(cjson.decode, parent_commit); "
-        "if (not parent_ok) or parent_data.manifest_id ~= parent then return -1 end; end; "
+        "if (not parent_ok) or type(parent_data) ~= 'table' or parent_data.manifest_id ~= parent then return -1 end; end; "
         "local manifest = redis.call('GET', KEYS[3]); "
         "if (not manifest) or redis.sha1hex(manifest) ~= ARGV[3] then return -1 end; "
         "for i = 6, #KEYS do "
