@@ -1,0 +1,72 @@
+name: Trading Bot 3.0 - Read-only legacy PAPER audit
+
+on:
+  push:
+    branches:
+      - audit/paper-legacy-readonly-20261208
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-legacy-readonly-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Auditar PAPER heredado (solo lectura)
+        shell: bash
+        run: |
+          set -o pipefail
+          python paper_ledger_migration_audit.py | tee paper-legacy-audit.json
+
+      - name: Resumen de auditoría
+        if: success()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          with open("paper-legacy-audit.json", encoding="utf-8") as handle:
+              report = json.load(handle)
+          print("## Auditoría PAPER heredado — solo lectura")
+          print()
+          print("**Resultado:**", report["migration_readiness"])
+          print()
+          print("**Escrituras realizadas en Upstash:**", report["writes_performed"])
+          print()
+          for ledger, item in report["legacy_ledgers"].items():
+              print(f"- **{ledger}:** {item['status']} — {item['trade_count']} operaciones; {item['processed_cursor_count']} cursores; archivo {item['archive']['status']}")
+          print()
+          print("**Bloqueos:**", len(report["blockers"]))
+          for blocker in report["blockers"]:
+              print("-", blocker)
+          print()
+          print(report["important_note"])
+          PY
+
+      - name: Guardar informe de auditoría
+        if: always() && hashFiles('paper-legacy-audit.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-legacy-readonly-audit
+          path: paper-legacy-audit.json
+          retention-days: 7
