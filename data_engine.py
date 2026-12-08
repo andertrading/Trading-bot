@@ -1363,18 +1363,20 @@ def _has_daily_gaps(df, asset):
         )
         return True
 
-    # El motor utiliza como máximo dos años para los indicadores
-    # operativos. Comprobar huecos solo dentro de esa ventana evita
-    # rechazar históricos por discontinuidades anteriores al periodo
-    # que realmente puede utilizar el sistema.
-    extended_daily_backtest = os.getenv(
-        "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
-    ).strip().lower() in {"1", "true", "yes", "on"}
-    recent_cutoff = (
-        session_dates[0]
-        if extended_daily_backtest
-        else session_dates[-1] - timedelta(days=730)
-    )
+    # Validate only the date range that the backtest will actually retain.
+    # BACKTEST_EXTENDED_DAILY_HISTORY may download older context for research
+    # or ETF repair, but backtest_v3 trims daily data to
+    # BACKTEST_DAILY_LOOKBACK_DAYS before indicators and trades are computed.
+    # Gaps before that cutoff must not invalidate an otherwise complete sample.
+    try:
+        lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "730"))
+    except (TypeError, ValueError):
+        logger.error("BACKTEST_DAILY_LOOKBACK_DAYS inválido | %s", asset)
+        return True
+    if lookback_days < 1 or lookback_days > 3650:
+        logger.error("BACKTEST_DAILY_LOOKBACK_DAYS fuera de rango | %s", asset)
+        return True
+    recent_cutoff = session_dates[-1] - timedelta(days=lookback_days)
 
     if asset in CRYPTO_ASSETS:
         recent_timestamps = timestamps[
