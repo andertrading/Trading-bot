@@ -1202,6 +1202,7 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
     def test_same_bar_exit_cannot_release_cash_for_another_same_bar_entry(self):
         existing = signal("existing-open")
         existing["stop"] = 99.0
+        existing["target"] = 102.0
         process_signal_bar(
             self.state,
             existing,
@@ -1226,6 +1227,7 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
 
         newcomer = signal("same-candle-new-entry")
         newcomer["stop"] = 99.0
+        newcomer["target"] = 102.0
         process_signal_bar(
             self.state,
             newcomer,
