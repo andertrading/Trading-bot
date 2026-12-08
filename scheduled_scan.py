@@ -347,10 +347,11 @@ def _bar_history_has_gap_after_cursor(current, asset, timeframe, cursor):
             timestamps = [_parse_utc_cursor(latest, "paper data timestamp")]
 
     try:
+        ordered_timestamps = sorted(set(timestamps))
         expected = next_expected_completed_bar_timestamp(
             asset, timeframe, cursor
         ).to_pydatetime()
-        for timestamp in sorted(set(timestamps)):
+        for timestamp in ordered_timestamps:
             if timestamp <= cursor or timestamp < expected:
                 continue
             if timestamp > expected:
@@ -358,6 +359,24 @@ def _bar_history_has_gap_after_cursor(current, asset, timeframe, cursor):
             expected = next_expected_completed_bar_timestamp(
                 asset, timeframe, timestamp
             ).to_pydatetime()
+
+        # data_timestamp is the provider's newest completed candle. If it is
+        # newer than the final serialized bar, the returned replay history is
+        # truncated at the tail; if it is older, the payload is inconsistent.
+        reported_latest = current.get("data_timestamp")
+        if reported_latest and isinstance(bars, list) and bars:
+            reported_latest = _parse_utc_cursor(
+                reported_latest, "paper data timestamp"
+            )
+            final_bar = ordered_timestamps[-1]
+            if reported_latest < final_bar:
+                return True
+            if reported_latest > final_bar:
+                expected_after_final = next_expected_completed_bar_timestamp(
+                    asset, timeframe, final_bar
+                ).to_pydatetime()
+                if reported_latest >= expected_after_final:
+                    return True
     except (TypeError, ValueError, OverflowError):
         return True
     return False
