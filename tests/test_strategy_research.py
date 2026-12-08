@@ -5,6 +5,7 @@ import pandas as pd
 from strategy_research import (
     _chronological_period_bounds,
     _out_of_sample_trades,
+    _research_window_trades,
     _walk_forward_rows,
     _snapshot_coverage,
     _broker_cost_sensitivity_rows,
@@ -484,6 +485,8 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
              "exit_time": "2025-01-06T00:00:00Z", "result_R": 1.0},
             {"timeframe": "15m", "entry_time": "2025-01-20T00:00:00Z",
              "exit_time": "2025-01-21T00:00:00Z", "result_R": 2.0},
+            {"timeframe": "15m", "entry_time": "2025-01-28T00:00:00Z",
+             "exit_time": "2025-01-29T00:00:00Z", "result_R": 99.0},
             {"timeframe": "1d", "entry_time": "2025-01-20T00:00:00Z",
              "exit_time": "2025-01-22T00:00:00Z", "result_R": 3.0},
             {"timeframe": "15m", "entry_time": "2025-02-01T00:00:00Z",
@@ -685,21 +688,27 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             "2026-01-01 00:00:00",
         )
         self.assertIsNotNone(bounds)
-        start, early_end, end, folds = bounds
+        start, development_end, end, folds = bounds
+        validation_end = folds[-1][1]
         self.assertEqual(str(start.tz), "UTC")
         self.assertEqual(str(end.tz), "UTC")
         self.assertEqual(len(folds), 3)
-        self.assertEqual(early_end, start + (end - start) * 0.5)
+        self.assertEqual(development_end, start + (end - start) * 0.5)
+        self.assertEqual(validation_end, start + (end - start) * 0.85)
+        self.assertLess(validation_end, end)
 
     def test_oos_cutoff_uses_full_history_not_first_or_last_trade(self):
         bounds = _chronological_period_bounds(
             "2025-01-01T00:00:00Z",
             "2026-01-01T00:00:00Z",
         )
-        _, early_end, _, _ = bounds
+        _, development_end, _, folds = bounds
+        validation_end = folds[-1][1]
         trades = [
             {"entry_time": "2025-01-02T00:00:00Z",
              "exit_time": "2025-01-03T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-10-30T00:00:00Z",
+             "exit_time": "2025-10-31T00:00:00Z", "result_R": 2.0},
             {"entry_time": "2025-12-30T00:00:00Z",
              "exit_time": "2025-12-31T00:00:00Z", "result_R": -1.0},
         ]
@@ -707,14 +716,17 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             trades, "2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"
         )
         self.assertEqual(len(selected), 1)
-        self.assertEqual(selected[0]["entry_time"], "2025-12-30T00:00:00Z")
-        self.assertGreater(pd.Timestamp(selected[0]["entry_time"]), early_end)
+        self.assertEqual(selected[0]["entry_time"], "2025-10-30T00:00:00Z")
+        self.assertGreater(pd.Timestamp(selected[0]["entry_time"]), development_end)
+        self.assertLess(pd.Timestamp(selected[0]["exit_time"]), validation_end)
 
 
-    def test_oos_selector_excludes_trades_that_exit_after_history_window(self):
+    def test_oos_selector_excludes_trades_that_exit_after_validation_boundary(self):
         trades = [
             {"entry_time": "2025-08-01T00:00:00Z",
-             "exit_time": "2025-12-20T00:00:00Z", "result_R": 1.0},
+             "exit_time": "2025-10-20T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-08-01T00:00:00Z",
+             "exit_time": "2025-12-20T00:00:00Z", "result_R": 2.0},
             {"entry_time": "2025-08-01T00:00:00Z",
              "exit_time": "2026-01-02T00:00:00Z", "result_R": 9.0},
             {"entry_time": "2025-07-01T00:00:00Z",
@@ -726,15 +738,31 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0]["result_R"], 1.0)
 
+    def test_research_window_discards_locked_holdout_and_cross_boundary_trades(self):
+        trades = [
+            {"entry_time": "2025-01-02T00:00:00Z",
+             "exit_time": "2025-01-03T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-10-30T00:00:00Z",
+             "exit_time": "2025-10-31T00:00:00Z", "result_R": 2.0},
+            {"entry_time": "2025-10-30T00:00:00Z",
+             "exit_time": "2025-11-20T00:00:00Z", "result_R": 99.0},
+            {"entry_time": "2025-12-30T00:00:00Z",
+             "exit_time": "2025-12-31T00:00:00Z", "result_R": 100.0},
+        ]
+        selected = _research_window_trades(
+            trades, "2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"
+        )
+        self.assertEqual([trade["result_R"] for trade in selected], [1.0, 2.0])
+
     def test_walk_forward_excludes_trades_resolving_after_each_fold(self):
         start = "2025-01-01T00:00:00Z"
         end = "2026-01-01T00:00:00Z"
         bounds = _chronological_period_bounds(start, end)
-        _, early_end, _, folds = bounds
+        _, development_end, _, folds = bounds
         fold1_start, fold1_end = folds[0]
         fold2_start, fold2_end = folds[1]
         trades = [
-            {"entry_time": (early_end + pd.Timedelta(days=1)).isoformat(),
+            {"entry_time": (development_end + pd.Timedelta(days=1)).isoformat(),
              "exit_time": (fold1_end - pd.Timedelta(days=1)).isoformat(),
              "result_R": 1.0, "duration_bars": 2},
             {"entry_time": (fold1_end - pd.Timedelta(days=2)).isoformat(),
@@ -753,6 +781,13 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(fold1["total_R"], 1.0)
         self.assertEqual(fold2["trades"], 1)
         self.assertEqual(fold2["total_R"], -1.0)
+        locked = next(
+            row for row in rows
+            if row["period"] == "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED"
+        )
+        self.assertEqual(locked["evaluation_status"], "LOCKED_NOT_EVALUATED")
+        self.assertTrue(locked["holdout_locked"])
+        self.assertNotIn("trades", locked)
 
     def test_invalid_or_missing_history_bounds_fail_closed(self):
         self.assertIsNone(_chronological_period_bounds(None, None))
