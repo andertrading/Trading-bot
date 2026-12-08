@@ -653,10 +653,14 @@ def _simulate_portfolio_net(
         })
 
     result = _empty_result(capital)
-    result["summary"]["trades_considered"] = len(trades or [])
+    result["summary"]["trades_considered"] = len(all_trades)
     result["summary"]["portfolio_risk_limit_pct"] = portfolio_pct * 100
     result["summary"]["gross_ending_equity_usd"] = gross["summary"]["ending_equity_usd"]
     result["summary"]["gross_pnl_usd"] = gross["summary"]["gross_pnl_usd"]
+    result["summary"]["gross_trades_accepted"] = gross["summary"]["trades_accepted"]
+    result["summary"]["gross_trades_rejected"] = gross["summary"]["trades_rejected"]
+    result["summary"]["gross_pnl_on_net_accepted_trades_usd"] = 0.0
+    result["summary"]["gross_ending_equity_on_net_accepted_trades_usd"] = capital
     result["summary"]["gross_return_pct"] = gross["summary"]["gross_return_pct"]
     result["rejections"] = list(gross["rejections"]) + scenario_exclusions
 
@@ -938,8 +942,10 @@ def _simulate_portfolio_net(
     result["summary"].update({
         "scenario_status": "HYPOTHETICAL_NET_SCENARIO_NOT_VERIFIED",
         "ending_equity_usd": round(equity, 8),
-        "gross_ending_equity_usd": round(capital + gross_pnl_total, 8),
-        "gross_pnl_usd": round(gross_pnl_total, 8),
+        "gross_pnl_on_net_accepted_trades_usd": round(gross_pnl_total, 8),
+        "gross_ending_equity_on_net_accepted_trades_usd": round(
+            capital + gross_pnl_total, 8
+        ),
         "net_pnl_usd": round(equity - capital, 8),
         "net_costs_total_usd": round(total_costs, 8),
         "entry_costs_usd": round(total_entry_costs, 8),
