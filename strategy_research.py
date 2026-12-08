@@ -919,7 +919,7 @@ def _truncate_history_to_validation(data):
     validation_end = bounds[3][-1][1]
     full_index = pd.to_datetime(data.index, utc=True, errors="coerce")
     mask = (~pd.isna(full_index)) & (full_index < validation_end)
-    truncated = data.iloc[list(pd.RangeIndex(len(data))[mask])].copy()
+    truncated = data.iloc[mask].copy()
     return truncated, (history_start, history_end), validation_end
 
 
