@@ -672,6 +672,20 @@ class TestNextExpectedCompletedBars(unittest.TestCase):
         )
         self.assertEqual(daily.isoformat(), "2026-12-07T00:00:00+00:00")
 
+        london_early_close = engine.next_expected_completed_bar_timestamp(
+            "CNDX", "15m", "2026-07-03T15:15:00+00:00"
+        )
+        self.assertEqual(
+            london_early_close.isoformat(), "2026-07-06T07:00:00+00:00"
+        )
+
+        ny_early_close = engine.next_expected_completed_bar_timestamp(
+            "AAPL", "15m", "2026-11-27T17:45:00+00:00"
+        )
+        self.assertEqual(
+            ny_early_close.isoformat(), "2026-11-30T14:30:00+00:00"
+        )
+
     def test_next_expected_completed_bar_rejects_naive_cursor(self):
         with self.assertRaisesRegex(ValueError, "timezone"):
             engine.next_expected_completed_bar_timestamp(
