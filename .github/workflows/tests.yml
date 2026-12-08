@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - ops/upstash-isolated-probe-ci-20261208
 
   pull_request:
     branches:
