@@ -372,6 +372,8 @@ def build_archive_segment_manifest(
             "signal_id": record["signal_id"],
             "checksum_sha256": record["checksum_sha256"],
         })
+    if not descriptors:
+        raise ValueError("archive segment must contain at least one record")
     descriptors.sort(key=lambda item: item["archive_id"])
     body = {
         "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
