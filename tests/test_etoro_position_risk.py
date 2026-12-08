@@ -62,33 +62,18 @@ def quote(instrument_id=101, bid="99", ask="101"):
 
 
 class InstrumentBreakdownClientTests(unittest.TestCase):
-    def test_instrument_breakdown_uses_read_only_endpoint_and_cid_header(self):
+    def test_instrument_breakdown_is_disabled_without_network(self):
         session = Mock()
-        session.request.return_value = Mock(
-            status_code=200,
-            headers={},
-            json=lambda: {"accountCurrency": "USD", "timestamp": "2026-11-21T22:30:00Z", "instruments": []},
-        )
         client = EtoroReadOnlyClient("app-key", "user-key", session=session)
-        response = client.get_instrument_breakdown(12345)
-        self.assertEqual(response.status_code, 200)
-        args, kwargs = session.request.call_args
-        self.assertEqual(args[0], "GET")
-        self.assertTrue(args[1].endswith("/api/v2/trading/info/instrument-breakdown"))
-        self.assertEqual(kwargs["headers"]["CID"], "12345")
-        self.assertEqual(kwargs["headers"]["x-api-key"], "app-key")
-        self.assertEqual(kwargs["params"], {
-            "positionLevel": "Normal",
-            "orderLevel": "Normal",
-            "mirrorLevel": "None",
-        })
-        self.assertIsNone(kwargs["json"])
+        with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
+            client.get_instrument_breakdown(12345)
+        session.request.assert_not_called()
 
-    def test_invalid_cid_is_rejected_without_request(self):
+    def test_instrument_breakdown_never_accepts_personal_client_ids(self):
         session = Mock()
         client = EtoroReadOnlyClient("app-key", "user-key", session=session)
-        for value in (0, -1, True, "123"):
-            with self.subTest(value=value), self.assertRaises(ValueError):
+        for value in (0, -1, True, "123", 12345):
+            with self.subTest(value=value), self.assertRaises(EtoroAPIError):
                 client.get_instrument_breakdown(value)
         session.request.assert_not_called()
 
@@ -262,46 +247,36 @@ class PositionGrossStopRiskTests(unittest.TestCase):
         with self.assertRaises(EtoroAPIError):
             calculate_account_stop_risk_usd({9999: position()}, {101: quote()}, {101: "STOCK"})
 
-    def test_end_to_end_read_only_path_fetches_breakdown_and_quotes(self):
-        pnl_position = {
-            "positionId": 7001,
-            "instrumentId": 101,
-            "cid": 123,
-        }
+    def test_account_stop_risk_from_client_is_disabled_without_personal_reads(self):
         snapshot = EtoroAccountSnapshot(
             account_currency="USD",
             account_currency_source="bot_configuration",
             client_id=123,
             available_cash=Decimal("500"),
             unrealized_pnl=Decimal("0"),
-            positions=(pnl_position,),
+            positions=({"positionId": 7001, "instrumentId": 101, "cid": 123},),
             has_unbounded_stop_risk=False,
         )
         client = Mock()
-        client.get_instrument_breakdown.return_value = EtoroResponse(breakdown(), 200, {})
-        client.get_realtime_quotes.return_value = {101: quote()}
-        result = calculate_account_stop_risk_from_client(client, snapshot, NOW, {101: "STOCK"})
-        self.assertEqual(result["gross_stop_risk_usd"], Decimal("8"))
-        self.assertEqual(result["modeled_risk_usd"], Decimal("10"))
-        self.assertIsNone(result["risk_usd"])
-        client.get_instrument_breakdown.assert_called_once_with(123)
-        client.get_realtime_quotes.assert_called_once_with([101], NOW)
+        with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
+            calculate_account_stop_risk_from_client(client, snapshot, NOW, {101: "STOCK"})
+        client.get_instrument_breakdown.assert_not_called()
+        client.get_realtime_quotes.assert_not_called()
 
-    def test_end_to_end_path_rejects_instrument_mismatch(self):
-        pnl_position = {"positionId": 7001, "instrumentId": 999, "cid": 123}
+    def test_account_stop_risk_from_client_never_fetches_instrument_breakdown(self):
         snapshot = EtoroAccountSnapshot(
             account_currency="USD",
             account_currency_source="bot_configuration",
             client_id=123,
             available_cash=Decimal("500"),
             unrealized_pnl=Decimal("0"),
-            positions=(pnl_position,),
+            positions=({"positionId": 7001, "instrumentId": 999, "cid": 123},),
             has_unbounded_stop_risk=False,
         )
         client = Mock()
-        client.get_instrument_breakdown.return_value = EtoroResponse(breakdown(), 200, {})
         with self.assertRaises(EtoroAPIError):
             calculate_account_stop_risk_from_client(client, snapshot, NOW, {999: "STOCK"})
+        client.get_instrument_breakdown.assert_not_called()
         client.get_realtime_quotes.assert_not_called()
 
     def test_missing_quote_blocks_aggregate(self):
