@@ -234,6 +234,15 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 
+def _price_adjustment_policy_for_asset(asset, interval):
+    """Return the persisted OHLC adjustment policy for the selected market."""
+    if interval == "15m":
+        return "raw_unadjusted_intraday"
+    if asset in CRYPTO_ASSETS:
+        return "raw_unadjusted_crypto_spot"
+    return "split_adjusted_ohlc_no_dividend_adjustment"
+
+
 def _provider_for_asset(asset, interval):
     if (
         interval == "1d"
@@ -2019,10 +2028,8 @@ def _simulate_candidate(
         "pnl_per_unit": round(pnl_per_unit, 6),
         "result_R": round(result_r, 4),
         "data_source": _provider_for_asset(asset, interval),
-        "price_adjustment_policy": (
-            "raw_unadjusted_intraday"
-            if interval == "15m"
-            else "split_adjusted_ohlc_no_dividend_adjustment"
+        "price_adjustment_policy": _price_adjustment_policy_for_asset(
+            asset, interval
         ),
         "costs_included": False,
         "known_fee_cost_model_applied": True,
