@@ -681,6 +681,67 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(loaded["external_writer_marker"], "preserved")
         self.assertIn(signal["signal_id"], loaded["signals"])
 
+
+
+    def test_upstash_cas_fails_closed_after_bounded_conflicts(self):
+        remote = {
+            "state": json.dumps({"schema_version": 1, "signals": {}})
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote["state"]})
+
+        def always_conflict(url, data=None, **kwargs):
+            return FakeResponse({"result": 0})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post", side_effect=always_conflict
+        ) as post_mock:
+            store = UpstashSignalStateStore(
+                "https://example.upstash.io", "test-token"
+            )
+            signal = build_signal_record(candidate(), NOW, 30)
+            with self.assertRaisesRegex(RuntimeError, "changed repeatedly"):
+                store.upsert(signal)
+
+        self.assertEqual(post_mock.call_count, 5)
+        self.assertNotIn(signal["signal_id"], json.loads(remote["state"])["signals"])
+
+    def test_upstash_single_paper_ledger_cas_preserves_other_ledger(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {},
+                "paper_forward_verified": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {"keep": {"status": "OPEN"}},
+                },
+            })
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote["state"]})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote),
+        ):
+            store = UpstashSignalStateStore(
+                "https://example.upstash.io", "test-token"
+            )
+            store.update_paper_state({
+                "execution_mode": "PAPER_ONLY",
+                "trades": {"new": {"status": "CLOSED"}},
+            })
+
+        loaded = json.loads(remote["state"])
+        self.assertEqual(
+            loaded["paper_forward_verified"]["trades"]["keep"]["status"], "OPEN"
+        )
+        self.assertEqual(
+            loaded["paper_forward"]["trades"]["new"]["status"], "CLOSED"
+        )
+
     def test_upstash_atomic_paper_update_rejects_live_ledger(self):
         store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
         with self.assertRaisesRegex(ValueError, "PAPER_ONLY"):
