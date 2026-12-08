@@ -8,6 +8,7 @@ and deletes it immediately. If cleanup fails, the TTL is the fallback.
 from __future__ import annotations
 
 import getpass
+import os
 import secrets
 import sys
 from urllib.parse import urlparse
@@ -107,8 +108,16 @@ def run_probe(url: str, token: str, post=requests.post) -> dict:
 
 def main() -> int:
     print("Prueba aislada Upstash — no toca tradingbot:signals:v1 ni libros PAPER.")
-    url = input("Upstash REST URL (HTTPS): ").strip()
-    token = getpass.getpass("Upstash REST token (entrada oculta): ")
+    env_url = os.getenv("UPSTASH_REDIS_REST_URL")
+    env_token = os.getenv("UPSTASH_REDIS_REST_TOKEN")
+    if env_url or env_token:
+        if not env_url or not env_token:
+            print("RESULTADO: FAIL — faltan variables de conexión; no se ha enviado ninguna petición.")
+            return 1
+        url, token = env_url, env_token
+    else:
+        url = input("Upstash REST URL (HTTPS): ").strip()
+        token = getpass.getpass("Upstash REST token (entrada oculta): ")
     try:
         result = run_probe(url, token)
     except UpstashProbeError as exc:
