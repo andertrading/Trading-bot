@@ -408,6 +408,12 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "lost response"):
                 store.finalize_bundle(bundle, source_raw, "paper_forward")
+            later_state = json.loads(remote["tradingbot:signals:v1"])
+            later_state["later_scheduler_update"] = "preserved"
+            remote["tradingbot:signals:v1"] = json.dumps(
+                later_state, sort_keys=True
+            )
+            remote["tradingbot:paper-archive:v1:paper_forward:head"] = "later-head"
             receipt = store.finalize_bundle(
                 bundle, source_raw, "paper_forward"
             )
@@ -415,6 +421,7 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "ALREADY_COMMITTED")
         self.assertEqual(state["finalize_calls"], 2)
         compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+        self.assertTrue(compacted_payload["later_scheduler_update"] == "preserved")
         self.assertTrue(
             compacted_payload["paper_forward"]["trades"]["signal-1"]["archived"]
         )
