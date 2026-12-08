@@ -1113,6 +1113,9 @@ def _validate_realized_ledger(state: dict, closed_trades: list[dict]) -> None:
     for trade in closed_trades:
         if not isinstance(trade, dict):
             raise ValueError("closed paper trade record is invalid")
+        cost_mode = trade.get("cost_mode")
+        if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+            raise ValueError("closed trade cost mode is invalid")
         gross = _finite_amount(
             trade.get("gross_pnl_usd"), "closed_trade.gross_pnl_usd"
         )
