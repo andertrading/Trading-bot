@@ -920,6 +920,12 @@ def _simulate_portfolio_net(
                     "total_cost_usd": position["total_cost_usd"],
                     "realized_pnl_usd": round(position["realized_pnl_usd"], 8),
                     "net_result_R": round(position["net_result_R"], 8),
+                    "loss_beyond_planned_gross_stop_risk_usd": round(
+                        position["loss_beyond_planned_gross_stop_risk_usd"], 8
+                    ),
+                    "exceeded_planned_gross_stop_risk": bool(
+                        position["exceeded_planned_gross_stop_risk"]
+                    ),
                     "equity_after_exit_usd": round(equity, 8),
                     "costs_included": True,
                     "costs_verified": False,
@@ -974,6 +980,19 @@ def _simulate_portfolio_net(
         "peak_open_risk_usd": round(peak_open_risk, 8),
         "peak_open_risk_pct_of_equity": round(peak_open_risk_pct, 6),
         "risk_limit_breach_events": risk_limit_breach_events,
+        "trades_exceeding_planned_gross_stop_risk": sum(
+            row["exceeded_planned_gross_stop_risk"] for row in accepted_rows
+        ),
+        "total_loss_beyond_planned_gross_stop_risk_usd": round(sum(
+            row["loss_beyond_planned_gross_stop_risk_usd"] for row in accepted_rows
+        ), 8),
+        "max_loss_beyond_planned_gross_stop_risk_usd": round(max(
+            (
+                row["loss_beyond_planned_gross_stop_risk_usd"]
+                for row in accepted_rows
+            ),
+            default=0.0,
+        ), 8),
         "peak_open_notional_usd": round(peak_open_notional, 8),
         "portfolio_risk_limit_pct": portfolio_pct * 100,
     })
