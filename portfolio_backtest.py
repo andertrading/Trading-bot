@@ -545,7 +545,8 @@ def _scenario_side_cost(asset, notional_usd, execution_costs):
 def _validate_execution_costs(execution_costs):
     if not isinstance(execution_costs, dict):
         raise ValueError("execution_costs debe ser un objeto")
-    if str(execution_costs.get("venue", "")).upper() != "ETORO_REAL":
+    venue = str(execution_costs.get("venue", "")).upper()
+    if venue not in {"ETORO_REAL", "HYBRID_ETORO_BITVAVO_USDC"}:
         raise ValueError("venue de costes no admitido")
     stock_fee = execution_costs.get("stock_fee_per_side_usd")
     crypto_rate = execution_costs.get("crypto_rate_per_side")
