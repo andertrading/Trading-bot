@@ -381,8 +381,12 @@ def run_scheduled_scan(timeframe: str) -> dict:
     if timeframe not in {"15m", "1d"}:
         raise ValueError("Temporalidad no admitida: use 15m o 1d")
 
-    alerts_enabled = bool(SIGNAL_ALERTS_ENABLED and STRATEGY_VALIDATED)
-    if SIGNAL_ALERTS_ENABLED and not STRATEGY_VALIDATED:
+    # Only the production daily book may emit operational Telegram alerts.
+    # The 15m ledger is research-only even after the daily strategy is validated.
+    alerts_enabled = bool(
+        timeframe == "1d" and SIGNAL_ALERTS_ENABLED and STRATEGY_VALIDATED
+    )
+    if timeframe == "1d" and SIGNAL_ALERTS_ENABLED and not STRATEGY_VALIDATED:
         logger.warning(
             "TELEGRAM ALERTS HELD | strategy has not passed the validation gate"
         )
