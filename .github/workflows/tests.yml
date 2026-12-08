@@ -14,6 +14,7 @@ on:
       - research/paper-archive-envelope-ci2-20261208
       - fix/upstash-paper-state-cas-ci-20261208
       - feat/paper-archive-compact-ledger-20261208
+      - feat/paper-archive-upstash-staging-20261208
 
   workflow_dispatch:
 
