@@ -268,6 +268,7 @@ class TestPortfolioBacktest(unittest.TestCase):
 
     def test_reports_realized_loss_beyond_planned_gross_stop_risk(self):
         trade = self.make_trade(result_R=-1.5)
+        trade["exit_reason"] = "STOP_GAP"
         result = simulate_portfolio([trade], capital_usd=1000.0)
         row = result["trades"][0]
         summary = result["summary"]
