@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import requests
 
 import data_engine as engine
 
@@ -1635,7 +1636,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
             )
 
         self.assertIsNone(result)
-        output = "\\n".join(captured.output)
+        output = "\n".join(captured.output)
         self.assertIn("exception=HTTPError", output)
         self.assertIn("status=401", output)
         self.assertIn("reason=Unauthorized", output)
