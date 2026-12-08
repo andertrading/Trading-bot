@@ -217,6 +217,10 @@ class UpstashPaperArchiveStore:
 
     def estimate_bundle(self, bundle: dict) -> dict:
         """Estimate archive bytes and Redis command count without network access."""
+        if allow_archive_writes is not True:
+            raise PermissionError(
+                "PAPER archive staging requires allow_archive_writes=True"
+            )
         manifest, records = self._verify_bundle(bundle)
         record_values = [
             (self._record_key(record), self._canonical_json(record))
@@ -261,7 +265,9 @@ class UpstashPaperArchiveStore:
             "note": "Byte estimate excludes Redis key/index overhead and existing database usage.",
         }
 
-    def stage_bundle(self, bundle: dict) -> dict:
+    def stage_bundle(
+        self, bundle: dict, *, allow_archive_writes: bool = False
+    ) -> dict:
         """Write immutable records, write the manifest last, then read all back.
 
         A crash during staging leaves only unreferenced immutable keys. Retrying
@@ -590,7 +596,7 @@ class UpstashPaperArchiveStore:
 
         # Preflight the final atomic request before staging anything. If it is
         # too large, fail without consuming archive storage or leaving orphans.
-        self.stage_bundle(bundle)
+        self.stage_bundle(bundle, allow_archive_writes=True)
 
         response = requests.post(
             self.url,
