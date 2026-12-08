@@ -25,6 +25,8 @@ jobs:
       BACKTEST_SNAPSHOT_DIR: historicos_backtest_v3
       BACKTEST_DAILY_YAHOO_FALLBACK: "true"
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
+      # Historical research only: use the maximum supported 10-year daily window.
+      BACKTEST_DAILY_LOOKBACK_DAYS: "3650"
       BACKTEST_ASSETS: ${{ inputs.assets }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
