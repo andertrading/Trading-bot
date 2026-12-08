@@ -432,6 +432,15 @@ def run_scheduled_scan(timeframe: str) -> dict:
             continue
         current = by_asset.get(stored_signal.get("asset"))
         if not current or current.get("data_valid") is not True:
+            # An active signal without validated market history is also a
+            # portfolio-wide replay gap. Skipping only this asset would let
+            # other assets advance shared cash/risk beyond an unknown candle.
+            paper_replay_gaps += 1
+            replay_gap_assets.add(str(stored_signal.get("asset", "")).upper())
+            logger.error(
+                "PAPER REPLAY HELD | %s | active asset has no valid market history",
+                signal_id,
+            )
             continue
         if _paper_replay_has_history_gap(
             stored_signal,
