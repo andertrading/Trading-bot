@@ -225,6 +225,43 @@ class PaperArchiveCompactionTests(unittest.TestCase):
         )
         self.assertEqual(state, original, "compaction must not mutate its input")
 
+
+    def test_compaction_preserves_multi_trade_drawdown_and_timeframe_groups(self):
+        from paper_forward import paper_summary
+
+        first = closed_trade("signal-1")
+        second = closed_trade("signal-2")
+        second.update({
+            "asset": "ETH",
+            "timeframe": "1d",
+            "entry_fill_price": 200.0,
+            "exit_fill_price": 190.0,
+            "gross_pnl_usd": -1.0,
+            "result_r": -0.4,
+            "entry_timestamp": "2026-12-08T10:00:00+00:00",
+            "exit_timestamp": "2026-12-08T10:15:00+00:00",
+            "exit_reason": "STOP",
+        })
+        state = reconciled_paper_state(first)
+        state["trades"]["signal-2"] = second
+        state["realized_gross_pnl_usd"] = 0.0
+        state["equity_usd"] = 1000.0
+        state["peak_equity_usd"] = 1001.0
+        bundle = build_reconciled_archive_bundle("paper_forward", state)
+
+        compacted = compact_reconciled_paper_state(
+            "paper_forward", state, bundle
+        )
+
+        self.assertEqual(paper_summary(state), paper_summary(compacted))
+        self.assertEqual(len(bundle["records"]), 2)
+        self.assertEqual(
+            paper_summary(compacted)["by_timeframe"]["15m"]["closed_trades"], 1
+        )
+        self.assertEqual(
+            paper_summary(compacted)["by_timeframe"]["1d"]["closed_trades"], 1
+        )
+
     def test_compaction_rejects_unverified_or_incomplete_archive_bundle(self):
         state = reconciled_paper_state()
         bundle = build_reconciled_archive_bundle("paper_forward", state)
