@@ -183,8 +183,11 @@ def fake_finalization_backend(remote, *, mutate_before_finalize=None, lose_respo
         if expected_parent == missing:
             if current_head is not None:
                 return FakeResponse({"result": 0})
-        elif current_head != expected_parent:
-            return FakeResponse({"result": 0})
+        else:
+            if current_head != expected_parent:
+                return FakeResponse({"result": 0})
+            if remote.get(keys[4]) is None:
+                return FakeResponse({"result": -1})
 
         manifest_raw = remote.get(manifest_key)
         if (
@@ -193,7 +196,7 @@ def fake_finalization_backend(remote, *, mutate_before_finalize=None, lose_respo
         ):
             return FakeResponse({"result": -1})
 
-        record_keys = keys[4:]
+        record_keys = keys[5:]
         record_digests = args[6:]
         if len(record_keys) != len(record_digests):
             raise AssertionError("record key/digest count mismatch")
