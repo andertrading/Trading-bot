@@ -1668,6 +1668,36 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
         self.assertIn("status=sin respuesta HTTP", output)
         self.assertNotIn("secret", output)
 
+    def test_rate_limit_logs_http_429_without_retrying_or_leaking_key(self):
+        class Response:
+            status_code = 429
+            reason = "Too Many Requests"
+
+        error = requests.HTTPError("429 Client Error")
+        error.response = Response()
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ) as request,
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        request.assert_called_once()
+        output = "\\n".join(captured.output)
+        self.assertIn("status=429", output)
+        self.assertIn("reason=Too Many Requests", output)
+        self.assertNotIn("secret", output)
+
 
 # ---------------------------------------------------------------------
 # HUECOS EN HISTÓRICOS DIARIOS
