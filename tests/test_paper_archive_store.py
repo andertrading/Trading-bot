@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import unittest
@@ -383,8 +384,14 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             receipt = store.finalize_bundle(
                 bundle, source_raw, "paper_forward"
             )
+            compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+            audit = store.verify_paper_state_archive(
+                "paper_forward", compacted_payload["paper_forward"]
+            )
 
         self.assertEqual(receipt["status"], "COMMITTED")
+        self.assertEqual(audit["status"], "PAPER_STATE_ARCHIVE_VERIFIED")
+        self.assertEqual(audit["record_count"], 1)
         self.assertEqual(
             remote["tradingbot:paper-archive:v1:paper_forward:head"],
             bundle["manifest"]["manifest_id"],
@@ -398,6 +405,41 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             source["paper_forward_verified"],
         )
         self.assertEqual(compacted_payload["signals"], source["signals"])
+
+
+    def test_archive_audit_rejects_tampered_trade_reference_and_record(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        remote = {"tradingbot:signals:v1": source_raw}
+        fake_get, fake_post, _ = fake_finalization_backend(remote)
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            store.finalize_bundle(bundle, source_raw, "paper_forward")
+            compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+            bad_paper_state = copy.deepcopy(compacted_payload["paper_forward"])
+            bad_paper_state["trades"]["signal-1"]["archive_checksum_sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "reference does not match"):
+                store.verify_paper_state_archive(
+                    "paper_forward", bad_paper_state
+                )
+
+            record = bundle["records"][0]
+            record_key = (
+                "tradingbot:paper-archive:v1:paper_forward:record:"
+                + record["archive_id"]
+            )
+            remote[record_key] = remote[record_key] + " "
+            with self.assertRaisesRegex(ValueError, "not canonical JSON"):
+                store.verify_paper_state_archive(
+                    "paper_forward", compacted_payload["paper_forward"]
+                )
 
     def test_finalize_retries_safely_after_commit_response_is_lost(self):
         source = finalization_source()
@@ -438,85 +480,83 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
 
 
     def test_finalize_second_segment_requires_parent_commit_marker(self):
-        from paper_archive import compact_reconciled_paper_state
-
-        first_source = finalization_source()
+        source = finalization_source()
+        first_source_raw = json.dumps(
+            source, sort_keys=True, separators=(",", ":")
+        )
         first_bundle = build_reconciled_archive_bundle(
-            "paper_forward", first_source["paper_forward"]
+            "paper_forward", source["paper_forward"]
         )
-        first_compacted = compact_reconciled_paper_state(
-            "paper_forward", first_source["paper_forward"], first_bundle
-        )
-        second_paper = json.loads(json.dumps(first_compacted))
-        second_trade = closed_trade("signal-2")
-        second_trade.update({
-            "asset": "ETH",
-            "timeframe": "1d",
-            "entry_fill_price": 200.0,
-            "exit_fill_price": 190.0,
-            "gross_pnl_usd": -1.0,
-            "result_r": -0.4,
-            "exit_reason": "STOP",
-        })
-        second_paper["trades"]["signal-2"] = second_trade
-        second_paper["realized_gross_pnl_usd"] = 0.0
-        second_paper["equity_usd"] = 1000.0
-        second_paper["peak_equity_usd"] = 1001.0
-        source = {
-            "schema_version": 1,
-            "signals": {},
-            "paper_forward": second_paper,
-            "paper_forward_verified": empty_paper_state(),
-        }
-        source_raw = json.dumps(source, sort_keys=True, separators=(",", ":"))
-        second_bundle = build_reconciled_archive_bundle(
-            "paper_forward", second_paper
-        )
-        first_manifest_id = first_bundle["manifest"]["manifest_id"]
-        head_key = "tradingbot:paper-archive:v1:paper_forward:head"
-        parent_commit_key = (
-            "tradingbot:paper-archive:v1:paper_forward:commit:"
-            + first_manifest_id
-        )
-        remote = {
-            "tradingbot:signals:v1": source_raw,
-            head_key: first_manifest_id,
-            parent_commit_key: json.dumps({"manifest_id": first_manifest_id}),
-        }
+        remote = {"tradingbot:signals:v1": first_source_raw}
         fake_get, fake_post, _ = fake_finalization_backend(remote)
         store = UpstashPaperArchiveStore(
             "https://example.upstash.io", "test-token"
         )
-        remote.pop(parent_commit_key)
-        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
-            "paper_archive_store.requests.post", side_effect=fake_post
-        ):
-            with self.assertRaisesRegex(ValueError, "missing or mismatched"):
-                store.finalize_bundle(
-                    second_bundle, source_raw, "paper_forward"
-                )
-        self.assertEqual(remote["tradingbot:signals:v1"], source_raw)
-        self.assertEqual(remote[head_key], first_manifest_id)
 
-        remote[parent_commit_key] = json.dumps({"manifest_id": "0" * 64})
         with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
-            with self.assertRaisesRegex(ValueError, "missing or mismatched"):
-                store.finalize_bundle(
-                    second_bundle, source_raw, "paper_forward"
-                )
-
-        remote[parent_commit_key] = json.dumps({"manifest_id": first_manifest_id})
-        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
-            "paper_archive_store.requests.post", side_effect=fake_post
-        ):
-            receipt = store.finalize_bundle(
-                second_bundle, source_raw, "paper_forward"
+            first_receipt = store.finalize_bundle(
+                first_bundle, first_source_raw, "paper_forward"
+            )
+            first_payload = json.loads(remote["tradingbot:signals:v1"])
+            second_paper = copy.deepcopy(first_payload["paper_forward"])
+            second_trade = closed_trade("signal-2")
+            second_trade.update({
+                "asset": "ETH",
+                "timeframe": "1d",
+                "entry_fill_price": 200.0,
+                "exit_fill_price": 190.0,
+                "gross_pnl_usd": -1.0,
+                "result_r": -0.4,
+                "exit_reason": "STOP",
+            })
+            second_paper["trades"]["signal-2"] = second_trade
+            second_paper["realized_gross_pnl_usd"] = 0.0
+            second_paper["equity_usd"] = 1000.0
+            second_paper["peak_equity_usd"] = 1001.0
+            second_payload = copy.deepcopy(first_payload)
+            second_payload["paper_forward"] = second_paper
+            second_source_raw = json.dumps(
+                second_payload, sort_keys=True, separators=(",", ":")
+            )
+            second_bundle = build_reconciled_archive_bundle(
+                "paper_forward", second_paper
             )
 
-        self.assertEqual(receipt["status"], "COMMITTED")
-        updated = json.loads(remote["tradingbot:signals:v1"])
+            first_manifest_id = first_bundle["manifest"]["manifest_id"]
+            head_key = "tradingbot:paper-archive:v1:paper_forward:head"
+            parent_commit_key = (
+                "tradingbot:paper-archive:v1:paper_forward:commit:"
+                + first_manifest_id
+            )
+            parent_commit_raw = remote[parent_commit_key]
+            # Model the scheduler's legitimate update that adds the new CLOSED trade.
+            remote["tradingbot:signals:v1"] = second_source_raw
+            remote.pop(parent_commit_key)
+
+            with self.assertRaisesRegex(ValueError, "missing or mismatched"):
+                store.finalize_bundle(
+                    second_bundle, second_source_raw, "paper_forward"
+                )
+            self.assertEqual(
+                remote["tradingbot:signals:v1"], second_source_raw
+            )
+            self.assertEqual(remote[head_key], first_manifest_id)
+
+            remote[parent_commit_key] = parent_commit_raw
+            second_receipt = store.finalize_bundle(
+                second_bundle, second_source_raw, "paper_forward"
+            )
+            updated = json.loads(remote["tradingbot:signals:v1"])
+            audit = store.verify_paper_state_archive(
+                "paper_forward", updated["paper_forward"]
+            )
+
+        self.assertEqual(first_receipt["status"], "COMMITTED")
+        self.assertEqual(second_receipt["status"], "COMMITTED")
+        self.assertEqual(audit["segment_count"], 2)
+        self.assertEqual(audit["record_count"], 2)
         self.assertEqual(
             updated["paper_forward"]["archive_record_count"], 2
         )
