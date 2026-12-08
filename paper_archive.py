@@ -153,3 +153,52 @@ def verify_archive_manifest(manifest: dict, records: Iterable[dict]) -> bool:
     ):
         raise ValueError("paper archive manifest checksum does not match")
     return True
+
+
+def build_reconciled_archive_bundle(ledger_name: str, paper_state: dict) -> dict:
+    """Build an archive bundle only after the authoritative paper ledger reconciles.
+
+    The caller remains responsible for durable storage and read-back verification.
+    This function is deliberately pure and does not mutate or persist the ledger.
+    """
+    _validate_ledger_name(ledger_name)
+    if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
+        raise ValueError("archive source must be a PAPER_ONLY ledger")
+
+    # Reuse the paper engine's authoritative schema and accounting validators;
+    # do not duplicate or weaken its reconciliation rules in this module.
+    from paper_forward import _validate_realized_ledger, _validate_state
+
+    _validate_state(paper_state)
+    closed_trades = []
+    for signal_id, trade in paper_state["trades"].items():
+        if trade.get("status") != "CLOSED":
+            continue
+        if trade.get("signal_id") != signal_id:
+            raise ValueError("paper ledger trade key does not match signal_id")
+        closed_trades.append(trade)
+
+    _validate_realized_ledger(paper_state, closed_trades)
+    records = [
+        build_archive_record(ledger_name, trade["signal_id"], trade)
+        for trade in closed_trades
+    ]
+    records.sort(key=lambda item: item["archive_id"])
+    manifest = build_archive_manifest(ledger_name, records)
+    return {"manifest": manifest, "records": records}
+
+
+def verify_reconciled_archive_bundle(
+    ledger_name: str, paper_state: dict, bundle: dict
+) -> bool:
+    """Verify exact archive contents against a freshly reconciled source ledger."""
+    if not isinstance(bundle, dict) or set(bundle) != {"manifest", "records"}:
+        raise ValueError("paper archive bundle fields are invalid")
+    expected = build_reconciled_archive_bundle(ledger_name, paper_state)
+    records = bundle.get("records")
+    if records != expected["records"]:
+        raise ValueError("paper archive bundle does not match the reconciled source ledger")
+    if bundle.get("manifest") != expected["manifest"]:
+        raise ValueError("paper archive bundle manifest does not match the source ledger")
+    verify_archive_manifest(bundle["manifest"], records)
+    return True
