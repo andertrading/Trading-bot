@@ -2,6 +2,8 @@ import unittest
 
 import pandas as pd
 
+import backtest_v3 as bt
+
 from strategy_research import (
     _chronological_period_bounds,
     _out_of_sample_trades,
@@ -831,6 +833,35 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             ),
             [],
         )
+
+
+class TestResearchNetPortfolioIntegration(unittest.TestCase):
+
+    def test_backtest_v3_export_executes_execution_costs_path(self):
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "15m",
+            "entry_time": "2026-01-01T10:00:00Z",
+            "exit_time": "2026-01-01T11:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "score": 80,
+            "result_R": 1.0,
+            "exit": 110.0,
+        }
+        result = bt.simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 3.0)
+        self.assertTrue(result["summary"]["costs_included"])
+        self.assertFalse(result["summary"]["net_performance_validated")
 
 
 if __name__ == "__main__":
