@@ -2777,6 +2777,8 @@ def _attach_market_data_metadata(dataframe, asset, interval):
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
     )
+    # Historical Yahoo fallback is equity-only; crypto keeps its configured
+    # Twelve Data source to avoid introducing an unrelated quote series.
     backtest_daily_yahoo_fallback = (
         interval == "1d"
         and asset not in LONDON_ASSETS
@@ -2913,6 +2915,8 @@ def download_data(asset, interval="15m"):
         with _cache_lock:
             _data_cache.pop((asset, interval), None)
 
+    # Historical Yahoo fallback is equity-only; crypto keeps its configured
+    # Twelve Data source to avoid introducing an unrelated quote series.
     backtest_daily_yahoo_fallback = (
         interval == "1d"
         and asset not in LONDON_ASSETS
