@@ -186,7 +186,14 @@ def fake_finalization_backend(remote, *, mutate_before_finalize=None, lose_respo
         else:
             if current_head != expected_parent:
                 return FakeResponse({"result": 0})
-            if remote.get(keys[4]) is None:
+            parent_commit_raw = remote.get(keys[4])
+            if parent_commit_raw is None:
+                return FakeResponse({"result": -1})
+            try:
+                parent_commit = json.loads(parent_commit_raw)
+            except json.JSONDecodeError:
+                return FakeResponse({"result": -1})
+            if parent_commit.get("manifest_id") != expected_parent:
                 return FakeResponse({"result": -1})
 
         manifest_raw = remote.get(manifest_key)
