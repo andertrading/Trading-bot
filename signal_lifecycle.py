@@ -12,7 +12,7 @@ import math
 import os
 import tempfile
 import threading
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 from datetime import datetime, timedelta, timezone
@@ -540,8 +540,22 @@ class UpstashSignalStateStore:
         timeout: int = 10,
         max_request_bytes: int = 8_000_000,
     ):
-        if not url or not token:
-            raise ValueError("Upstash REST URL and token are required")
+        if (
+            not isinstance(url, str) or not url.strip()
+            or urlparse(url).scheme != "https"
+            or not urlparse(url).netloc
+            or not isinstance(token, str) or not token.strip()
+        ):
+            raise ValueError("Upstash HTTPS REST URL and token are required")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Upstash signal-state key is required")
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or timeout <= 0
+        ):
+            raise ValueError("Upstash timeout must be a positive number")
         self.url = url.rstrip("/")
         self.token = token
         if (
