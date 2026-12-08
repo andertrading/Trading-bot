@@ -1,7 +1,8 @@
-"""Idempotent staging of immutable PAPER_ONLY archive records in Upstash.
+"""Upstash PAPER archive storage with explicit, opt-in source compaction.
 
-This store only stages and reads back archive records/manifests. It never
-updates the operational paper ledger or performs final compaction.
+Staging writes immutable archive records. The separate finalize_bundle method
+can compact the operational source ledger, but is disabled unless the caller
+passes allow_source_compaction=True explicitly.
 """
 from __future__ import annotations
 
@@ -553,14 +554,21 @@ class UpstashPaperArchiveStore:
         expected_source_state_raw: str,
         ledger_name: str,
         *,
+        allow_source_compaction: bool = False,
         source_state_key: str = "tradingbot:signals:v1",
     ) -> dict:
-        """Atomically advance the archive head and compact the source PAPER_ONLY ledger.
+        """Atomically archive and compact only after an explicit opt-in.
 
         The exact source JSON read by the caller is required. The source digest,
         expected parent head, staged manifest and every staged record are checked
         inside one Redis-side EVAL before either the head or source state changes.
+        The default is deny: callers must deliberately pass
+        allow_source_compaction=True for this production-state mutation.
         """
+        if allow_source_compaction is not True:
+            raise PermissionError(
+                "PAPER source compaction requires allow_source_compaction=True"
+            )
         prepared = self._prepare_finalize_request(
             bundle,
             expected_source_state_raw,
