@@ -229,6 +229,23 @@ def fake_finalization_backend(remote, *, mutate_before_finalize=None, lose_respo
 
 class UpstashPaperArchiveStoreTests(unittest.TestCase):
 
+
+    def test_oversized_atomic_finalize_fails_before_archive_staging(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, sort_keys=True, separators=(",", ":"))
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=1,
+        )
+        with patch.object(store, "stage_bundle") as stage_mock:
+            with self.assertRaisesRegex(ValueError, "finalization exceeds"):
+                store.finalize_bundle(bundle, source_raw, "paper_forward")
+        stage_mock.assert_not_called()
+
     def test_archive_store_rejects_unsafe_connection_configuration(self):
         invalid_configs = [
             {"url": "http://example.upstash.io"},
