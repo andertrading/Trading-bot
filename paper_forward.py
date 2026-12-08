@@ -99,8 +99,11 @@ def _validate_state(state: dict) -> None:
         raise ValueError("unsupported paper state schema")
     if not isinstance(state.get("trades"), dict) or not isinstance(state.get("processed_bars"), dict):
         raise ValueError("paper state collections are invalid")
-    for field in ("initial_capital_usd", "equity_usd", "peak_equity_usd"):
-        _number(state.get(field), field)
+    _number(state.get("initial_capital_usd"), "initial_capital_usd")
+    # Stop gaps can legitimately exhaust the simulated account. Preserve the
+    # signed equity for diagnostics instead of making the whole ledger unreadable.
+    _finite_amount(state.get("equity_usd"), "equity_usd")
+    _number(state.get("peak_equity_usd"), "peak_equity_usd")
 
     allowed_statuses = {
         "WAITING",
@@ -428,10 +431,9 @@ def paper_portfolio_snapshot(
     if not math.isclose(initial_capital, expected_capital, rel_tol=0.0, abs_tol=1e-8):
         raise ValueError("paper portfolio initial capital does not match the configured reference")
 
-    equity = _number(state.get("equity_usd"), "equity_usd")
-    # Keep the capital base conservative: gains never raise it above the
-    # reference capital, while realized net or gross losses reduce it.
-    capital_base = min(equity, initial_capital)
+    equity = _finite_amount(state.get("equity_usd"), "equity_usd")
+    # Keep the capital base conservative and never size from a negative balance.
+    capital_base = max(0.0, min(equity, initial_capital))
 
     open_positions = []
     open_risk_usd = 0.0
@@ -467,10 +469,8 @@ def paper_portfolio_snapshot(
             "estimated_cost_reserve_usd": max(0.0, trade_cash_reserved - notional_usd),
         })
 
-    available_capital_usd = capital_base - cash_reserved_usd
-    if available_capital_usd < -1e-8:
-        raise ValueError("paper portfolio open cash reserve exceeds conservative capital")
-    available_capital_usd = max(0.0, available_capital_usd)
+    cash_reserve_shortfall_usd = max(0.0, cash_reserved_usd - capital_base)
+    available_capital_usd = max(0.0, capital_base - cash_reserved_usd)
 
     reported_costs_status = state.get("costs_status")
     if reported_costs_status not in {
@@ -497,6 +497,7 @@ def paper_portfolio_snapshot(
         "invested_notional_usd": invested_notional_usd,
         "estimated_cost_reserve_usd": max(0.0, cash_reserved_usd - invested_notional_usd),
         "cash_reserved_usd": cash_reserved_usd,
+        "cash_reserve_shortfall_usd": cash_reserve_shortfall_usd,
         "available_capital_usd": available_capital_usd,
         # VERIFIED_NET_COSTS_INCLUDED is set only after _finish_trade has
         # booked complete verified close costs into paper equity.
@@ -823,9 +824,9 @@ def process_signal_bar(
                         if max_portfolio_risk > MAX_PORTFOLIO_RISK:
                             raise ValueError("portfolio risk policy exceeds the hard 3% cap")
                         equity = float(state["equity_usd"])
-                        capital_base = min(
-                            equity,
-                            float(state["initial_capital_usd"]),
+                        capital_base = max(
+                            0.0,
+                            min(equity, float(state["initial_capital_usd"])),
                         )
                         risk_budget = capital_base * risk_fraction
                         if admission_context is None:
@@ -897,7 +898,7 @@ def process_signal_bar(
                                     "admission_context understates current paper cash reserves"
                                 )
                         cost_sizing = None
-                        if require_verified_costs:
+                        if require_verified_costs and capital_base > 0:
                             cost_sizing = calculate_verified_cost_aware_quantity(
                                 str(signal.get("asset") or ""),
                                 fill,
@@ -911,7 +912,14 @@ def process_signal_bar(
                                     "costs_blockers": list(cost_sizing.get("unpriced_costs", [])),
                                     "completed_at": timestamp.isoformat(),
                                 })
-                        if not require_verified_costs or (cost_sizing and cost_sizing.get("valid")):
+                        if capital_base <= 0:
+                            trade.update({
+                                "status": "REJECTED_NO_LEVERAGE_CASH",
+                                "rejection_reason": "paper_equity_depleted",
+                                "available_capital_before_entry_usd": 0.0,
+                                "completed_at": timestamp.isoformat(),
+                            })
+                        elif not require_verified_costs or (cost_sizing and cost_sizing.get("valid")):
                             quantity = (
                                 float(cost_sizing["quantity"])
                                 if cost_sizing else risk_budget / (fill - stop)
