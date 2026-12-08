@@ -493,8 +493,10 @@ def _net_portfolio_cost_scenarios():
         "SOL": 0.0005,
         "XRP": 0.0005,
     }
-    maker_rates = {**bitvavo_usdc_rates, "XLM": 0.0015}
-    taker_rates = {**bitvavo_usdc_rates, "XLM": 0.0025}
+    # Only USD-pegged USDC quote scenarios are included. XLM is
+    # excluded until a USD/USDC quote and its fee tier are verified.
+    maker_rates = dict(bitvavo_usdc_rates)
+    taker_rates = dict(bitvavo_usdc_rates)
     return [
         (
             "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
@@ -515,7 +517,7 @@ def _net_portfolio_cost_scenarios():
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER",
+            "ETORO_STOCKS_BITVAVO_USDC_MAKER",
             {
                 **common,
                 "crypto_rate_by_asset": maker_rates,
@@ -523,12 +525,12 @@ def _net_portfolio_cost_scenarios():
             (
                 "Hybrid commission proxy: eToro real stocks/ETFs at $1 per "
                 "stock side; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% per side "
-                "and XLM/EUR maker at 0.15% per side. FX, market spread, "
+                "and XLM excluded from this USD-quoted scenario. USDC/USD is assumed 1:1; depeg, market spread, "
                 "slippage, deposit/withdrawal and network costs excluded."
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER_STOCK_2USD",
+            "ETORO_STOCKS_BITVAVO_USDC_MAKER_STOCK_2USD",
             {
                 **high_stock_fee,
                 "crypto_rate_by_asset": maker_rates,
@@ -541,7 +543,7 @@ def _net_portfolio_cost_scenarios():
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER",
+            "ETORO_STOCKS_BITVAVO_USDC_TAKER",
             {
                 **common,
                 "crypto_rate_by_asset": taker_rates,
@@ -554,7 +556,7 @@ def _net_portfolio_cost_scenarios():
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER_STOCK_2USD",
+            "ETORO_STOCKS_BITVAVO_USDC_TAKER_STOCK_2USD",
             {
                 **high_stock_fee,
                 "crypto_rate_by_asset": taker_rates,
@@ -562,7 +564,7 @@ def _net_portfolio_cost_scenarios():
             (
                 "Hybrid upper stock-fee proxy: eToro real stocks at $2 per "
                 "side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% "
-                "per side and XLM/EUR taker at 0.25% per side. FX, spread, "
+                "per side and XLM excluded from this USD-quoted scenario. USDC/USD is assumed 1:1; depeg, spread, "
                 "slippage, deposit/withdrawal and network costs excluded."
             ),
         ),
@@ -1450,8 +1452,8 @@ def main():
                             item for item in all_cost_scenarios
                             if item[0] in {
                                 "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
-                                "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER",
-                                "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER",
+                                "ETORO_STOCKS_BITVAVO_USDC_MAKER",
+                                "ETORO_STOCKS_BITVAVO_USDC_TAKER",
                             }
                         ]
                     for broker_scenario, cost_model, fee_model_note in relevant_scenarios:
@@ -1550,14 +1552,6 @@ XTB_OMI_SYMBOLS = {
     "CNDX": "CNDX.UK",
 }
 
-BITVAVO_EUR_PAIRS = {
-    "BTC": "BTC/EUR",
-    "ETH": "ETH/EUR",
-    "SOL": "SOL/EUR",
-    "XLM": "XLM/EUR",
-    "XRP": "XRP/EUR",
-}
-
 def _broker_cost_sensitivity_rows(
     oos_trades,
     assets_config=None,
@@ -1569,9 +1563,9 @@ def _broker_cost_sensitivity_rows(
     This is a per-trade expectancy sensitivity report, not a portfolio equity
     curve. XTB zero-commission rows are conditional on eligible real OMI
     instruments, a USD account for USD-quoted assets, monthly OMI turnover
-    below the EUR 100k threshold (approximated conservatively in USD), and no
-    additional turnover from activity outside this research strategy.
-    Bitvavo rows assume EUR spot markets and its standard Category A fees.
+    below the provider's published regulatory threshold (approximated
+    conservatively in USD), and no additional turnover from activity outside
+    this research strategy. Non-USD crypto quote pairs are excluded.
     """
     assets_config = assets_config or bt.ASSETS
     prepared = []
@@ -1687,12 +1681,6 @@ def _broker_cost_sensitivity_rows(
         if asset_type in {"STOCK", "ETF"}:
             venues.append(("XTB_OMI", "zero_commission_conditional"))
 
-        if asset_type == "CRYPTO" and asset in {"BTC", "ETH", "SOL", "XRP", "XLM"}:
-            venues.extend([
-                ("BITVAVO_SPOT", "maker"),
-                ("BITVAVO_SPOT", "taker"),
-            ])
-
         for venue, fee_mode in venues:
             if venue == "XTB_OMI" and not xtb_eligible.get(strategy, False):
                 eligibility_note = (
@@ -1703,11 +1691,6 @@ def _broker_cost_sensitivity_rows(
                 eligibility_note = (
                     "CONDITIONAL: XTB OMI symbol mapping verified, USD account, "
                     "external account turnover not included"
-                )
-            elif venue == "BITVAVO_SPOT":
-                eligibility_note = (
-                    "EUR spot market; maker fills may not execute; FX, deposit, "
-                    "withdrawal and network costs excluded"
                 )
             else:
                 eligibility_note = (
@@ -1741,10 +1724,6 @@ def _broker_cost_sensitivity_rows(
                                 commission = turnover * 0.01
                         elif venue == "XTB_OMI":
                             commission = 0.0
-                        elif fee_mode == "maker":
-                            commission = turnover * 0.0015
-                        else:
-                            commission = turnover * 0.0025
 
                         spread_cost = turnover * float(spread_bps) / 20000.0
                         total_cost = commission + spread_cost
@@ -1768,8 +1747,6 @@ def _broker_cost_sensitivity_rows(
                     "broker_symbol": (
                         XTB_OMI_SYMBOLS.get(asset)
                         if venue == "XTB_OMI"
-                        else BITVAVO_EUR_PAIRS.get(asset)
-                        if venue == "BITVAVO_SPOT"
                         else asset
                     ),
                     "venue": venue,
