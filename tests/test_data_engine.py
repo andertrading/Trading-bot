@@ -1668,6 +1668,45 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
         self.assertIn("status=sin respuesta HTTP", output)
         self.assertNotIn("secret", output)
 
+    def test_http_404_logs_sanitized_provider_error_message(self):
+        class Response:
+            status_code = 404
+            reason = "Not Found"
+
+            @staticmethod
+            def json():
+                return {
+                    "code": 404,
+                    "message": "Symbol not found; credential secret-test-key",
+                }
+
+        error = requests.HTTPError("404 Client Error")
+        error.response = Response()
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret-test-key"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        output = "\\n".join(captured.output)
+        self.assertIn("status=404", output)
+        self.assertIn("api_code=404", output)
+        self.assertIn("Symbol not found", output)
+        self.assertIn("[REDACTED]", output)
+        self.assertNotIn("secret-test-key", output)
+
+
     def test_rate_limit_logs_http_429_without_retrying_or_leaking_key(self):
         class Response:
             status_code = 429
