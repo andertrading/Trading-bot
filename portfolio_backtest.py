@@ -122,6 +122,7 @@ def _simulate_portfolio_gross(
     max_portfolio_risk_pct=None,
     max_risk_per_trade_pct=None,
     economic_registry=None,
+    _validation_only=False,
 ):
     """Allocate simultaneous long trades under shared risk and cash limits.
 
@@ -238,6 +239,13 @@ def _simulate_portfolio_gross(
                 "timeframe": trade.get("timeframe") if isinstance(trade, dict) else None,
                 "reason": reason,
             })
+
+    if _validation_only:
+        result["trades"] = normalized
+        result["rejections"] = rejected
+        result["summary"]["validated_candidates"] = len(normalized)
+        result["summary"]["trades_rejected"] = len(rejected)
+        return result
 
     for item in normalized:
         entries.setdefault(item["entry_time"], []).append(item)
@@ -655,6 +663,13 @@ def _simulate_portfolio_net(
         max_risk_per_trade_pct=max_risk_per_trade_pct,
         economic_registry=economic_registry,
     )
+    validated = _simulate_portfolio_gross(
+        scenario_trades,
+        capital_usd=capital_usd,
+        max_portfolio_risk_pct=HARD_MAX_PORTFOLIO_RISK,
+        max_risk_per_trade_pct=HARD_MAX_RISK_PER_TRADE,
+        _validation_only=True,
+    )
     capital = float(gross["summary"]["initial_capital_usd"])
     portfolio_pct = (
         MAX_PORTFOLIO_RISK
@@ -668,17 +683,15 @@ def _simulate_portfolio_net(
     trade_pct = min(trade_pct, HARD_MAX_RISK_PER_TRADE)
 
     candidates = []
-    for row in gross["trades"]:
+    for row in validated["trades"]:
         exit_price = row.get("exit_price")
         if exit_price is None or not _finite(exit_price) or float(exit_price) <= 0:
             raise ValueError(
                 "NET_SCENARIO_BLOCKED: precio de salida ausente para "
                 + str(row.get("asset"))
             )
-        quantity = float(row["quantity"])
-        price_pnl = (float(exit_price) - float(row["entry"])) * quantity
-        risk_pnl = float(row["allocated_risk_usd"]) * float(row["result_R"])
-        if abs(price_pnl - risk_pnl) > max(0.01, abs(risk_pnl) * 1e-4):
+        expected_exit = float(row["entry"]) + float(row["risk_per_unit"]) * float(row["result_R"])
+        if abs(float(exit_price) - expected_exit) > max(1e-6, abs(expected_exit) * 1e-6):
             raise ValueError(
                 "NET_SCENARIO_BLOCKED: exit price no concuerda con result_R para "
                 + str(row.get("asset"))
@@ -687,7 +700,7 @@ def _simulate_portfolio_net(
             **row,
             "entry_time": _timestamp(row["entry_time"]),
             "exit_time": _timestamp(row["exit_time"]),
-            "risk_per_unit": float(row["entry"]) - float(row["stop"]),
+            "risk_per_unit": float(row["risk_per_unit"]),
             "requested_risk_pct": min(float(row["requested_risk_pct"]), trade_pct),
         })
 
@@ -698,10 +711,11 @@ def _simulate_portfolio_net(
     result["summary"]["gross_pnl_usd"] = gross["summary"]["gross_pnl_usd"]
     result["summary"]["gross_trades_accepted"] = gross["summary"]["trades_accepted"]
     result["summary"]["gross_trades_rejected"] = gross["summary"]["trades_rejected"]
+    result["summary"]["net_candidates_validated"] = len(candidates)
     result["summary"]["gross_pnl_on_net_accepted_trades_usd"] = 0.0
     result["summary"]["gross_ending_equity_on_net_accepted_trades_usd"] = capital
     result["summary"]["gross_return_pct"] = gross["summary"]["gross_return_pct"]
-    result["rejections"] = list(gross["rejections"]) + scenario_exclusions
+    result["rejections"] = list(validated["rejections"]) + scenario_exclusions
 
     if not candidates:
         result["summary"].update({
