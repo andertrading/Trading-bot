@@ -779,6 +779,97 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             updated["paper_forward"]["trades"]["signal-2"]["archived"]
         )
 
+    def test_lost_finalize_retry_then_next_segment_preserves_paper_metrics(self):
+        from paper_forward import paper_summary
+
+        source = finalization_source()
+        first_source_raw = json.dumps(
+            source, sort_keys=True, separators=(",", ":")
+        )
+        first_expected_summary = paper_summary(source["paper_forward"])
+        first_bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        remote = {"tradingbot:signals:v1": first_source_raw}
+        fake_get, fake_post, state = fake_finalization_backend(
+            remote, lose_response_once=True
+        )
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            with self.assertRaisesRegex(RuntimeError, "lost response"):
+                store.finalize_bundle(
+                    first_bundle, first_source_raw, "paper_forward"
+                )
+
+            # The first atomic commit succeeded despite the lost response.
+            retry_receipt = store.finalize_bundle(
+                first_bundle, first_source_raw, "paper_forward"
+            )
+            first_payload = json.loads(remote["tradingbot:signals:v1"])
+            self.assertEqual(
+                paper_summary(first_payload["paper_forward"]),
+                first_expected_summary,
+            )
+
+            # Simulate the next scheduler update adding one more closed trade.
+            second_paper = copy.deepcopy(first_payload["paper_forward"])
+            second_trade = closed_trade("signal-2")
+            second_trade.update({
+                "asset": "ETH",
+                "timeframe": "1d",
+                "entry_fill_price": 200.0,
+                "exit_fill_price": 190.0,
+                "gross_pnl_usd": -1.0,
+                "result_r": -0.4,
+                "exit_reason": "STOP",
+            })
+            second_paper["trades"]["signal-2"] = second_trade
+            second_paper["realized_gross_pnl_usd"] = 0.0
+            second_paper["equity_usd"] = 1000.0
+            second_paper["peak_equity_usd"] = 1001.0
+            expected_final_summary = paper_summary(second_paper)
+
+            second_source = copy.deepcopy(first_payload)
+            second_source["paper_forward"] = second_paper
+            second_source_raw = store._canonical_json(second_source)
+            remote["tradingbot:signals:v1"] = second_source_raw
+
+            # Re-plan against the exact post-commit source snapshot.
+            plan = store.plan_next_archive_segment(
+                second_source_raw, "paper_forward"
+            )
+            self.assertEqual(plan["record_count"], 1)
+            self.assertEqual(
+                plan["bundle"]["manifest"]["parent_manifest_id"],
+                first_bundle["manifest"]["manifest_id"],
+            )
+            second_receipt = store.finalize_bundle(
+                plan["bundle"], second_source_raw, "paper_forward"
+            )
+
+            final_payload = json.loads(remote["tradingbot:signals:v1"])
+            audit = store.verify_paper_state_archive(
+                "paper_forward", final_payload["paper_forward"]
+            )
+
+        self.assertEqual(retry_receipt["status"], "ALREADY_COMMITTED")
+        self.assertEqual(second_receipt["status"], "COMMITTED")
+        self.assertEqual(state["finalize_calls"], 3)
+        self.assertEqual(
+            paper_summary(final_payload["paper_forward"]),
+            expected_final_summary,
+        )
+        self.assertEqual(audit["segment_count"], 2)
+        self.assertEqual(audit["record_count"], 2)
+        self.assertEqual(
+            final_payload["paper_forward"]["archive_record_count"], 2
+        )
+
     def test_finalize_rejects_stale_source_without_compacting_it(self):
         source = finalization_source()
         source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
