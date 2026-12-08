@@ -642,8 +642,9 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         ):
             self.assertEqual(store.read_source_state_raw(), source_raw)
             receipt = store.finalize_bundle(
-                bundle, source_raw, "paper_forward"
-            , allow_source_compaction=True)
+                bundle, source_raw, "paper_forward",
+                allow_source_compaction=True,
+            )
             compacted_payload = json.loads(remote["tradingbot:signals:v1"])
             audit = store.verify_paper_state_archive(
                 "paper_forward", compacted_payload["paper_forward"]
@@ -727,8 +728,9 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             )
             remote["tradingbot:paper-archive:v1:paper_forward:head"] = "later-head"
             receipt = store.finalize_bundle(
-                bundle, source_raw, "paper_forward"
-            , allow_source_compaction=True)
+                bundle, source_raw, "paper_forward",
+                allow_source_compaction=True,
+            )
 
         self.assertEqual(receipt["status"], "ALREADY_COMMITTED")
         self.assertEqual(state["finalize_calls"], 2)
@@ -757,8 +759,9 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             "paper_archive_store.requests.post", side_effect=fake_post
         ):
             first_receipt = store.finalize_bundle(
-                first_bundle, first_source_raw, "paper_forward"
-            , allow_source_compaction=True)
+                first_bundle, first_source_raw, "paper_forward",
+                allow_source_compaction=True,
+            )
             first_payload = json.loads(remote["tradingbot:signals:v1"])
             second_paper = copy.deepcopy(first_payload["paper_forward"])
             second_trade = closed_trade("signal-2")
@@ -797,8 +800,9 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "missing or mismatched"):
                 store.finalize_bundle(
-                    second_bundle, second_source_raw, "paper_forward"
-                , allow_source_compaction=True)
+                    second_bundle, second_source_raw, "paper_forward",
+                    allow_source_compaction=True,
+                )
             self.assertEqual(
                 remote["tradingbot:signals:v1"], second_source_raw
             )
@@ -806,8 +810,9 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
 
             remote[parent_commit_key] = parent_commit_raw
             second_receipt = store.finalize_bundle(
-                second_bundle, second_source_raw, "paper_forward"
-            , allow_source_compaction=True)
+                second_bundle, second_source_raw, "paper_forward",
+                allow_source_compaction=True,
+            )
             updated = json.loads(remote["tradingbot:signals:v1"])
             audit = store.verify_paper_state_archive(
                 "paper_forward", updated["paper_forward"]
@@ -848,13 +853,15 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "lost response"):
                 store.finalize_bundle(
-                    first_bundle, first_source_raw, "paper_forward"
-                , allow_source_compaction=True)
+                    first_bundle, first_source_raw, "paper_forward",
+                    allow_source_compaction=True,
+                )
 
             # The first atomic commit succeeded despite the lost response.
             retry_receipt = store.finalize_bundle(
-                first_bundle, first_source_raw, "paper_forward"
-            , allow_source_compaction=True)
+                first_bundle, first_source_raw, "paper_forward",
+                allow_source_compaction=True,
+            )
             first_payload = json.loads(remote["tradingbot:signals:v1"])
             self.assertEqual(
                 paper_summary(first_payload["paper_forward"]),
@@ -894,8 +901,9 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
                 first_bundle["manifest"]["manifest_id"],
             )
             second_receipt = store.finalize_bundle(
-                plan["bundle"], second_source_raw, "paper_forward"
-            , allow_source_compaction=True)
+                plan["bundle"], second_source_raw, "paper_forward",
+                allow_source_compaction=True,
+            )
 
             final_payload = json.loads(remote["tradingbot:signals:v1"])
             audit = store.verify_paper_state_archive(
