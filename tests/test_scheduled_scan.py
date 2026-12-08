@@ -914,5 +914,111 @@ class ScheduledScanTests(unittest.TestCase):
         )
 
 
+
+    def test_restart_after_atomic_paper_commit_does_not_replay_completed_bar(self):
+        store = MemoryStore("url", "token")
+        signal = {
+            "schema_version": 1,
+            "signal_id": "crash-recovery-paper-1",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "status": "PENDING",
+            "monitor_status": "ACTIVE",
+            "generated_at": (self.now - timedelta(minutes=45)).isoformat(),
+            "data_timestamp": (self.now - timedelta(minutes=30)).isoformat(),
+            "expires_at": (self.now - timedelta(minutes=10)).isoformat(),
+            "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
+            "direction": "LONG",
+            "entry_reference": 100.0,
+            "stop": 99.0,
+            "target": 102.0,
+            "provisional_risk_pct": 0.0025,
+            "alert_sent": False,
+            "position_status": "UNKNOWN",
+        }
+        store.upsert(signal)
+        bar_timestamp = (self.now - timedelta(minutes=15)).isoformat()
+        current = {
+            "action": "NO TRADE",
+            "asset": "BTC",
+            "timeframe": "15m",
+            "data_valid": True,
+            "data_timestamp": bar_timestamp,
+            "last_open": 100.0,
+            "last_high": 100.5,
+            "last_low": 99.5,
+            "last_price": 100.0,
+            "paper_bars": [{
+                "timestamp": bar_timestamp,
+                "open": 100.0,
+                "high": 100.5,
+                "low": 99.5,
+                "close": 100.0,
+            }],
+        }
+        scan = {
+            "timeframes": ["15m"],
+            "analyses_completed": 1,
+            "technical_candidates_found": 0,
+            "candidates_blocked": 0,
+            "validated_candidates": 0,
+            "no_trade_count": 1,
+            "results": [current],
+        }
+        original_update = store.update
+        fail_once = {"enabled": True}
+
+        def fail_after_atomic_ledger_commit(updated_signal):
+            if fail_once["enabled"]:
+                fail_once["enabled"] = False
+                raise RuntimeError("simulated process crash after paper commit")
+            original_update(updated_signal)
+
+        store.update = fail_after_atomic_ledger_commit
+        with patch.object(
+            scheduled_scan, "UpstashSignalStateStore", return_value=store
+        ), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+            with self.assertRaisesRegex(RuntimeError, "simulated process crash"):
+                scheduled_scan.run_scheduled_scan("15m")
+
+            # Both ledgers were committed before the later lifecycle write failed.
+            self.assertEqual(
+                store.state["paper_forward"]["processed_bars"]["crash-recovery-paper-1"],
+                bar_timestamp,
+            )
+            self.assertEqual(
+                store.state["paper_forward_verified"]["processed_bars"]["crash-recovery-paper-1"],
+                bar_timestamp,
+            )
+
+            # Simulate a fresh scheduler process: the same bar is returned again.
+            restarted = scheduled_scan.run_scheduled_scan("15m")
+
+        self.assertEqual(restarted["paper_bars_processed"], 0)
+        self.assertEqual(restarted["verified_paper_bars_processed"], 0)
+        self.assertEqual(
+            store.state["paper_forward"]["processed_bars"]["crash-recovery-paper-1"],
+            bar_timestamp,
+        )
+        self.assertEqual(
+            store.state["paper_forward_verified"]["processed_bars"]["crash-recovery-paper-1"],
+            bar_timestamp,
+        )
+        self.assertEqual(
+            store.state["paper_forward"]["trades"]["crash-recovery-paper-1"]["status"],
+            "NOT_FILLED_EXPIRED_OR_INVALID",
+        )
+        self.assertEqual(
+            store.state["paper_forward_verified"]["trades"]["crash-recovery-paper-1"]["status"],
+            "NOT_FILLED_EXPIRED_OR_INVALID",
+        )
+        self.assertEqual(
+            store.state["signals"]["crash-recovery-paper-1"]["status"],
+            "EXPIRED",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
