@@ -27,6 +27,8 @@ class TestBacktestV3(unittest.TestCase):
         ):
             for asset in ("TSLA", "NVDA", "AAPL", "MSFT", "TTWO", "BTC", "ETH", "SOL", "XLM", "XRP"):
                 self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "yahoo")
+            for asset in ("CSPX", "CNDX"):
+                self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "eodhd")
             self.assertEqual(backtest_v3._provider_for_asset("AAPL", "15m"), "twelvedata")
 
         with patch.dict(os.environ, {}, clear=True):
