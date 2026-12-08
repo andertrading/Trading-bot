@@ -917,7 +917,9 @@ def build_telegram_messages(scan_result):
             f"Potencial bruto hasta objetivo: <b>{reward_text}</b>\n"
             f"Movimiento adverso hasta stop: <b>{risk_text}</b>\n"
             f"Ratio riesgo/beneficio teórico: <b>{rr}</b>\n"
-            "<i>Porcentajes sobre niveles OHLC; antes de costes y slippage.</i>\n\n"
+            "<i>Porcentajes sobre niveles OHLC; antes de costes y slippage.</i>\n"
+            "⚠️ <b>Riesgo de gap:</b> el stop no garantiza el precio de salida; "
+            "un salto de mercado o slippage puede superar la pérdida teórica.\n\n"
             "💸 <b>COMPROBACIÓN DE COSTES</b>\n"
             + "\n".join(escape_html(line) for line in _format_cost_readiness(candidate))
             + "\n\n"
