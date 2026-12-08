@@ -77,9 +77,9 @@ def main():
         return {
             "trades": metrics.get("trades"),
             "total_R": metrics.get("total_R"),
-            "profit_factor": metrics.get("profit_factor"),
-            "win_rate": metrics.get("win_rate"),
-            "max_drawdown_pct": metrics.get("max_drawdown_pct"),
+            "profit_factor_R": metrics.get("profit_factor_R"),
+            "win_rate_pct": metrics.get("win_rate_pct"),
+            "max_drawdown_R": metrics.get("max_drawdown_R"),
             "segments": result["segments"],
             "network_requests": result["network_requests"],
             "all_segments_completed": result["all_segments_completed"],
