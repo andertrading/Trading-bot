@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from config import (
+    EXECUTION_RR_TOLERANCE,
     MAX_HOLD_BARS_BY_TIMEFRAME,
     MIN_EXECUTION_RR,
     MIN_REMAINING_RISK_FRACTION,
@@ -275,7 +276,7 @@ def _entry_zone_is_valid(signal: dict, price: float) -> bool:
 
     return (
         remaining_fraction + 1e-9 >= minimum_remaining
-        and current_rr + 1e-6 >= minimum_rr
+        and current_rr + EXECUTION_RR_TOLERANCE >= minimum_rr
     )
 
 
