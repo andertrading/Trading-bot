@@ -1186,8 +1186,6 @@ class EtoroReadOnlyClient:
             "x-request-id": str(uuid4()),
             "Accept": "application/json",
         }
-        if path == "/api/v2/trading/info/instrument-breakdown":
-            headers["CID"] = str(client_id)
         url = API_BASE_URL + path
 
         for attempt in range(self._max_attempts):
