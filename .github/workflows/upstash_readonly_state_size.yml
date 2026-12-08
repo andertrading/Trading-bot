@@ -1,0 +1,59 @@
+name: Upstash one-time read-only signal-state size check
+
+on:
+  pull_request:
+    branches:
+      - feat/upstash-storage-budget-diagnostics-20261208
+    types:
+      - opened
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstash-readonly-state-size-pr-304
+  cancel-in-progress: false
+
+jobs:
+  read_only_size:
+    if: ${{ github.event.pull_request.number == 304 && github.event.pull_request.head.ref == 'ops/upstash-state-size-readonly-20261208' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout the authorized read-only probe
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pinned REST client
+        run: |
+          python -m pip install --disable-pip-version-check requests==2.32.4
+
+      - name: Run local safety tests (no network)
+        run: |
+          python -m unittest discover -s tests -p "test_upstash_readonly_state_size.py" -v
+
+      - name: Check that repository secrets are available
+        id: credentials
+        env:
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          if [ -n "$UPSTASH_REDIS_REST_URL" ] && [ -n "$UPSTASH_REDIS_REST_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "Credentials available; the next step will issue exactly one GET."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Upstash secrets unavailable; no Redis request was sent."
+            exit 1
+          fi
+
+      - name: Measure signal-state bytes with exactly one GET
+        env:
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          python upstash_readonly_state_size.py
