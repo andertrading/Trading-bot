@@ -185,6 +185,17 @@ class UpstashPaperArchiveStoreTests(unittest.TestCase):
                 store.stage_bundle(bundle)
 
 
+
+    def test_empty_archive_bundle_is_rejected_before_network_access(self):
+        manifest = build_archive_manifest("paper_forward", [])
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.post") as post_mock:
+            with self.assertRaisesRegex(ValueError, "at least one record"):
+                store.stage_bundle({"manifest": manifest, "records": []})
+        post_mock.assert_not_called()
+
     def test_request_size_is_preflighted_before_any_write(self):
         bundle = archive_bundle()
         store = UpstashPaperArchiveStore(
