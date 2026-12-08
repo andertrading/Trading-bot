@@ -263,13 +263,55 @@ def advance_signal(
     latest_high: float | None = None,
     latest_low: float | None = None,
     latest_data_timestamp: datetime | str | None = None,
+    completed_bars: list[dict] | None = None,
 ) -> tuple[dict, str | None]:
     """
     Advance entry validity and market-level monitoring independently.
 
     An expired/invalidated entry remains monitored for stop/target touches,
-    because the bot cannot know whether the user entered manually.
+    because the bot cannot know whether the user entered manually. When a
+    provider returns several newly completed bars after a delay, replay them
+    chronologically so intermediate stop/target touches are not lost.
     """
+    if completed_bars is not None:
+        if not isinstance(completed_bars, list):
+            raise ValueError("completed_bars must be a list")
+        scan_time = _as_utc(now)
+        ordered_bars = []
+        for bar in completed_bars:
+            if not isinstance(bar, dict):
+                raise ValueError("completed market bar must be a dictionary")
+            bar_time = _as_utc(bar.get("timestamp"))
+            # Never process a bar whose timestamp is ahead of the scan clock.
+            if bar_time > scan_time:
+                continue
+            ordered_bars.append((bar_time, bar))
+        ordered_bars.sort(key=lambda item: item[0])
+        replayed = dict(signal)
+        for index, (bar_time, bar) in enumerate(ordered_bars):
+            replayed, replay_event = advance_signal(
+                replayed,
+                bar_time,
+                latest_price=bar.get("close"),
+                conditions_valid=(
+                    conditions_valid if index == len(ordered_bars) - 1 else True
+                ),
+                latest_high=bar.get("high"),
+                latest_low=bar.get("low"),
+                latest_data_timestamp=bar_time,
+            )
+            if replay_event:
+                return replayed, replay_event
+        return advance_signal(
+            replayed,
+            scan_time,
+            latest_price=latest_price,
+            conditions_valid=conditions_valid,
+            latest_high=latest_high,
+            latest_low=latest_low,
+            latest_data_timestamp=latest_data_timestamp,
+        )
+
     if not isinstance(signal, dict):
         return {}, None
 
