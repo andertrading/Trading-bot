@@ -511,11 +511,25 @@ class SignalStateStore:
 
 
 class UpstashSignalStateStore:
-    """Persistent signal store backed by the Upstash Redis REST API.
+    """Persistent signal store with atomic compare-and-set writes.
 
-    The scheduler must serialize writers (the GitHub Actions workflow does so
-    with a concurrency group). Render Free local files are not durable storage.
+    The scheduler still serializes its own runs, but every mutation also uses
+    Redis-side EVAL compare-and-set so another process cannot silently overwrite
+    a state change made after this process read the previous value.
+    Render Free local files are not durable storage.
     """
+
+    _MISSING_VALUE = "__TRADING_BOT_STATE_MISSING__"
+    _NO_WRITE = object()
+    _MAX_CAS_ATTEMPTS = 5
+    _CAS_SCRIPT = (
+        "local current = redis.call('GET', KEYS[1]); "
+        "local expected = ARGV[1]; "
+        "if expected == '" + _MISSING_VALUE + "' then "
+        "if current then return 0 end; "
+        "else if (not current) or current ~= expected then return 0 end; end; "
+        "redis.call('SET', KEYS[1], ARGV[2]); return 1"
+    )
 
     def __init__(self, url: str, token: str, key: str = "tradingbot:signals:v1",
                  timeout: int = 10):
@@ -540,64 +554,101 @@ class UpstashSignalStateStore:
         payload = response.json()
         if not isinstance(payload, dict) or "error" in payload:
             raise RuntimeError("Upstash GET command failed")
-        return payload.get("result")
+        raw = payload.get("result")
+        if raw is not None and not isinstance(raw, str):
+            raise ValueError("Upstash signal state must be stored as a JSON string")
+        return raw
 
-    def _set_raw(self, value: str) -> None:
-        endpoint = f"{self.url}/set/{quote(self.key, safe=':')}"
+    def _decode_payload(self, raw) -> dict:
+        if raw is None:
+            return {"schema_version": SCHEMA_VERSION, "signals": {}}
+        try:
+            payload = json.loads(raw)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Upstash signal state contains invalid JSON") from exc
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != SCHEMA_VERSION
+            or not isinstance(payload.get("signals"), dict)
+        ):
+            raise ValueError("Upstash signal state schema is invalid")
+        return payload
+
+    def _compare_and_set_raw(self, expected_raw: str | None, value: str) -> bool:
+        """Atomically replace the state only if its raw value is unchanged."""
+        expected = (
+            self._MISSING_VALUE if expected_raw is None else expected_raw
+        )
+        command = [
+            "EVAL", self._CAS_SCRIPT, 1, self.key, expected, value,
+        ]
         response = requests.post(
-            endpoint,
-            data=value.encode("utf-8"),
+            self.url,
+            data=json.dumps(command, ensure_ascii=False, separators=(",", ":")),
             headers=self._headers,
             timeout=self.timeout,
         )
         response.raise_for_status()
         payload = response.json()
-        if not isinstance(payload, dict) or payload.get("result") != "OK":
-            raise RuntimeError("Upstash SET command failed")
+        if not isinstance(payload, dict) or "error" in payload:
+            raise RuntimeError("Upstash atomic compare-and-set failed")
+        result = payload.get("result")
+        if type(result) is int and result == 1:
+            return True
+        if type(result) is int and result == 0:
+            return False
+        raise RuntimeError("Upstash compare-and-set returned an invalid result")
+
+    def _mutate_payload(self, mutator):
+        """Apply a mutation with bounded retries when another writer wins."""
+        with self._lock:
+            for _ in range(self._MAX_CAS_ATTEMPTS):
+                raw = self._get_raw()
+                payload = self._decode_payload(raw)
+                outcome = mutator(payload)
+                if outcome is self._NO_WRITE:
+                    return outcome
+                encoded = json.dumps(
+                    payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+                )
+                if self._compare_and_set_raw(raw, encoded):
+                    return outcome
+            raise RuntimeError(
+                "Upstash signal state changed repeatedly; retry the operation later"
+            )
 
     def load(self) -> dict:
         with self._lock:
-            raw = self._get_raw()
-            if raw is None:
-                return {"schema_version": SCHEMA_VERSION, "signals": {}}
-            try:
-                payload = json.loads(raw) if isinstance(raw, str) else raw
-            except (TypeError, json.JSONDecodeError) as exc:
-                raise ValueError("Upstash signal state contains invalid JSON") from exc
-            if (
-                not isinstance(payload, dict)
-                or payload.get("schema_version") != SCHEMA_VERSION
-                or not isinstance(payload.get("signals"), dict)
-            ):
-                raise ValueError("Upstash signal state schema is invalid")
-            return payload
+            return self._decode_payload(self._get_raw())
 
     def upsert(self, signal: dict) -> bool:
         signal_id = signal.get("signal_id") if isinstance(signal, dict) else None
         if not signal_id:
             raise ValueError("signal must contain signal_id")
-        with self._lock:
-            payload = self.load()
+        detached_signal = dict(signal)
+
+        def mutate(payload):
             if signal_id in payload["signals"]:
-                return False
-            payload["signals"][signal_id] = dict(signal)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+                return self._NO_WRITE
+            payload["signals"][signal_id] = detached_signal
             return True
+
+        result = self._mutate_payload(mutate)
+        return False if result is self._NO_WRITE else result
 
     def update(self, signal: dict) -> None:
         signal_id = signal.get("signal_id") if isinstance(signal, dict) else None
         if not signal_id:
             raise ValueError("signal must contain signal_id")
-        with self._lock:
-            payload = self.load()
+        detached_signal = dict(signal)
+
+        def mutate(payload):
             if signal_id not in payload["signals"]:
                 raise KeyError(signal_id)
-            payload["signals"][signal_id] = dict(signal)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+            payload["signals"][signal_id] = detached_signal
+            return None
+
+        self._mutate_payload(mutate)
 
     def update_paper_state(
         self,
@@ -605,41 +656,44 @@ class UpstashSignalStateStore:
         *,
         ledger_key: str = "paper_forward",
     ) -> None:
-        """Persist one isolated PAPER_ONLY ledger without overwriting another."""
+        """Persist one isolated PAPER_ONLY ledger with compare-and-set."""
         if ledger_key not in {"paper_forward", "paper_forward_verified"}:
             raise ValueError("unsupported paper ledger key")
         if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
             raise ValueError("paper_state must be an isolated PAPER_ONLY state")
-        with self._lock:
-            payload = self.load()
-            payload[ledger_key] = dict(paper_state)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+        detached_state = dict(paper_state)
+
+        def mutate(payload):
+            payload[ledger_key] = detached_state
+            return None
+
+        self._mutate_payload(mutate)
 
     def update_paper_states(
         self,
         paper_state: dict,
         verified_paper_state: dict,
     ) -> None:
-        """Persist both isolated PAPER_ONLY ledgers in one atomic state replacement."""
+        """Persist both PAPER_ONLY ledgers in one CAS-protected replacement."""
         for label, value in (
             ("paper_state", paper_state),
             ("verified_paper_state", verified_paper_state),
         ):
             if not isinstance(value, dict) or value.get("execution_mode") != "PAPER_ONLY":
                 raise ValueError(f"{label} must be an isolated PAPER_ONLY state")
-        with self._lock:
-            payload = self.load()
-            payload["paper_forward"] = dict(paper_state)
-            payload["paper_forward_verified"] = dict(verified_paper_state)
-            self._set_raw(json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            ))
+        detached_paper = dict(paper_state)
+        detached_verified = dict(verified_paper_state)
+
+        def mutate(payload):
+            payload["paper_forward"] = detached_paper
+            payload["paper_forward_verified"] = detached_verified
+            return None
+
+        self._mutate_payload(mutate)
 
     def prune(self, now=None, retention_days: int = 90,
               max_terminal_records: int = 10000) -> int:
-        """Bound state growth while preserving pending signals and undelivered events."""
+        """Bound state growth without dropping active trades or pending alerts."""
         if isinstance(retention_days, bool) or retention_days <= 0:
             raise ValueError("retention_days must be positive")
         if isinstance(max_terminal_records, bool) or max_terminal_records <= 0:
@@ -648,16 +702,10 @@ class UpstashSignalStateStore:
         current = _as_utc(now or datetime.now(timezone.utc))
         cutoff = current - timedelta(days=retention_days)
 
-        with self._lock:
-            payload = self.load()
+        def mutate(payload):
             signals = payload["signals"]
             removed = 0
             terminal = []
-
-            # A signal record is still required while either isolated paper
-            # ledger has a WAITING or OPEN trade. In particular, an expired
-            # signal can have an OPEN paper position that needs later bars for
-            # its stop/target/time exit monitoring.
             active_paper_signal_ids = set()
             for ledger_key in ("paper_forward", "paper_forward_verified"):
                 ledger = payload.get(ledger_key)
@@ -680,8 +728,6 @@ class UpstashSignalStateStore:
                     continue
                 if signal_id in active_paper_signal_ids:
                     continue
-                # An undelivered lifecycle alert is still operationally
-                # important. Keep it until Telegram delivery succeeds.
                 if (
                     signal.get("pending_notification_event")
                     or signal.get("pending_notification_events")
@@ -704,8 +750,7 @@ class UpstashSignalStateStore:
                     del signals[signal_id]
                     removed += 1
 
-            if removed:
-                self._set_raw(json.dumps(
-                    payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-                ))
-            return removed
+            return self._NO_WRITE if removed == 0 else removed
+
+        result = self._mutate_payload(mutate)
+        return 0 if result is self._NO_WRITE else result
