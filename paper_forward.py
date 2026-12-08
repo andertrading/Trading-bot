@@ -121,6 +121,18 @@ def _validate_state(state: dict) -> None:
             raise ValueError(f"{signal_id} paper trade record is invalid")
         if trade.get("status") not in allowed_statuses:
             raise ValueError(f"{signal_id} paper trade status is invalid")
+        if trade.get("bars_held") is not None:
+            bars_held = _positive_integer(
+                trade["bars_held"], f"{signal_id}.bars_held"
+            )
+        else:
+            bars_held = None
+        if trade.get("max_hold_bars") is not None:
+            max_hold_bars = _positive_integer(
+                trade["max_hold_bars"], f"{signal_id}.max_hold_bars"
+            )
+            if bars_held is None or bars_held > max_hold_bars:
+                raise ValueError(f"{signal_id} paper holding-bar counter is invalid")
 
     for signal_id, processed_at in state["processed_bars"].items():
         if not isinstance(signal_id, str) or not signal_id.strip():
