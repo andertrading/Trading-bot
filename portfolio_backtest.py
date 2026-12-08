@@ -663,6 +663,8 @@ def _simulate_portfolio_net(
     if not candidates:
         result["summary"].update({
             "scenario_status": "NO_ACCEPTED_GROSS_CANDIDATES",
+            "trades_accepted": 0,
+            "trades_rejected": len(result["rejections"]),
             "net_pnl_usd": 0.0,
             "net_return_pct": 0.0,
             "return_pct": 0.0,
