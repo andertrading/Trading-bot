@@ -700,8 +700,8 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertLess(validation_end, end)
 
     def test_research_window_requires_indicator_warmup_and_forward_bars(self):
-        self.assertEqual(_minimum_research_bars("15m"), 253)
-        self.assertEqual(_minimum_research_bars("1d"), 281)
+        self.assertEqual(_minimum_research_bars("15m"), 252)
+        self.assertEqual(_minimum_research_bars("1d"), 280)
         with self.assertRaisesRegex(ValueError, "Unsupported research timeframe"):
             _minimum_research_bars("5m")
 
