@@ -222,6 +222,10 @@ def _simulate_portfolio_gross(
                     "exit_time": exit_time,
                     "entry": entry,
                     "stop": stop,
+                    "target": (
+                        float(trade["target"])
+                        if trade.get("target") is not None else None
+                    ),
                     "score": score,
                     "result_R": result_r,
                     "exit_reason": str(trade.get("exit_reason", "UNKNOWN")).strip().upper(),
@@ -708,8 +712,21 @@ def _simulate_portfolio_net(
                 "NET_SCENARIO_BLOCKED: exit price no concuerda con result_R para "
                 + str(row.get("asset"))
             )
+        target_price = row.get("target")
+        if (
+            target_price is None
+            or not _finite(target_price)
+            or float(target_price) <= float(row["entry"])
+        ):
+            raise ValueError(
+                "NET_SCENARIO_BLOCKED: target ausente o inválido para "
+                + str(row.get("asset"))
+            )
         candidates.append({
             **row,
+            "exit_cost_reserve_price": max(
+                float(row["entry"]), float(target_price)
+            ),
             "entry_time": _timestamp(row["entry_time"]),
             "exit_time": _timestamp(row["exit_time"]),
             "risk_per_unit": float(row["risk_per_unit"]),
@@ -784,7 +801,7 @@ def _simulate_portfolio_net(
         open_risk = sum(p["allocated_risk_usd"] for p in open_positions.values())
         open_notional = sum(p["notional_usd"] for p in open_positions.values())
         reserved_exit_costs = sum(
-            p["exit_cost_usd"] for p in open_positions.values()
+            p["exit_cost_reserve_usd"] for p in open_positions.values()
         )
         available_cash = max(0.0, equity - open_notional - reserved_exit_costs)
         equity_for_limits = max(0.0, equity)
@@ -814,7 +831,7 @@ def _simulate_portfolio_net(
                     requested_risk * factor / float(item["risk_per_unit"])
                 )
                 entry_notional = float(item["entry"]) * quantity
-                exit_notional = float(item["exit_price"]) * quantity
+                exit_notional = float(item["exit_cost_reserve_price"]) * quantity
                 notional += entry_notional
                 entry_cost += _scenario_side_cost(
                     item["asset"], entry_notional, execution_costs
@@ -866,12 +883,14 @@ def _simulate_portfolio_net(
                 continue
             quantity = allocated_risk / float(item["risk_per_unit"])
             entry_notional = float(item["entry"]) * quantity
-            exit_notional = float(item["exit_price"]) * quantity
+            exit_reserve_notional = (
+                float(item["exit_cost_reserve_price"]) * quantity
+            )
             entry_cost = _scenario_side_cost(
                 item["asset"], entry_notional, execution_costs
             )
-            exit_cost = _scenario_side_cost(
-                item["asset"], exit_notional, execution_costs
+            exit_cost_reserve = _scenario_side_cost(
+                item["asset"], exit_reserve_notional, execution_costs
             )
             position = {
                 **item,
@@ -880,7 +899,7 @@ def _simulate_portfolio_net(
                 "notional_usd": entry_notional,
                 "allocation_factor": allocation_factor,
                 "entry_cost_usd": entry_cost,
-                "exit_cost_usd": exit_cost,
+                "exit_cost_reserve_usd": exit_cost_reserve,
             }
             open_positions[int(item["source_index"])] = position
             new_positions.append(position)
@@ -915,7 +934,12 @@ def _simulate_portfolio_net(
             gross_pnl = (
                 position["allocated_risk_usd"] * float(position["result_R"])
             )
-            exit_cost = float(position["exit_cost_usd"])
+            actual_exit_notional = (
+                float(position["exit_price"]) * float(position["quantity"])
+            )
+            exit_cost = _scenario_side_cost(
+                position["asset"], actual_exit_notional, execution_costs
+            )
             net_trade_pnl = (
                 gross_pnl - float(position["entry_cost_usd"]) - exit_cost
             )
@@ -955,8 +979,9 @@ def _simulate_portfolio_net(
                 position["entry_cost_usd"] = round(
                     float(position["entry_cost_usd"]), 8
                 )
-                position["exit_cost_usd"] = round(
-                    float(position["exit_cost_usd"]), 8
+                position["exit_cost_usd"] = round(exit_cost, 8)
+                position["exit_cost_reserve_usd"] = round(
+                    float(position["exit_cost_reserve_usd"]), 8
                 )
                 position["total_cost_usd"] = round(
                     position["entry_cost_usd"] + position["exit_cost_usd"], 8
@@ -984,6 +1009,7 @@ def _simulate_portfolio_net(
                     "gross_realized_pnl_usd": round(position["gross_realized_pnl_usd"], 8),
                     "entry_cost_usd": position["entry_cost_usd"],
                     "exit_cost_usd": position["exit_cost_usd"],
+                    "exit_cost_reserve_usd": position["exit_cost_reserve_usd"],
                     "total_cost_usd": position["total_cost_usd"],
                     "realized_pnl_usd": round(position["realized_pnl_usd"], 8),
                     "net_result_R": round(position["net_result_R"], 8),
