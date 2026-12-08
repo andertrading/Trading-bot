@@ -686,6 +686,28 @@ class TestNextExpectedCompletedBars(unittest.TestCase):
             ny_early_close.isoformat(), "2026-11-30T14:30:00+00:00"
         )
 
+    def test_last_intraday_session_bar_uses_exchange_close_and_excludes_crypto(self):
+        self.assertTrue(
+            engine.is_last_intraday_session_bar(
+                "AAPL", "2026-12-04T20:45:00+00:00"
+            )
+        )
+        self.assertFalse(
+            engine.is_last_intraday_session_bar(
+                "AAPL", "2026-12-04T20:30:00+00:00"
+            )
+        )
+        self.assertTrue(
+            engine.is_last_intraday_session_bar(
+                "CNDX", "2026-07-03T15:15:00+00:00"
+            )
+        )
+        self.assertFalse(
+            engine.is_last_intraday_session_bar(
+                "BTC", "2026-12-08T23:45:00+00:00"
+            )
+        )
+
     def test_next_expected_completed_bar_rejects_naive_cursor(self):
         with self.assertRaisesRegex(ValueError, "timezone"):
             engine.next_expected_completed_bar_timestamp(
