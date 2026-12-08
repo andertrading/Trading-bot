@@ -40,6 +40,49 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
+# The daily book is operational reference; 15m is a separate research-only book.
+PAPER_LEDGER_KEYS_BY_TIMEFRAME = {
+    "1d": ("paper_forward_1d", "paper_forward_1d_verified"),
+    "15m": ("paper_forward_15m", "paper_forward_15m_verified"),
+}
+LEGACY_SHARED_PAPER_LEDGER_KEYS = (
+    "paper_forward",
+    "paper_forward_verified",
+)
+
+
+def _legacy_shared_paper_has_history(state: dict) -> bool:
+    """Refuse to split an old blended ledger without a verified migration."""
+    for ledger_key in LEGACY_SHARED_PAPER_LEDGER_KEYS:
+        ledger = state.get(ledger_key)
+        if ledger is None:
+            continue
+        if not isinstance(ledger, dict):
+            return True
+        if ledger.get("trades") or ledger.get("processed_bars"):
+            return True
+        if ledger.get("archive_manifest_id") or ledger.get("archive_record_count", 0):
+            return True
+        for field in (
+            "realized_gross_pnl_usd",
+            "realized_costs_usd",
+            "realized_net_pnl_usd",
+            "open_risk_usd",
+        ):
+            try:
+                if abs(float(ledger.get(field, 0.0))) > 1e-12:
+                    return True
+            except (TypeError, ValueError, OverflowError):
+                return True
+        try:
+            initial = float(ledger.get("initial_capital_usd", Bot.INITIAL_CAPITAL_USD))
+            equity = float(ledger.get("equity_usd", initial))
+            if abs(equity - initial) > 1e-9:
+                return True
+        except (TypeError, ValueError, OverflowError):
+            return True
+    return False
+
 
 def _send_signal_report(scan_result: dict, candidate: dict, signal: dict) -> bool:
     """Send production alerts only for individually admitted daily REAL candidates.
@@ -353,10 +396,18 @@ def run_scheduled_scan(timeframe: str) -> dict:
     store = UpstashSignalStateStore(state_url, state_token)
 
     now = datetime.now(timezone.utc)
+    state = store.load()
+    if _legacy_shared_paper_has_history(state):
+        raise RuntimeError(
+            "LEGACY_SHARED_PAPER_MIGRATION_REQUIRED: the previous shared PAPER "
+            "ledger contains history. It has been preserved unchanged; automatic "
+            "splitting is blocked until a verified per-timeframe migration is prepared."
+        )
     store.prune(now=now, retention_days=180, max_terminal_records=10000)
     state = store.load()
-    paper_state = state.get("paper_forward")
-    verified_paper_state = state.get("paper_forward_verified")
+    paper_ledger_key, verified_paper_ledger_key = PAPER_LEDGER_KEYS_BY_TIMEFRAME[timeframe]
+    paper_state = state.get(paper_ledger_key)
+    verified_paper_state = state.get(verified_paper_ledger_key)
     paper_assets = {
         str(signal.get("asset", "")).upper()
         for signal in state.get("signals", {}).values()
@@ -368,7 +419,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
             paper_assets.update(
                 str(trade.get("asset", "")).upper()
                 for trade in ledger.get("trades", {}).values()
-                if trade.get("status") in {"WAITING", "OPEN"} and trade.get("asset")
+                if trade.get("timeframe") == timeframe
+                and trade.get("status") in {"WAITING", "OPEN"}
+                and trade.get("asset")
             )
     paper_assets.discard("")
     if paper_state is None:
@@ -582,7 +635,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
     # Migrate legacy persisted states away from the obsolete, unbounded cache.
     discard_equity_history_cache(paper_state)
     discard_equity_history_cache(verified_paper_state)
-    store.update_paper_states(paper_state, verified_paper_state)
+    store.update_paper_states(paper_state, verified_paper_state, timeframe=timeframe)
     transitions = 0
     retried_alerts = 0
 
