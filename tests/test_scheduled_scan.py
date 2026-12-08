@@ -225,7 +225,7 @@ class ScheduledScanTests(unittest.TestCase):
             },
         ]
         current = {
-            "action": "NO TRADE",
+            "action": "BUY CANDIDATE",
             "asset": "BTC",
             "timeframe": "15m",
             "data_valid": True,
@@ -247,8 +247,19 @@ class ScheduledScanTests(unittest.TestCase):
             scheduled_scan, "UpstashSignalStateStore", return_value=store
         ), patch.object(
             scheduled_scan.Bot, "run_scan", return_value=scan
-        ), patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", False):
+        ), patch.object(
+            scheduled_scan, "SIGNAL_ALERTS_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "STRATEGY_VALIDATED", True
+        ), patch.object(
+            scheduled_scan.Bot, "TELEGRAM_ENABLED", True
+        ), patch.object(
+            scheduled_scan, "build_signal_record", return_value=signal
+        ), patch.object(
+            scheduled_scan, "_send_signal_report", return_value=True
+        ) as send_report:
             result = scheduled_scan.run_scheduled_scan("15m")
+            send_report.assert_not_called()
 
         self.assertEqual(result["paper_replay_gaps"], 1)
         self.assertEqual(result["lifecycle_replay_gaps"], 1)
