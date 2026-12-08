@@ -13,6 +13,7 @@ import requests
 
 from paper_archive import (
     verify_archive_manifest,
+    verify_archive_manifest_chain,
     verify_archive_record,
     verify_archive_segment_manifest,
 )
