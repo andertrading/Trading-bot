@@ -26,6 +26,7 @@ on:
       - feat/isolated-paper-ledgers-1d-15m-20261208
       - release/paper-ledger-safe-integration-20261208
       - fix/net-aware-gap-risk-reporting-20261208
+      - fix/twelvedata-http-diagnostics-20261208
 
   workflow_dispatch:
 
