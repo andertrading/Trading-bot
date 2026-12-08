@@ -115,11 +115,21 @@ post-commit read-backs; the caller's source snapshot read adds one more. Do not 
 verifies the bundle itself.
 
 Upstash documents eviction as disabled by default; when enabled, it may evict even
-non-TTL keys after exhausting TTL keys. Before any production archive is enabled,
-verify that eviction remains disabled for the archive database. If storage headroom
-or durability cannot be established, do not compact. Orphaned staged records may consume space; garbage collection is a separate
-future operation and must prove that a record is not referenced by any committed
-manifest before deleting it.
+non-TTL keys after exhausting TTL keys. Auto Upgrade is a separate setting that can
+automatically move a database to a higher plan when limits are reached. Before any
+archive operation, manually verify in the Upstash Console that **eviction is disabled
+and Auto Upgrade is disabled** for the exact database. Do not infer either setting
+from the isolated connectivity probe.
+
+The published Free plan currently lists 250 MB of data, 500K commands per month and
+10 GB monthly bandwidth; the documented maximum request size is 10 MB and maximum
+record size is 100 MB. The application uses an 8,000,000-byte request guard to leave
+headroom below the published request ceiling. Recheck the live plan and limits before
+any future activation. If storage headroom, command/bandwidth budget, eviction
+configuration or plan-upgrade settings cannot be established, do not stage or compact.
+Orphaned staged records may consume space; garbage collection is a separate future
+operation and must prove that a record is not referenced by any committed manifest
+before deleting it.
 
 ## Atomicity implementation
 
@@ -146,3 +156,4 @@ calls.
 - [Upstash maximum request size](https://upstash.com/docs/redis/troubleshooting/max_request_size_exceeded)
 - [Upstash Redis pricing and capacity](https://upstash.com/pricing/redis)
 - [Upstash eviction behavior](https://upstash.com/docs/redis/features/eviction)
+- [Upstash Auto Upgrade behavior](https://upstash.com/docs/redis/features/auto-upgrade)
