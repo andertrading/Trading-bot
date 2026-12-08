@@ -633,6 +633,27 @@ class SignalLifecycleTests(unittest.TestCase):
                         max_request_bytes=invalid,
                     )
 
+
+    def test_upstash_signal_store_rejects_unsafe_connection_settings(self):
+        invalid_configs = [
+            {"url": "http://example.upstash.io"},
+            {"url": "https://"},
+            {"token": 123},
+            {"key": ""},
+            {"timeout": float("nan")},
+            {"timeout": float("inf")},
+            {"timeout": True},
+        ]
+        for overrides in invalid_configs:
+            with self.subTest(overrides=overrides):
+                kwargs = {
+                    "url": "https://example.upstash.io",
+                    "token": "test-token",
+                }
+                kwargs.update(overrides)
+                with self.assertRaises(ValueError):
+                    UpstashSignalStateStore(**kwargs)
+
     def test_upstash_store_requires_credentials(self):
         with self.assertRaises(ValueError):
             UpstashSignalStateStore("", "")
