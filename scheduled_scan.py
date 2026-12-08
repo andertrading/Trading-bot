@@ -491,6 +491,17 @@ def run_scheduled_scan(timeframe: str) -> dict:
                 completed_bar,
             ))
 
+    # A missing history segment for any active signal makes the shared
+    # portfolio timeline incomplete. Do not advance other assets past that
+    # point: their later fills/exits could otherwise change cash and risk
+    # before the missing asset is replayed on a subsequent scheduler run.
+    if paper_replay_gaps:
+        logger.error(
+            "PAPER PORTFOLIO REPLAY HELD | %s | unresolved history gaps",
+            ", ".join(sorted(replay_gap_assets)),
+        )
+        paper_bar_events = []
+
     # Stable signal-ID tie-breaker makes same-candle admission deterministic.
     paper_bar_events.sort(key=lambda event: (event[0], event[1]))
     current_bar_timestamp = None
