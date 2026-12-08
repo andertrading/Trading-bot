@@ -26,6 +26,7 @@ from paper_forward import (
     process_signal_bar,
     new_bar_admission_context,
     prune_terminal_processed_bars,
+    discard_equity_history_cache,
     TERMINAL_PAPER_TRADE_STATUSES,
 )
 
@@ -447,6 +448,9 @@ def run_scheduled_scan(timeframe: str) -> dict:
     }
     prune_terminal_processed_bars(paper_state, fully_terminal_signal_ids)
     prune_terminal_processed_bars(verified_paper_state, fully_terminal_signal_ids)
+    # Migrate legacy persisted states away from the obsolete, unbounded cache.
+    discard_equity_history_cache(paper_state)
+    discard_equity_history_cache(verified_paper_state)
     store.update_paper_states(paper_state, verified_paper_state)
     transitions = 0
     retried_alerts = 0
