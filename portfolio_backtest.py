@@ -126,7 +126,7 @@ def _simulate_portfolio_gross(
     per_trade_limit_pct = min(float(trade_pct), HARD_MAX_RISK_PER_TRADE)
 
     result = _empty_result(capital)
-    result["summary"]["trades_considered"] = len(trades or [])
+    result["summary"]["trades_considered"] = len(all_trades)
     result["summary"]["portfolio_risk_limit_pct"] = portfolio_limit_pct * 100
 
     entries = {}
@@ -587,8 +587,29 @@ def _simulate_portfolio_net(
     exit, and never marks hypothetical assumptions as verified performance.
     """
     _validate_execution_costs(execution_costs)
+    all_trades = list(trades or [])
+    scenario_trades = []
+    scenario_exclusions = []
+    crypto_rates = execution_costs.get("crypto_rate_by_asset")
+    for index, trade in enumerate(all_trades):
+        asset = str(trade.get("asset", "")).upper() if isinstance(trade, dict) else ""
+        settings = ASSETS.get(asset, {})
+        if (
+            isinstance(crypto_rates, dict)
+            and str(settings.get("type", "")).upper() == "CRYPTO"
+            and asset not in crypto_rates
+        ):
+            scenario_exclusions.append({
+                "source_index": index,
+                "asset": asset,
+                "timeframe": trade.get("timeframe") if isinstance(trade, dict) else None,
+                "reason": "asset_not_in_scenario_crypto_fee_schedule",
+            })
+        else:
+            scenario_trades.append(trade)
+
     gross = _simulate_portfolio_gross(
-        trades,
+        scenario_trades,
         capital_usd=capital_usd,
         max_portfolio_risk_pct=max_portfolio_risk_pct,
         max_risk_per_trade_pct=max_risk_per_trade_pct,
@@ -636,7 +657,7 @@ def _simulate_portfolio_net(
     result["summary"]["gross_ending_equity_usd"] = gross["summary"]["ending_equity_usd"]
     result["summary"]["gross_pnl_usd"] = gross["summary"]["gross_pnl_usd"]
     result["summary"]["gross_return_pct"] = gross["summary"]["gross_return_pct"]
-    result["rejections"] = list(gross["rejections"])
+    result["rejections"] = list(gross["rejections"]) + scenario_exclusions
 
     if not candidates:
         result["summary"].update({
@@ -914,13 +935,13 @@ def _simulate_portfolio_net(
     result["summary"].update({
         "scenario_status": "HYPOTHETICAL_NET_SCENARIO_NOT_VERIFIED",
         "ending_equity_usd": round(equity, 8),
-        "gross_ending_equity_usd": gross["summary"]["ending_equity_usd"],
+        "gross_ending_equity_usd": round(capital + gross_pnl_total, 8),
         "gross_pnl_usd": round(gross_pnl_total, 8),
         "net_pnl_usd": round(equity - capital, 8),
         "net_costs_total_usd": round(total_costs, 8),
         "entry_costs_usd": round(total_entry_costs, 8),
         "exit_costs_usd": round(total_exit_costs, 8),
-        "gross_return_pct": round(gross_return, 6),
+        "gross_return_pct": round(gross_pnl_total / capital * 100.0, 6),
         "net_return_pct": round(net_return, 6),
         "return_pct": round(net_return, 6),
         "return_basis": "net_hypothetical_cost_scenario",
