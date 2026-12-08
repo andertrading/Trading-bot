@@ -25,14 +25,36 @@ class TestBacktestV3(unittest.TestCase):
         with patch.dict(
             os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"}
         ):
-            for asset in ("TSLA", "NVDA", "AAPL", "MSFT", "TTWO", "BTC", "ETH", "SOL", "XLM", "XRP"):
+            for asset in ("TSLA", "NVDA", "AAPL", "MSFT", "TTWO"):
                 self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "yahoo")
             for asset in ("CSPX", "CNDX"):
                 self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "eodhd")
+            for asset in ("BTC", "ETH", "SOL", "XLM", "XRP"):
+                self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "twelvedata")
             self.assertEqual(backtest_v3._provider_for_asset("AAPL", "15m"), "twelvedata")
 
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(backtest_v3._provider_for_asset("AAPL", "1d"), "twelvedata")
+
+    def test_crypto_daily_twelvedata_history_uses_raw_policy_without_split_evidence(self):
+        data = self.make_data()
+        data.attrs.update({
+            "data_provider": "twelvedata",
+            "price_adjustment_policy": "raw_unadjusted_crypto_spot",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        })
+        with (
+            patch.object(backtest_v3, "BACKTEST_DATA_MODE", "download"),
+            patch.object(backtest_v3, "download_data", return_value=data),
+            patch.object(backtest_v3, "_save_snapshot", return_value=None),
+        ):
+            result = backtest_v3.download_history("BTC", "1d", asset="BTC")
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
 
     def test_daily_lookback_reads_environment_value(self):
         with patch.dict(os.environ, {"BACKTEST_DAILY_LOOKBACK_DAYS": "1825"}):
