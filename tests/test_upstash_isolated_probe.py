@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 from upstash_isolated_probe import UpstashProbeError, run_probe
 
@@ -17,21 +17,6 @@ class FakeResponse:
 
 class UpstashIsolatedProbeTests(unittest.TestCase):
     def test_probe_uses_only_unique_temporary_key_and_deletes_it(self):
-        responses = [
-            FakeResponse("PONG"),
-            FakeResponse("OK"),
-            # GET must return the exact random value sent in SET.
-            None,
-            FakeResponse(1),
-        ]
-        seen_commands = []
-
-        def fake_post(url, json, headers, timeout):
-            seen_commands.append(json)
-            if len(seen_commands) == 3:
-                return FakeResponse(json[1] if False else set_value)
-            return responses[len(seen_commands) - 1]
-
         # Capture the generated nonce from SET and return it for GET.
         set_value = None
 
@@ -52,7 +37,7 @@ class UpstashIsolatedProbeTests(unittest.TestCase):
         self.assertEqual(result["commands"], 4)
         self.assertEqual([command[0] for command in seen_commands], ["PING", "SET", "GET", "DEL"])
         self.assertTrue(seen_commands[1][1].startswith("tradingbot:diagnostics:isolated-probe:"))
-        self.assertEqual(seen_commands[1][4:], ["NX", "EX", 120])
+        self.assertEqual(seen_commands[1][3:], ["NX", "EX", 120])
         self.assertEqual(seen_commands[3], ["DEL", seen_commands[1][1]])
         self.assertTrue(all("tradingbot:signals:v1" not in str(c) for c in seen_commands))
 
