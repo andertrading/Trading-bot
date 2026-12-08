@@ -1085,6 +1085,22 @@ def next_expected_completed_bar_timestamp(asset, interval, cursor):
     return calendar.session_open(calendar.next_session(session))
 
 
+def is_last_intraday_session_bar(asset, timestamp):
+    """Return True when a completed 15m equity/ETF bar is the session's last."""
+    if _market_calendar_name(asset) == "24/7":
+        return False
+    current = pd.Timestamp(timestamp)
+    if pd.isna(current) or current.tzinfo is None:
+        raise ValueError("intraday bar timestamp must include a valid timezone")
+    current = current.tz_convert("UTC")
+    next_bar = next_expected_completed_bar_timestamp(asset, "15m", current)
+    market_tz, _, _ = _session_for_asset(asset)
+    return (
+        current.tz_convert(market_tz).date()
+        != next_bar.tz_convert(market_tz).date()
+    )
+
+
 # ---------------------------------------------------------------------
 # DETECCION DE HUECOS INTRADIA
 # ---------------------------------------------------------------------
