@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import unittest
@@ -383,8 +384,14 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             receipt = store.finalize_bundle(
                 bundle, source_raw, "paper_forward"
             )
+            compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+            audit = store.verify_paper_state_archive(
+                "paper_forward", compacted_payload["paper_forward"]
+            )
 
         self.assertEqual(receipt["status"], "COMMITTED")
+        self.assertEqual(audit["status"], "PAPER_STATE_ARCHIVE_VERIFIED")
+        self.assertEqual(audit["record_count"], 1)
         self.assertEqual(
             remote["tradingbot:paper-archive:v1:paper_forward:head"],
             bundle["manifest"]["manifest_id"],
@@ -398,6 +405,41 @@ class UpstashArchiveFinalizationTests(unittest.TestCase):
             source["paper_forward_verified"],
         )
         self.assertEqual(compacted_payload["signals"], source["signals"])
+
+
+    def test_archive_audit_rejects_tampered_trade_reference_and_record(self):
+        source = finalization_source()
+        source_raw = json.dumps(source, separators=(",", ":"), sort_keys=True)
+        bundle = build_reconciled_archive_bundle(
+            "paper_forward", source["paper_forward"]
+        )
+        remote = {"tradingbot:signals:v1": source_raw}
+        fake_get, fake_post, _ = fake_finalization_backend(remote)
+        store = UpstashPaperArchiveStore(
+            "https://example.upstash.io", "test-token"
+        )
+        with patch("paper_archive_store.requests.get", side_effect=fake_get), patch(
+            "paper_archive_store.requests.post", side_effect=fake_post
+        ):
+            store.finalize_bundle(bundle, source_raw, "paper_forward")
+            compacted_payload = json.loads(remote["tradingbot:signals:v1"])
+            bad_paper_state = copy.deepcopy(compacted_payload["paper_forward"])
+            bad_paper_state["trades"]["signal-1"]["archive_checksum_sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "reference does not match"):
+                store.verify_paper_state_archive(
+                    "paper_forward", bad_paper_state
+                )
+
+            record = bundle["records"][0]
+            record_key = (
+                "tradingbot:paper-archive:v1:paper_forward:record:"
+                + record["archive_id"]
+            )
+            remote[record_key] = remote[record_key] + " "
+            with self.assertRaisesRegex(ValueError, "not canonical JSON"):
+                store.verify_paper_state_archive(
+                    "paper_forward", compacted_payload["paper_forward"]
+                )
 
     def test_finalize_retries_safely_after_commit_response_is_lost(self):
         source = finalization_source()
