@@ -2766,13 +2766,21 @@ def _attach_market_data_metadata(dataframe, asset, interval):
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
     )
+    backtest_daily_yahoo_fallback = (
+        interval == "1d"
+        and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
     provider = (
         "yahoo"
-        if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
+        if backtest_daily_yahoo_fallback
         else (
-            "eodhd"
-            if asset in LONDON_ASSETS and interval == "1d"
-            else PROVIDER_MAP.get(asset)
+            "yahoo"
+            if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
+            else (
+                "eodhd"
+                if asset in LONDON_ASSETS and interval == "1d"
+                else PROVIDER_MAP.get(asset)
+            )
         )
     )
     if interval == "15m":
@@ -2881,7 +2889,18 @@ def download_data(asset, interval="15m"):
         with _cache_lock:
             _data_cache.pop((asset, interval), None)
 
-    if asset in LONDON_ASSETS and interval == "1d":
+    backtest_daily_yahoo_fallback = (
+        interval == "1d"
+        and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
+
+    if backtest_daily_yahoo_fallback:
+        # Historical research only: use Yahoo's independently sourced daily
+        # series when Twelve Data's daily adjustment cannot be certified.
+        # The flag is opt-in and never enabled by the production scanner.
+        dataframe = _download_yahoo(asset, config, interval)
+
+    elif asset in LONDON_ASSETS and interval == "1d":
         if extended_daily_backtest:
             # Backtests only: Yahoo provides a longer daily history than
             # the EODHD free tier's one-year window. Live scans keep EODHD.
