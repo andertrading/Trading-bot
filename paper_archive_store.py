@@ -422,3 +422,231 @@ class UpstashPaperArchiveStore:
             "source_state_key": source_state_key,
             "commit_key": commit_key,
         }
+
+
+    @staticmethod
+    def _is_hex_digest(value: str, length: int) -> bool:
+        return (
+            isinstance(value, str)
+            and len(value) == length
+            and all(char in "0123456789abcdef" for char in value)
+        )
+
+    def verify_committed_archive_chain(
+        self,
+        ledger_name: str,
+        head_manifest_id: str | None,
+        *,
+        max_segments: int = 1000,
+        max_records: int = 10000,
+    ) -> dict:
+        """Read-only audit of every committed segment, record and commit marker."""
+        if ledger_name not in {"paper_forward", "paper_forward_verified"}:
+            raise ValueError("unsupported paper ledger key")
+        for value, label in (
+            (max_segments, "max_segments"),
+            (max_records, "max_records"),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{label} must be a positive integer")
+
+        head_key = f"{self.namespace}:{ledger_name}:head"
+        actual_head = self._get(head_key)
+        if head_manifest_id is None:
+            if actual_head is not None:
+                raise ValueError("archive head exists but the paper state has no head reference")
+            return {
+                "ledger": ledger_name,
+                "head_manifest_id": None,
+                "segment_count": 0,
+                "record_count": 0,
+                "record_refs": {},
+            }
+        if not self._is_hex_digest(head_manifest_id, 64):
+            raise ValueError("paper state archive head ID is invalid")
+        if actual_head != head_manifest_id:
+            raise ValueError("paper state archive head does not match Upstash")
+
+        manifests_newest_first = []
+        records_newest_first = []
+        record_refs = {}
+        seen_manifest_ids = set()
+        current_manifest_id = head_manifest_id
+        total_records = 0
+
+        while current_manifest_id is not None:
+            if current_manifest_id in seen_manifest_ids:
+                raise ValueError("archive manifest chain contains a cycle")
+            if len(manifests_newest_first) >= max_segments:
+                raise ValueError("archive manifest chain exceeds the audit segment limit")
+            seen_manifest_ids.add(current_manifest_id)
+
+            manifest_key = (
+                f"{self.namespace}:{ledger_name}:manifest:{current_manifest_id}"
+            )
+            manifest_raw = self._get(manifest_key)
+            if manifest_raw is None:
+                raise ValueError("committed archive manifest is missing")
+            try:
+                manifest = json.loads(manifest_raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError("committed archive manifest contains invalid JSON") from exc
+            if self._canonical_json(manifest) != manifest_raw:
+                raise ValueError("committed archive manifest is not canonical JSON")
+            if (
+                not isinstance(manifest, dict)
+                or manifest.get("manifest_id") != current_manifest_id
+                or manifest.get("ledger") != ledger_name
+                or "parent_manifest_id" not in manifest
+            ):
+                raise ValueError("committed archive manifest identity is invalid")
+
+            descriptors = manifest.get("records")
+            if not isinstance(descriptors, list) or not descriptors:
+                raise ValueError("committed archive segment has no record descriptors")
+            records = []
+            for descriptor in descriptors:
+                if total_records >= max_records:
+                    raise ValueError("archive chain exceeds the audit record limit")
+                if not isinstance(descriptor, dict):
+                    raise ValueError("archive manifest record descriptor is invalid")
+                archive_id = descriptor.get("archive_id")
+                if not self._is_hex_digest(archive_id, 64):
+                    raise ValueError("archive manifest record ID is invalid")
+                record_key = (
+                    f"{self.namespace}:{ledger_name}:record:{archive_id}"
+                )
+                record_raw = self._get(record_key)
+                if record_raw is None:
+                    raise ValueError("committed archive trade record is missing")
+                try:
+                    record = json.loads(record_raw)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("committed archive trade contains invalid JSON") from exc
+                if self._canonical_json(record) != record_raw:
+                    raise ValueError("committed archive trade is not canonical JSON")
+                verify_archive_record(record)
+                records.append(record)
+                record_refs[archive_id] = {
+                    "signal_id": record["signal_id"],
+                    "checksum_sha256": record["checksum_sha256"],
+                    "manifest_id": current_manifest_id,
+                }
+                total_records += 1
+
+            verify_archive_segment_manifest(manifest, records)
+
+            commit_key = (
+                f"{self.namespace}:{ledger_name}:commit:{current_manifest_id}"
+            )
+            commit_raw = self._get(commit_key)
+            if commit_raw is None:
+                raise ValueError("archive segment commit marker is missing")
+            try:
+                commit = json.loads(commit_raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError("archive commit marker contains invalid JSON") from exc
+            if self._canonical_json(commit) != commit_raw:
+                raise ValueError("archive commit marker is not canonical JSON")
+            if (
+                not isinstance(commit, dict)
+                or commit.get("archive_schema_version") != 1
+                or commit.get("ledger") != ledger_name
+                or commit.get("manifest_id") != current_manifest_id
+                or commit.get("parent_manifest_id") != manifest["parent_manifest_id"]
+                or commit.get("record_count") != manifest["segment_record_count"]
+                or commit.get("total_record_count") != manifest["total_record_count"]
+                or not self._is_hex_digest(commit.get("source_state_sha1"), 40)
+                or not self._is_hex_digest(commit.get("compacted_state_sha1"), 40)
+            ):
+                raise ValueError("archive commit marker does not reconcile to its manifest")
+
+            manifests_newest_first.append(manifest)
+            records_newest_first.append(records)
+            current_manifest_id = manifest["parent_manifest_id"]
+
+        manifests = list(reversed(manifests_newest_first))
+        records_by_segment = list(reversed(records_newest_first))
+        chain = verify_archive_manifest_chain(manifests, records_by_segment)
+        if (
+            chain["head_manifest_id"] != head_manifest_id
+            or chain["record_count"] != total_records
+            or chain["ledger"] != ledger_name
+        ):
+            raise ValueError("committed archive chain totals do not reconcile")
+
+        return {
+            "ledger": ledger_name,
+            "head_manifest_id": head_manifest_id,
+            "segment_count": len(manifests),
+            "record_count": total_records,
+            "record_refs": record_refs,
+        }
+
+    def verify_paper_state_archive(
+        self,
+        ledger_name: str,
+        paper_state: dict,
+        *,
+        max_segments: int = 1000,
+        max_records: int = 10000,
+    ) -> dict:
+        """Reconcile a PAPER_ONLY ledger against every archived record reference."""
+        from paper_forward import _validate_realized_ledger, _validate_state
+
+        if not isinstance(paper_state, dict) or paper_state.get("execution_mode") != "PAPER_ONLY":
+            raise ValueError("archive audit requires a PAPER_ONLY ledger")
+        _validate_state(paper_state)
+        closed_trades = [
+            trade for trade in paper_state["trades"].values()
+            if trade.get("status") == "CLOSED"
+        ]
+        _validate_realized_ledger(paper_state, closed_trades)
+
+        archived_trades = [
+            trade for trade in closed_trades if trade.get("archived") is True
+        ]
+        expected_count = paper_state.get("archive_record_count", 0)
+        if (
+            isinstance(expected_count, bool)
+            or not isinstance(expected_count, int)
+            or expected_count != len(archived_trades)
+        ):
+            raise ValueError("paper state archived trade count is invalid")
+
+        chain = self.verify_committed_archive_chain(
+            ledger_name,
+            paper_state.get("archive_manifest_id"),
+            max_segments=max_segments,
+            max_records=max_records,
+        )
+        if chain["record_count"] != expected_count:
+            raise ValueError("paper state and committed archive record counts differ")
+
+        for trade in archived_trades:
+            signal_id = trade.get("signal_id")
+            expected_archive_id = hashlib.sha256(
+                json.dumps(
+                    {"ledger": ledger_name, "signal_id": signal_id},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+            reference = chain["record_refs"].get(expected_archive_id)
+            if (
+                trade.get("archive_id") != expected_archive_id
+                or reference is None
+                or reference["signal_id"] != signal_id
+                or reference["checksum_sha256"] != trade.get("archive_checksum_sha256")
+                or reference["manifest_id"] != trade.get("archive_manifest_id")
+            ):
+                raise ValueError("paper trade archive reference does not match committed history")
+
+        return {
+            "status": "PAPER_STATE_ARCHIVE_VERIFIED",
+            "ledger": ledger_name,
+            "head_manifest_id": chain["head_manifest_id"],
+            "segment_count": chain["segment_count"],
+            "record_count": chain["record_count"],
+        }
