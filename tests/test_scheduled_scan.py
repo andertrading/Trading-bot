@@ -89,6 +89,29 @@ class ScheduledScanTests(unittest.TestCase):
             "results": [make_candidate(self.now)],
         }
 
+    def test_paper_bar_payload_keeps_all_available_history_for_restart_replay(self):
+        index = scheduled_scan.Bot.pd.date_range(
+            "2026-01-01T00:00:00Z", periods=125, freq="15min"
+        )
+        dataframe = scheduled_scan.Bot.pd.DataFrame(
+            {
+                "Open": [100.0] * len(index),
+                "High": [101.0] * len(index),
+                "Low": [99.0] * len(index),
+                "Close": [100.5] * len(index),
+            },
+            index=index,
+        )
+        dataframe.attrs["data_provider"] = "test-provider"
+
+        bars = scheduled_scan.Bot._build_paper_bars(dataframe)
+
+        self.assertEqual(len(bars), 125)
+        self.assertEqual(bars[0]["timestamp"], index[0].isoformat())
+        self.assertEqual(bars[-1]["timestamp"], index[-1].isoformat())
+        self.assertEqual(bars[0]["data_provider"], "test-provider")
+
+
     def test_new_candidate_is_persisted_without_sending_when_alerts_disabled(self):
         with patch.object(scheduled_scan, "UpstashSignalStateStore", MemoryStore), patch.object(
             scheduled_scan.Bot, "run_scan", return_value=self.scan
