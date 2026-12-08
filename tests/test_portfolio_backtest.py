@@ -385,6 +385,7 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertFalse(summary["net_performance_validated"])
 
     def test_net_scenario_reports_gross_stop_gap_overruns(self):
+        # Stop-gap excess is measured on gross execution loss, before fees.
         trade = self.make_trade(
             asset="AAPL", entry=100.0, stop=90.0, result_R=-1.5,
             exit_price=85.0,
