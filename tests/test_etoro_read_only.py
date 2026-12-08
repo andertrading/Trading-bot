@@ -53,7 +53,7 @@ class EtoroReadOnlyClientTests(unittest.TestCase):
 
     def test_personal_account_and_position_endpoints_are_disabled(self):
         with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
-            self.client.get_rates([1])
+            self.client.get_account_pnl()
         with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
             self.client.get_account_snapshot("USD")
         with self.assertRaisesRegex(EtoroAPIError, "deshabilitado"):
@@ -221,7 +221,7 @@ class EtoroReadOnlyClientTests(unittest.TestCase):
             FakeResponse(data={"rates": []}),
         ]
         with patch("etoro_read_only.time.sleep") as sleep:
-            result = self.client.get_account_pnl()
+            result = self.client.get_rates([1])
         self.assertEqual(result.status_code, 200)
         self.assertEqual(self.session.request.call_count, 2)
         sleep.assert_called_once_with(0.0)
@@ -229,26 +229,26 @@ class EtoroReadOnlyClientTests(unittest.TestCase):
     def test_server_errors_retry_but_auth_errors_do_not(self):
         self.session.request.side_effect = [
             FakeResponse(status_code=503),
-            FakeResponse(data={"credit": 100}),
+            FakeResponse(data={"rates": []}),
         ]
         with patch("etoro_read_only.time.sleep"):
-            self.client.get_account_pnl()
+            self.client.get_rates([1])
         self.assertEqual(self.session.request.call_count, 2)
 
         self.session.reset_mock()
         self.session.request.side_effect = None
         self.session.request.return_value = FakeResponse(status_code=403)
         with self.assertRaises(EtoroAPIError):
-            self.client.get_account_pnl()
+            self.client.get_rates([1])
         self.assertEqual(self.session.request.call_count, 1)
 
     def test_network_failures_are_retried_and_error_is_redacted(self):
         self.session.request.side_effect = [
             requests.ConnectionError("secret should not leak"),
-            FakeResponse(data={"credit": 100}),
+            FakeResponse(data={"rates": []}),
         ]
         with patch("etoro_read_only.time.sleep"):
-            result = self.client.get_account_pnl()
+            result = self.client.get_rates([1])
         self.assertEqual(result.status_code, 200)
         self.assertEqual(self.session.request.call_count, 2)
 
