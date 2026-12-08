@@ -364,6 +364,51 @@ class TestPortfolioBacktest(unittest.TestCase):
             simulate_portfolio([], capital_usd=0)
 
 
+    def test_net_allocator_reconsiders_all_valid_candidates_not_gross_rejections(self):
+        assets = ("AAPL", "MSFT", "NVDA", "TSLA", "TTWO", "BTC")
+        trades = [
+            self.make_trade(
+                asset=asset,
+                entry_time="2026-01-01T10:00:00Z",
+                exit_time="2026-01-01T13:00:00Z",
+                score=80,
+                result_R=1.0,
+                exit_price=110.0,
+            )
+            for asset in assets
+        ]
+        trades.append(self.make_trade(
+            asset="CNDX",
+            timeframe="1d",
+            entry_time="2026-01-01T11:00:00Z",
+            exit_time="2026-01-01T12:00:00Z",
+            score=80,
+            result_R=1.0,
+            exit_price=110.0,
+        ))
+        result = simulate_portfolio(
+            trades,
+            capital_usd=1000.0,
+            max_portfolio_risk_pct=0.03,
+            max_risk_per_trade_pct=0.0025,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        summary = result["summary"]
+        self.assertEqual(summary["trades_considered"], 7)
+        self.assertEqual(summary["net_candidates_validated"], 7)
+        self.assertEqual(summary["gross_trades_accepted"], 6)
+        self.assertEqual(summary["gross_trades_rejected"], 1)
+        self.assertEqual(summary["trades_accepted"], 7)
+        self.assertEqual(
+            {row["source_index"] for row in result["trades"]},
+            set(range(7)),
+        )
+
     def test_net_scenario_deducts_fixed_stock_commission_once_per_side(self):
         trade = self.make_trade(
             asset="AAPL", entry=100.0, stop=90.0, result_R=1.0,
