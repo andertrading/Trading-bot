@@ -692,6 +692,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             and alerts_enabled
             and data_is_valid
             and not lifecycle_history_gap
+            and not paper_replay_gaps
             and str(updated.get("asset", "")).upper() not in replay_gap_assets
             and not updated.get("alert_sent")
             and current.get("action") == "BUY CANDIDATE"
@@ -712,6 +713,12 @@ def run_scheduled_scan(timeframe: str) -> dict:
             candidate.get("action") != "BUY CANDIDATE"
             or candidate.get("data_valid") is not True
         ):
+            continue
+        if paper_replay_gaps:
+            logger.error(
+                "NEW SIGNAL HELD | %s | shared PAPER portfolio replay is incomplete",
+                candidate.get("asset"),
+            )
             continue
         if str(candidate.get("asset", "")).upper() in replay_gap_assets:
             logger.error(
