@@ -902,6 +902,25 @@ def _out_of_sample_trades(trades, history_start, history_end):
     return selected
 
 
+def _research_window_trades(trades, history_start, history_end):
+    """Keep only development/validation outcomes; discard the locked final 15%."""
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return []
+    _, _, _, folds = bounds
+    validation_end = folds[-1][1]
+    selected = []
+    for trade in trades or []:
+        try:
+            entry_time = _utc_timestamp(trade["entry_time"])
+            exit_time = _utc_timestamp(trade["exit_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if entry_time <= exit_time < validation_end:
+            selected.append(dict(trade))
+    return selected
+
+
 def _walk_forward_rows(
     strategy_name, trades, asset, timeframe, history_start, history_end
 ):
@@ -1180,30 +1199,33 @@ def main():
                     })
                     continue
 
-                for trade in trades:
+                bounds = history_bounds.get((asset, timeframe))
+                history_start, history_end = bounds if bounds else (None, None)
+                research_trades = _research_window_trades(
+                    trades, history_start, history_end
+                )
+                for trade in research_trades:
                     item = dict(trade)
                     item["strategy"] = strategy_name
                     strategy_trades.append(item)
                     all_trades.append(item)
 
-                metrics = bt.calculate_metrics(trades)
+                metrics = bt.calculate_metrics(research_trades)
                 all_summary.append({
                     "strategy": strategy_name,
                     "asset": asset,
                     "timeframe": timeframe,
-                    "sample": "FULL_HISTORY_DIAGNOSTIC_NOT_FOR_SELECTION",
+                    "sample": "DEVELOPMENT_AND_VALIDATION_ONLY",
                     **metrics,
                 })
-                bounds = history_bounds.get((asset, timeframe))
-                history_start, history_end = bounds if bounds else (None, None)
                 all_walk_forward.extend(
                     _walk_forward_rows(
-                        strategy_name, trades, asset, timeframe,
+                        strategy_name, research_trades, asset, timeframe,
                         history_start, history_end,
                     )
                 )
                 pair_oos_trades = _out_of_sample_trades(
-                    trades, history_start, history_end
+                    research_trades, history_start, history_end
                 )
                 strategy_oos_trades.extend(pair_oos_trades)
                 for oos_trade in pair_oos_trades:
@@ -1222,7 +1244,7 @@ def main():
         )
         portfolio_rows.append({
             "strategy": strategy_name,
-            "sample": "FULL_HISTORY_DIAGNOSTIC_NOT_FOR_SELECTION",
+            "sample": "DEVELOPMENT_AND_VALIDATION_DIAGNOSTIC_NOT_FOR_SELECTION",
             **portfolio["summary"],
         })
 
