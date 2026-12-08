@@ -444,7 +444,7 @@ class TestPortfolioBacktest(unittest.TestCase):
             [btc, xlm],
             capital_usd=1000.0,
             execution_costs={
-                "venue": "ETORO_REAL",
+                "venue": "HYBRID_ETORO_BITVAVO_USDC",
                 "stock_fee_per_side_usd": 1.0,
                 "crypto_rate_per_side": 0.01,
                 "crypto_rate_by_asset": {"BTC": 0.0005},
