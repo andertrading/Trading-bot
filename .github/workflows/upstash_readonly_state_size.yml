@@ -34,7 +34,7 @@ jobs:
 
       - name: Run local safety tests (no network)
         run: |
-          python -m unittest tests.test_upstash_readonly_state_size -v
+          python -m unittest discover -s tests -p "test_upstash_readonly_state_size.py" -v
 
       - name: Check that repository secrets are available
         id: credentials
