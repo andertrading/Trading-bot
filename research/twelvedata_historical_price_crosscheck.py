@@ -28,7 +28,7 @@ SPLITS = {
     "NVDA": {
         "date": "2024-06-10",
         "ratio": 10.0,
-        "official_source": "https://investor.nvidia.com/news/press-release-details/2024/NVIDIA-Announces-Financial-Results-for-First-Quarter-Fiscal-2025/",
+        "official_source": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
     },
 }
 
