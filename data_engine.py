@@ -2059,14 +2059,14 @@ def _yahoo_repair_enabled(interval, asset=None):
 
 
 YAHOO_EXTENDED_DAILY_REPAIR_TICKERS = {
-    # Same USD accumulating share classes / ISINs, alternate SIX listings.
+    # Issuer listing tables confirm the same USD share classes / ISINs:
+    # CSPX.L <-> CSSPX.SW and CNDX.L <-> CSNDX.SW (BlackRock/iShares).
     "CSPX": "CSSPX.SW",
     "CNDX": "CSNDX.SW",
 }
 MAX_ALTERNATE_OHLC_REPAIRS_FRACTION = 0.10
 MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM = 10
 MAX_ALTERNATE_ANCHOR_DEVIATION_PCT = 1.0
-MAX_ALTERNATE_ANCHOR_DEVIATION_PCT = MAX_ALTERNATE_ANCHOR_DEVIATION_PCT
 
 
 def _invalid_ohlc_mask(dataframe):
