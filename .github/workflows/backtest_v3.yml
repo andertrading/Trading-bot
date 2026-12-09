@@ -1,6 +1,13 @@
 name: Trading Bot 3.0 - Backtest
 
 on:
+  # One authorized full-universe validation run is triggered by updates to
+  # this research branch. Keep the push scope branch-specific to avoid running
+  # historical downloads on unrelated commits or production main.
+  push:
+    branches:
+      - fix/net-aware-gap-risk-reporting-20261208
+
   # Manual para no agotar los límites diarios de los proveedores gratuitos.
   # Permite ejecutar un universo explícito cuando un proveedor bloquea
   # temporalmente uno o varios activos; vacío conserva el universo completo.
@@ -28,7 +35,7 @@ jobs:
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
       # Historical research only: use the maximum supported 10-year daily window.
       BACKTEST_DAILY_LOOKBACK_DAYS: "3650"
-      BACKTEST_ASSETS: ${{ inputs.assets }}
+      BACKTEST_ASSETS: ${{ inputs.assets || '' }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
 
