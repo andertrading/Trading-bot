@@ -1,0 +1,160 @@
+name: Equity volume-bonus ablation (research only)
+
+on:
+  push:
+    branches:
+      - research/equity-volume-bonus-ablation-20261209
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: equity-volume-bonus-ablation
+  cancel-in-progress: true
+
+jobs:
+  ablation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Run full repository test suite
+        run: |
+          python -m unittest discover -s . -p "test_*.py" -v
+          python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Smoke-test application startup and health endpoints
+        run: |
+          python - <<'PY'
+          import Bot
+          assert Bot.app is not None
+          client = Bot.app.test_client()
+          assert client.get("/").status_code == 200
+          assert client.get("/health").status_code == 200
+          print("OK: Bot.py startup and health endpoints")
+          PY
+      - name: Download immutable 10-year daily backtest snapshots
+        uses: actions/download-artifact@v4
+        with:
+          name: resultados-backtest-v3
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48180062966
+          path: data/backtest
+      - name: Run paired stock volume-bonus ablation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p research_results
+          for asset in AAPL MSFT NVDA TSLA TTWO; do
+            python research/equity_volume_bonus_ablation.py --snapshot-root data/backtest --asset "$asset" --output "research_results/$asset.json"
+          done
+          python - <<'PY'
+          import json
+          import math
+          import pandas as pd
+          from pathlib import Path
+
+          files = sorted(Path("research_results").glob("*.json"))
+          assert len(files) == 5, f"Expected 5 equity reports, got {len(files)}"
+          total_bonus_applications = 0
+          invariant_fields = (
+              "signal_time", "entry_time", "signal_reference", "signal_close",
+              "entry", "stop", "target", "exit", "exit_reason",
+              "duration_bars", "result_R",
+          )
+
+          for path in files:
+              result = json.loads(path.read_text())
+              assert result["source"] == "yahoo_split_adjusted_daily_snapshot"
+              assert result["capture_github_run_id"] == "48180062966"
+              assert result["same_ohlcv_snapshot_for_both_variants"] is True
+              assert result["evaluation_period"] == "VALIDATION_ONLY"
+              assert result["validation_fold_count"] == 3
+              assert result["final_holdout_used"] is False
+              validation_start = pd.Timestamp(result["validation_start_utc"])
+              holdout_start = pd.Timestamp(result["locked_holdout_start_utc"])
+              assert validation_start < holdout_start
+              assert result["cost_adjusted_verified_performance"] is None
+              assert result["source_row_count"] >= 220
+              assert result["source_snapshot_row_count"] >= result["source_row_count"]
+              assert result["source_snapshot_sha256"]
+
+              variants = {}
+              for variant, rows_key in (
+                  ("with_volume_bonus", "trade_rows_with_bonus"),
+                  ("without_volume_bonus", "trade_rows_without_bonus"),
+              ):
+                  metrics = result[variant]
+                  rows = result[rows_key]
+                  assert metrics["network_requests"] == 0
+                  assert metrics["all_history_completed"] is True
+                  assert metrics["row_count"] == result["source_row_count"]
+                  assert len(rows) == metrics["trades"], (
+                      f"{path}: {variant} trade count does not match exported rows"
+                  )
+                  for trade in rows:
+                      signal_time = pd.Timestamp(trade["signal_time"])
+                      exit_time = pd.Timestamp(trade["exit_time"])
+                      assert validation_start <= signal_time < holdout_start, (
+                          f"{path}: trade signal escaped OOS validation"
+                      )
+                      assert exit_time < holdout_start, (
+                          f"{path}: trade exit entered locked final holdout"
+                      )
+                      assert trade["costs_complete"] is False, (
+                          f"{path}: unexpected complete-cost status requires review"
+                      )
+                      assert trade["verified_net_pnl_usd"] is None
+                      assert trade["verified_result_R"] is None
+                      assert trade["data_source"] == "yahoo_snapshot"
+                      assert trade["source_provider"] == "yahoo"
+                      assert trade["source_snapshot_sha256"] == result["source_snapshot_sha256"]
+                      assert trade["price_adjustment_policy"] == (
+                          "split_adjusted_ohlc_no_dividend_adjustment"
+                      )
+                      assert trade["price_adjustment_verified"] is True
+                  assert math.isfinite(metrics["total_R"])
+                  keyed = {(row["signal_time"], row["entry_time"]): row for row in rows}
+                  assert len(keyed) == len(rows), f"{path}: duplicate signal/entry key"
+                  variants[variant] = keyed
+
+              with_rows = variants["with_volume_bonus"]
+              without_rows = variants["without_volume_bonus"]
+              common = set(with_rows) & set(without_rows)
+              assert common, f"{path}: no shared entries to verify paired scoring"
+
+              for key in common:
+                  on_row = with_rows[key]
+                  off_row = without_rows[key]
+                  score_delta = on_row["score"] - off_row["score"]
+                  assert score_delta in (0, 10), (
+                      f"{path}: unexpected score delta {score_delta} at {key}"
+                  )
+                  total_bonus_applications += score_delta == 10
+                  for field in invariant_fields:
+                      assert on_row[field] == off_row[field], (
+                          f"{path}: {field} changed beyond the scoring bonus at {key}"
+                      )
+
+          assert total_bonus_applications > 0, "No +10 volume-bonus applications were observed"
+          print(
+              "PASS: 5 Yahoo stock daily snapshots; immutable paired OHLCV; "
+              "trade rows reconcile; 0 network requests; all history completed; "
+              "shared entries differ only by score bonus (0 or +10); "
+              "verified net costs remain null."
+          )
+          PY
+      - name: Upload equity ablation results
+        uses: actions/upload-artifact@v4
+        with:
+          name: equity-volume-ablation-${{ github.run_id }}
+          path: research_results/
+          if-no-files-found: error
+          retention-days: 90
