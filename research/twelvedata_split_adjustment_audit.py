@@ -156,7 +156,7 @@ def _parse_twelvedata_payload(payload, symbol):
     checks = {
         "symbol": str(meta.get("symbol", "")).upper().replace(" ", "") == symbol,
         "exchange": str(meta.get("exchange", "")).strip().upper() == "NASDAQ",
-        "mic_code": str(meta.get("mic_code", "")).strip().upper() == "XNAS",
+        "mic_code": str(meta.get("mic_code", "")).strip().upper() in {"XNAS", "XNGS"},
         "type": str(meta.get("type", "")).strip().casefold() == "common stock",
         "currency": _normalise_currency(meta.get("currency")) == "USD",
     }
