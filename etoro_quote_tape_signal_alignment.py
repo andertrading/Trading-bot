@@ -122,17 +122,30 @@ def align_signal_quote_evidence(
                 "monitoring_expires_at",
             )
             entry_window_end = expires_at
-            if (
-                str(signal.get("status", "")).upper() == "INVALIDATED"
-                and str(signal.get("last_event", "")).upper()
-                in {"SIGNAL_INVALIDATED", "SIGNAL_ENTRY_ZONE_INVALIDATED"}
-            ):
-                try:
-                    invalidated_at = _aware_utc(
-                        signal.get("last_checked_at"), "last_checked_at"
-                    )
-                    entry_window_end = min(entry_window_end, invalidated_at)
-                except ValueError:
+            persisted_close = signal.get("entry_window_closed_at")
+            if persisted_close:
+                entry_window_end = min(
+                    entry_window_end,
+                    _aware_utc(persisted_close, "entry_window_closed_at"),
+                )
+            elif str(signal.get("status", "")).upper() in {"INVALIDATED", "TARGET_REACHED"}:
+                last_event = str(signal.get("last_event", "")).upper()
+                if last_event in {
+                    "SIGNAL_INVALIDATED",
+                    "SIGNAL_ENTRY_ZONE_INVALIDATED",
+                    "SIGNAL_INVALIDATED_STOP_LEVEL",
+                    "TARGET_LEVEL_REACHED",
+                }:
+                    try:
+                        entry_window_end = min(
+                            entry_window_end,
+                            _aware_utc(signal.get("last_checked_at"), "last_checked_at"),
+                        )
+                    except ValueError:
+                        entry_window_end = generated_at
+                else:
+                    # Legacy records may have overwritten the invalidation
+                    # event timestamp. Fail closed rather than invent a cutoff.
                     entry_window_end = generated_at
             entry_reference = _positive_decimal(signal.get("entry_reference"), "entry_reference")
             stop = _positive_decimal(signal.get("stop"), "stop")
