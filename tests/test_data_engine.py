@@ -3467,6 +3467,22 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(metadata["ohlc_repair_source_ticker"], "CSNDX.SW")
         self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
 
+    def test_repairs_from_trusted_alternate_field_when_an_unrelated_field_is_bad(self):
+        self.primary.loc[self.bad_date, "Low"] = 101.5
+        # The alternate Open is outside its own High/Low range, but its Low
+        # and Close remain structurally trustworthy for this targeted repair.
+        self.alternate.loc[self.bad_date, "Open"] = 103.0
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            self.primary, self.alternate, "CSPX", "CSSPX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(repaired.loc[self.bad_date, "Open"], 100.0)
+        self.assertEqual(metadata["ohlc_repair_count"], 1)
+        self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
+
     def test_rejects_repair_when_alternate_bar_is_structurally_invalid(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
         self.alternate.loc[self.bad_date, "Low"] = 101.5
