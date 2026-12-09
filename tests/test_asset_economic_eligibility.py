@@ -146,11 +146,11 @@ class TestAssetEconomicEligibility(unittest.TestCase):
         self.assertEqual(result["status"], "INELIGIBLE")
         self.assertIn("mvp_requires_confirmed_REAL_execution", result["blockers"])
 
-    def test_current_config_fails_closed_for_all_12_assets(self):
+    def test_current_config_fails_closed_for_all_10_active_assets(self):
         report = eligibility.build_eligibility_report()
-        self.assertEqual(len(report["assets"]), 12)
+        self.assertEqual(len(report["assets"]), 10)
         self.assertEqual(report["summary"]["ELIGIBLE"], 0)
-        self.assertEqual(report["summary"]["COSTS_UNVERIFIED"], 12)
+        self.assertEqual(report["summary"]["COSTS_UNVERIFIED"], 10)
         self.assertFalse(report["account_portfolio_data_accessed"])
         self.assertFalse(report["orders_or_alerts_enabled"])
         self.assertFalse(report["sizing_enabled"])
@@ -164,7 +164,8 @@ class TestAssetEconomicEligibility(unittest.TestCase):
 
     def test_etoro_eligibility_confirms_real_unleveraged_long_capability(self):
         result = eligibility.classify_asset("CSPX")
-        self.assertEqual(result["status"], "COSTS_UNVERIFIED")
+        self.assertEqual(result["status"], "INELIGIBLE")
+        self.assertIn("asset_disabled_in_configuration", result["blockers"])
         self.assertNotIn(
             "execution_type_not_confirmed_in_instrument_ticket",
             result["blockers"],
