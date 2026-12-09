@@ -32,8 +32,11 @@ def _net_rr_trade_diagnostic_rows(
     spread_bps,
     execution_costs,
     capital_usd=None,
+    evaluation_period="VALIDATION_ONLY",
 ):
     """Build entry-time net-RR rows without consulting realized trade outcomes."""
+    if evaluation_period not in {"VALIDATION_ONLY", "DEVELOPMENT_ONLY"}:
+        raise ValueError("Unsupported diagnostic period")
     scenario_costs = {**execution_costs, "spread_bps": spread_bps}
     rows = []
     crypto_rates = scenario_costs.get("crypto_rate_by_asset")
@@ -56,7 +59,7 @@ def _net_rr_trade_diagnostic_rows(
                 "diagnostic_status": "ASSET_NOT_IN_SCENARIO",
                 "diagnostic_error": "asset_not_in_scenario_crypto_fee_schedule",
                 "costs_verified": False,
-                "evaluation_period": "VALIDATION_ONLY",
+                "evaluation_period": evaluation_period,
             })
             continue
         try:
@@ -83,7 +86,7 @@ def _net_rr_trade_diagnostic_rows(
                 "diagnostic_status": "INVALID_ENTRY_INPUT",
                 "diagnostic_error": str(exc),
                 "costs_verified": False,
-                "evaluation_period": "VALIDATION_ONLY",
+                "evaluation_period": evaluation_period,
             })
             continue
         rows.append({
@@ -95,12 +98,16 @@ def _net_rr_trade_diagnostic_rows(
             "broker_scenario": broker_scenario,
             "spread_bps_scenario": spread_bps,
             "diagnostic_status": "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
-            "evaluation_period": "VALIDATION_ONLY",
+            "evaluation_period": evaluation_period,
             "entry": trade["entry"],
             "stop": trade["stop"],
             "target": trade["target"],
             "score": trade.get("score", 85),
             **diagnostic,
+            "binary_break_even_win_rate": (
+                diagnostic["net_risk_usd"] / (diagnostic["net_risk_usd"] + diagnostic["net_reward_usd"])
+                if diagnostic["net_reward_usd"] > 0 and diagnostic["net_risk_usd"] > 0 else None
+            ),
         })
     return rows
 
@@ -826,6 +833,25 @@ def _history_calendar_coverage(history_bounds, assets, timeframes):
 
 
 
+def _synchronized_development_entry_candidates(trades, timeframe, history_start, history_end):
+    """Select only development entries; never inspect realized outcomes."""
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return []
+    start, development_end, _, _ = bounds
+    selected = []
+    for trade in trades or []:
+        if str(trade.get("timeframe", "")).lower() != str(timeframe).lower():
+            continue
+        try:
+            entry_time = _utc_timestamp(trade["entry_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if start <= entry_time <= development_end:
+            selected.append(dict(trade))
+    return selected
+
+
 def _synchronized_validation_entry_candidates(
     trades, timeframe, history_start, history_end
 ):
@@ -1517,6 +1543,9 @@ def main():
             entry_candidates = _synchronized_validation_entry_candidates(
                 source_trades, timeframe, common_start, common_end
             )
+            development_candidates = _synchronized_development_entry_candidates(
+                source_trades, timeframe, common_start, common_end
+            )
             metrics = bt.calculate_metrics(selected)
             portfolio = bt.simulate_portfolio(
                 selected, capital_usd=bt.INITIAL_CAPITAL_USD
@@ -1543,6 +1572,14 @@ def main():
                             spread_bps,
                             cost_model,
                             capital_usd=bt.INITIAL_CAPITAL_USD,
+                        )
+                    )
+                    net_rr_trade_rows.extend(
+                        _net_rr_trade_diagnostic_rows(
+                            development_candidates, strategy_name, timeframe,
+                            broker_scenario, spread_bps, cost_model,
+                            capital_usd=bt.INITIAL_CAPITAL_USD,
+                            evaluation_period="DEVELOPMENT_ONLY",
                         )
                     )
                     net_portfolio_rows.append({
