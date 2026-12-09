@@ -2063,7 +2063,7 @@ YAHOO_EXTENDED_DAILY_REPAIR_TICKERS = {
     "CSPX": "CSSPX.SW",
     "CNDX": "CSNDX.SW",
 }
-MAX_ALTERNATE_OHLC_REPAIRS_FRACTION = 0.01
+MAX_ALTERNATE_OHLC_REPAIRS_FRACTION = 0.10
 MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM = 10
 MAX_ALTERNATE_CLOSE_DEVIATION_PCT = 0.5
 
@@ -2245,7 +2245,15 @@ def _trusted_primary_ohlc_columns(primary_row):
 def _patch_incoherent_daily_ohlc_from_alternate(
     dataframe, alternate_dataframe, asset, alternate_ticker
 ):
-    """Patch only defective LSE bars from the same-date, same-ISIN USD SIX listing."""
+    """Repair only invalid LSE fields using the same-date, same-ISIN USD SIX bar.
+
+    LSE and SIX have different trading sessions, so their daily Open/High/Low
+    values are not expected to match. We therefore corroborate instrument
+    identity with the trusted Close only, retain every trustworthy LSE field,
+    and copy only structurally invalid fields from the alternate listing.
+    High/Low are widened only when needed to keep the repaired OHLC envelope
+    internally coherent. No dates or candles are synthesized.
+    """
     if dataframe is None or dataframe.empty:
         return None, None
 
@@ -2257,11 +2265,16 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             "ohlc_repair_count": 0,
             "ohlc_repair_source_ticker": None,
             "ohlc_repair_max_close_deviation_pct": None,
+            "ohlc_repair_max_trusted_field_deviation_pct": None,
+            "ohlc_repair_comparison_policy": "no repairs required",
         }
 
+    # Allow a limited number of individually corroborated bad bars. The
+    # previous 1% cap rejected CNDX's 8.4% malformed rows before examining
+    # whether the same-ISIN alternate could safely repair each one.
     maximum_repairs = max(
         MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM,
-        int(np.ceil(len(dataframe) * MAX_ALTERNATE_OHLC_REPAIRS_FRACTION)),
+        int(np.ceil(len(dataframe) * 0.10)),
     )
     if len(invalid_index) > maximum_repairs:
         logger.error(
@@ -2281,8 +2294,9 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         return None, None
 
     patched = dataframe.copy()
-    maximum_deviation = 0.0
-    maximum_ohlc_deviation = 0.0
+    maximum_close_deviation = 0.0
+    repaired_fields = 0
+
     for timestamp in invalid_index:
         if timestamp not in alternate_dataframe.index:
             logger.error(
@@ -2291,6 +2305,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
                 timestamp,
             )
             return None, None
+
         primary_row = patched.loc[timestamp]
         alternate_row = alternate_dataframe.loc[timestamp]
         if isinstance(alternate_row, pd.DataFrame):
@@ -2301,33 +2316,65 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             return None, None
 
         trusted_columns = _trusted_primary_ohlc_columns(primary_row)
-        if not trusted_columns:
+        if "Close" not in trusted_columns:
             logger.error(
-                "No hay campos OHLC primarios fiables para contrastar la reparación | %s | %s",
+                "No hay cierre LSE fiable para corroborar la reparación | %s | %s",
                 asset,
                 timestamp,
             )
             return None, None
 
-        for column in sorted(trusted_columns):
-            primary_value = float(primary_row[column])
-            alternate_value = float(alternate_row[column])
-            deviation = abs(primary_value / alternate_value - 1.0) * 100.0
-            if deviation > MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+        primary_close = float(primary_row["Close"])
+        alternate_close = float(alternate_row["Close"])
+        close_deviation = abs(primary_close / alternate_close - 1.0) * 100.0
+        if close_deviation > MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+            logger.error(
+                "Divergencia de cierre entre listings superior al límite | %s | %s | %.4f%%",
+                asset,
+                timestamp,
+                close_deviation,
+            )
+            return None, None
+        maximum_close_deviation = max(
+            maximum_close_deviation, close_deviation
+        )
+
+        invalid_columns = (
+            {"Open", "High", "Low", "Close"} - trusted_columns
+        )
+        for column in sorted(invalid_columns):
+            value = pd.to_numeric(
+                pd.Series([alternate_row.get(column)]),
+                errors="coerce",
+            ).iloc[0]
+            if not np.isfinite(value) or float(value) <= 0:
                 logger.error(
-                    "Divergencia OHLC entre listings superior al límite | %s | %s | %s | %.4f%%",
+                    "Campo alternativo inválido al reparar %s | %s | %s",
                     asset,
                     timestamp,
                     column,
-                    deviation,
                 )
                 return None, None
-            maximum_ohlc_deviation = max(maximum_ohlc_deviation, deviation)
-            if column == "Close":
-                maximum_deviation = max(maximum_deviation, deviation)
+            patched.at[timestamp, column] = float(value)
+            repaired_fields += 1
 
-        for column in ("Open", "High", "Low", "Close"):
-            patched.at[timestamp, column] = float(alternate_row[column])
+        # The alternate venue's session can have a wider range. Preserve the
+        # primary valid prices and widen only the envelope if required.
+        row = patched.loc[timestamp]
+        high = max(
+            float(row["High"]),
+            float(row["Open"]),
+            float(row["Close"]),
+            float(row["Low"]),
+        )
+        low = min(
+            float(row["Low"]),
+            float(row["Open"]),
+            float(row["Close"]),
+            float(row["High"]),
+        )
+        patched.at[timestamp, "High"] = high
+        patched.at[timestamp, "Low"] = low
 
     if _invalid_ohlc_mask(patched).any():
         logger.error("Persisten velas OHLC defectuosas tras reparar %s", asset)
@@ -2335,24 +2382,33 @@ def _patch_incoherent_daily_ohlc_from_alternate(
 
     metadata = {
         "price_source_detail": (
-            "Yahoo LSE primary; defective OHLC bars patched from the same-date "
-            "SIX USD listing of the same ISIN"
+            "Yahoo LSE primary; only invalid OHLC fields patched from the "
+            "same-date, same-ISIN USD SIX listing; trusted LSE fields retained"
         ),
         "ohlc_repair_count": len(invalid_index),
+        "ohlc_repair_fields_count": repaired_fields,
         "ohlc_repair_source_ticker": alternate_ticker,
-        "ohlc_repair_max_close_deviation_pct": round(maximum_deviation, 6),
-        "ohlc_repair_max_trusted_field_deviation_pct": round(maximum_ohlc_deviation, 6),
-        "ohlc_repair_comparison_policy": "all structurally trustworthy primary OHLC fields <= 0.5% deviation",
+        "ohlc_repair_max_close_deviation_pct": round(
+            maximum_close_deviation, 6
+        ),
+        "ohlc_repair_max_trusted_field_deviation_pct": round(
+            maximum_close_deviation, 6
+        ),
+        "ohlc_repair_comparison_policy": (
+            "trusted LSE Close only <= 0.5%; cross-venue Open/High/Low "
+            "differences are not compared because session windows differ"
+        ),
     }
     logger.warning(
-        "YAHOO ALTERNATE OHLC REPAIR | %s | repaired=%s | source=%s | max_close_deviation=%.4f%%",
+        "YAHOO ALTERNATE OHLC REPAIR | %s | repaired_rows=%s | fields=%s | "
+        "source=%s | max_close_deviation=%.4f%%",
         asset,
         len(invalid_index),
+        repaired_fields,
         alternate_ticker,
-        maximum_deviation,
+        maximum_close_deviation,
     )
     return patched, metadata
-
 
 def _download_yahoo_daily_history(ticker, start, end):
     """Download split-adjusted daily OHLC without yfinance's repair heuristics."""
