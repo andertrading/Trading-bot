@@ -1,13 +1,6 @@
 name: Trading Bot 3.0 - Backtest
 
 on:
-  # One authorized full-universe validation run is triggered by updates to
-  # this research branch. Keep the push scope branch-specific to avoid running
-  # historical downloads on unrelated commits or production main.
-  push:
-    branches:
-      - fix/net-aware-gap-risk-reporting-20261208
-
   # Manual para no agotar los límites diarios de los proveedores gratuitos.
   # Permite ejecutar un universo explícito cuando un proveedor bloquea
   # temporalmente uno o varios activos; vacío conserva el universo completo.
