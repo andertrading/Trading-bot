@@ -97,7 +97,7 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
             quote_snapshot("2026-12-09T10:15:00+00:00", "99.4", "99.5"),
         ]
         report = align_signal_quote_evidence([signal], snapshots)
-        self.assertEqual(report["results"][0]["status"], "NO_FRESH_QUOTE_COVERAGE")
+        self.assertEqual(report["results"][0]["status"], "ENTRY_WINDOW_CLOSED_BEFORE_QUOTE")
         self.assertEqual(
             report["results"][0]["entry_expires_at"],
             "2026-12-09T10:10:00+00:00",
