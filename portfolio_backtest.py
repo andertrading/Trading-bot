@@ -197,6 +197,8 @@ def _simulate_portfolio_gross(
                 exit_price = (
                     float(raw_exit_price) if raw_exit_price is not None else None
                 )
+                raw_target = trade.get("target")
+                target = float(raw_target) if raw_target is not None else None
                 if not all(_finite(v) for v in (entry, stop, score, result_r)):
                     raise ValueError("valor no finito")
                 if exit_price is not None and (
@@ -205,6 +207,10 @@ def _simulate_portfolio_gross(
                     raise ValueError("precio de salida inválido")
                 if entry <= 0 or stop <= 0 or stop >= entry:
                     raise ValueError("niveles long inválidos")
+                if target is not None and (
+                    not _finite(target) or target <= entry
+                ):
+                    raise ValueError("target long inválido")
                 if exit_time < entry_time:
                     raise ValueError("salida anterior a entrada")
                 requested_pct = min(
@@ -222,6 +228,7 @@ def _simulate_portfolio_gross(
                     "exit_time": exit_time,
                     "entry": entry,
                     "stop": stop,
+                    "target": target,
                     "score": score,
                     "result_R": result_r,
                     "exit_reason": str(trade.get("exit_reason", "UNKNOWN")).strip().upper(),
@@ -816,14 +823,21 @@ def _simulate_portfolio_net(
                     requested_risk * factor / float(item["risk_per_unit"])
                 )
                 entry_notional = float(item["entry"]) * quantity
-                # At entry, reserve a conservative second-side cost using
-                # the known entry notional. Actual exit notional is unknowable.
+                # The planned target is known at entry and bounds the exit
+                # price in this simulator. Reserve the closing side at that
+                # notional; fall back to entry only for legacy test/input rows.
+                exit_reference_price = (
+                    float(item["target"])
+                    if item.get("target") is not None
+                    else float(item["entry"])
+                )
+                exit_reference_notional = exit_reference_price * quantity
                 notional += entry_notional
                 entry_cost += _scenario_side_cost(
                     item["asset"], entry_notional, execution_costs
                 )
                 exit_cost += _scenario_side_cost(
-                    item["asset"], entry_notional, execution_costs
+                    item["asset"], exit_reference_notional, execution_costs
                 )
             return notional, entry_cost, exit_cost
 
@@ -872,10 +886,15 @@ def _simulate_portfolio_net(
             entry_cost = _scenario_side_cost(
                 item["asset"], entry_notional, execution_costs
             )
-            # This is a cash reserve, not the eventual exit charge. It uses
-            # only information available at entry and is recalculated at exit.
+            # Reserve at the planned target, the maximum exit price in this
+            # simulator. The actual exit charge is recalculated at close.
+            exit_reference_price = (
+                float(item["target"])
+                if item.get("target") is not None
+                else float(item["entry"])
+            )
             reserved_exit_cost = _scenario_side_cost(
-                item["asset"], entry_notional, execution_costs
+                item["asset"], exit_reference_price * quantity, execution_costs
             )
             position = {
                 **item,
