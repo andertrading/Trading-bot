@@ -630,7 +630,8 @@ class TestBotValidation(unittest.TestCase):
             result["validation_reasons"],
         )
 
-    def test_twelvedata_daily_claim_without_config_evidence_is_blocked(self):
+    @patch("Bot.is_twelvedata_daily_adjustment_verified", return_value=False)
+    def test_twelvedata_daily_claim_without_config_evidence_is_blocked(self, mock_verified):
         candidate = {
             **self.candidate,
             "data_valid": True,
@@ -1055,7 +1056,8 @@ class TestTwelveDataDailyRequestSuppression(unittest.TestCase):
         self,
         mock_download,
     ):
-        result = Bot.analyze_asset("TSLA", "1d")
+        with patch("Bot.is_twelvedata_daily_adjustment_verified", return_value=False):
+            result = Bot.analyze_asset("TSLA", "1d")
         mock_download.assert_not_called()
         self.assertEqual(result["action"], "NO TRADE")
         self.assertIn("no se solicita histórico", result["reason"])
