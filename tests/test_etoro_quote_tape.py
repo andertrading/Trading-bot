@@ -2,6 +2,9 @@ import json
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock
+from pathlib import Path
+
+from config import ASSETS
 
 from etoro_quote_tape import (
     DEFAULT_TAPE_KEY,
@@ -55,6 +58,18 @@ class QuoteTapeTests(unittest.TestCase):
             "ask": ask,
             "date": date or NOW.isoformat(),
         }
+
+    def test_repository_enabled_universe_matches_confirmed_eToro_registry(self):
+        registry_path = Path(__file__).resolve().parents[1] / "asset_economic_registry.json"
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        instruments = load_enabled_instruments(ASSETS, registry)
+        enabled = {
+            symbol for symbol, config in ASSETS.items()
+            if config.get("enabled") is True
+        }
+        self.assertEqual(set(instruments), enabled)
+        self.assertNotIn("CSPX", instruments)
+        self.assertNotIn("CNDX", instruments)
 
     def test_only_enabled_assets_with_confirmed_exact_mappings_are_selected(self):
         assets, registry = fixture_inputs()
