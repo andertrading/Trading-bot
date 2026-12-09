@@ -246,6 +246,14 @@ def _price_adjustment_policy_for_asset(asset, interval):
 def _provider_for_asset(asset, interval):
     if (
         interval == "1d"
+        and asset in CRYPTO_ASSETS
+        and os.getenv(
+            "BACKTEST_CRYPTO_YAHOO_FALLBACK", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
+        return "yahoo"
+    if (
+        interval == "1d"
         and asset not in LONDON_ASSETS
         and asset not in CRYPTO_ASSETS
         and os.getenv(
