@@ -266,6 +266,7 @@ def align_signal_quote_evidence(
                 "bid": format(entry_quote["bid"], "f"),
                 "spread_bps": format(entry_quote["spread_bps"], "f"),
                 "quote_age_seconds": format(entry_quote["quote_age_seconds"], "f"),
+                "snapshot_id": entry_quote["snapshot_id"],
             },
             "exit_observation": None,
             "entry_reference": format(entry_reference, "f"),
@@ -291,6 +292,7 @@ def align_signal_quote_evidence(
                 "ask": format(exit_quote["ask"], "f"),
                 "spread_bps": format(exit_quote["spread_bps"], "f"),
                 "quote_age_seconds": format(exit_quote["quote_age_seconds"], "f"),
+                "snapshot_id": exit_quote["snapshot_id"],
             }
             result["observed_ask_to_bid_price_change_bps"] = format(
                 quote_to_quote_bps, "f"
