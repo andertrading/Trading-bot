@@ -25,6 +25,7 @@ from strategy_research import (
     mtf_daily_volume_confirmed_breakout,
     _asset_class_universes,
     _net_rr_trade_diagnostic_rows,
+    _synchronized_validation_entry_candidates,
 )
 
 
@@ -974,4 +975,33 @@ class TestEntryTimeNetRewardRiskDiagnostics(unittest.TestCase):
             "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
         )
         self.assertFalse(rows[0]["costs_verified"])
+
+
+
+class TestValidationEntryCandidateSelection(unittest.TestCase):
+
+    def test_entry_candidates_do_not_require_known_exit_within_validation(self):
+        start = pd.Timestamp("2020-01-01T00:00:00Z")
+        end = pd.Timestamp("2021-01-01T00:00:00Z")
+        bounds = _chronological_period_bounds(start, end)
+        _, development_end, _, folds = bounds
+        validation_end = folds[-1][1]
+        entry_time = development_end + pd.Timedelta(days=1)
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "1d",
+            "entry_time": entry_time.isoformat(),
+            # This outcome falls beyond the validation window and must not
+            # determine whether the entry-time diagnostic includes the trade.
+            "exit_time": (validation_end + pd.Timedelta(days=30)).isoformat(),
+            "entry": 100.0,
+            "stop": 90.0,
+            "target": 130.0,
+            "score": 85,
+        }
+        selected = _synchronized_validation_entry_candidates(
+            [trade], "1d", start, end
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["entry_time"], trade["entry_time"])
 
