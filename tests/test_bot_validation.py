@@ -553,7 +553,6 @@ class TestBotValidation(unittest.TestCase):
         })
         with (
             patch.object(Bot, "download_data", return_value=frame) as download,
-            patch.object(Bot, "get_data_timestamp", return_value=now),
             patch.object(Bot, "is_data_fresh", return_value=True),
             patch.object(Bot, "evaluate_signal", return_value={"action": "NO TRADE"}),
             patch.object(Bot, "is_twelvedata_daily_adjustment_verified") as stock_split_check,
