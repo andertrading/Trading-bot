@@ -100,6 +100,45 @@ def session_alignment(td_bars, yahoo_bars):
     return td_only, yahoo_only
 
 
+def relative_volume_threshold_summary(td_bars, yahoo_bars, common_days):
+    """Compare the exact 20-session relative-volume >=1.2 bonus gate."""
+    td_bonus_days = 0
+    yahoo_bonus_days = 0
+    td_only_bonus_days = 0
+    yahoo_only_bonus_days = 0
+    max_difference = 0.0
+    valid_sessions = 0
+    for index in range(19, len(common_days)):
+        window = common_days[index - 19:index + 1]
+        td_volumes = [td_bars[day]["Volume"] for day in window]
+        yahoo_volumes = [yahoo_bars[day]["Volume"] for day in window]
+        td_average = sum(td_volumes) / 20.0
+        yahoo_average = sum(yahoo_volumes) / 20.0
+        if td_average <= 0 or yahoo_average <= 0:
+            continue
+        td_relative = td_volumes[-1] / td_average
+        yahoo_relative = yahoo_volumes[-1] / yahoo_average
+        td_bonus = td_relative >= 1.2
+        yahoo_bonus = yahoo_relative >= 1.2
+        valid_sessions += 1
+        td_bonus_days += td_bonus
+        yahoo_bonus_days += yahoo_bonus
+        td_only_bonus_days += td_bonus and not yahoo_bonus
+        yahoo_only_bonus_days += yahoo_bonus and not td_bonus
+        max_difference = max(max_difference, abs(td_relative - yahoo_relative))
+    return {
+        "rule": "current_volume / 20-session SMA including current >= 1.2",
+        "valid_sessions": valid_sessions,
+        "twelvedata_bonus_days": td_bonus_days,
+        "yahoo_bonus_days": yahoo_bonus_days,
+        "threshold_flips": td_only_bonus_days + yahoo_only_bonus_days,
+        "twelvedata_only_bonus_days": td_only_bonus_days,
+        "yahoo_only_bonus_days": yahoo_only_bonus_days,
+        "max_relative_volume_absolute_difference": round(max_difference, 8),
+        "volume_verification": "NOT_ESTABLISHED",
+    }
+
+
 def split_boundary_report(bars, split):
     event_date = split["date"]
     before = [day for day in bars if day < event_date]
@@ -157,6 +196,9 @@ def audit_asset(asset, td_root, yahoo_root, td_manifest, yahoo_manifest):
     td_only_sessions, yahoo_only_sessions = session_alignment(td_bars, yahoo_bars)
     calendar_alignment_pass = not td_only_sessions and not yahoo_only_sessions
 
+    relative_volume_summary = relative_volume_threshold_summary(
+        td_bars, yahoo_bars, common
+    )
     volume_differences = 0
     volume_over_one_pct = 0
     max_volume_deviation = 0.0
@@ -189,6 +231,7 @@ def audit_asset(asset, td_root, yahoo_root, td_manifest, yahoo_manifest):
         "volume_different_sessions": volume_differences,
         "volume_sessions_over_1pct_deviation": volume_over_one_pct,
         "max_volume_deviation_pct": round(max_volume_deviation, 6),
+        "relative_volume_threshold_agreement": relative_volume_summary,
         "volume_verification": "NOT_ESTABLISHED",
     }
     if asset in SPLITS:
