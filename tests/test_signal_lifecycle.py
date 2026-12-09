@@ -234,6 +234,57 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(again["status"], "EXPIRED")
         self.assertIsNone(second_event)
 
+    def test_invalidation_persists_entry_window_close_timestamp(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        invalidated_at = NOW + timedelta(minutes=5)
+        updated, event = advance_signal(
+            signal,
+            invalidated_at,
+            conditions_valid=False,
+        )
+        self.assertEqual(event, "SIGNAL_INVALIDATED")
+        self.assertEqual(updated["status"], "INVALIDATED")
+        self.assertEqual(
+            updated["entry_window_closed_at"],
+            invalidated_at.isoformat(),
+        )
+
+    def test_stop_level_invalidation_persists_entry_window_close_timestamp(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        stopped_at = NOW + timedelta(minutes=5)
+        updated, event = advance_signal(
+            signal,
+            stopped_at,
+            latest_price=179.0,
+            latest_high=179.8,
+            latest_low=178.0,
+        )
+        self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
+        self.assertEqual(
+            updated["entry_window_closed_at"],
+            stopped_at.isoformat(),
+        )
+
+    def test_later_monitoring_events_do_not_overwrite_entry_window_close_timestamp(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        invalidated_at = NOW + timedelta(minutes=5)
+        updated, _ = advance_signal(
+            signal,
+            invalidated_at,
+            conditions_valid=False,
+        )
+        later, _ = advance_signal(
+            updated,
+            NOW + timedelta(minutes=10),
+            latest_price=179.5,
+            latest_high=180.0,
+            latest_low=179.0,
+        )
+        self.assertEqual(
+            later["entry_window_closed_at"],
+            invalidated_at.isoformat(),
+        )
+
     def test_expired_signal_continues_monitoring_until_a_price_level_is_touched(self):
         signal = build_signal_record(candidate(), NOW, 30)
         expired, event = advance_signal(signal, NOW + timedelta(minutes=30))
