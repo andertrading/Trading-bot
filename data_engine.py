@@ -2856,14 +2856,18 @@ def _attach_market_data_metadata(dataframe, asset, interval):
         and asset not in CRYPTO_ASSETS
         and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
     )
-    backtest_crypto_yahoo_fallback = (
+    backtest_crypto_yahoo_override = (
         interval == "1d"
         and asset in CRYPTO_ASSETS
-        and os.getenv("BACKTEST_CRYPTO_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+        and asset in {
+            item.strip().upper()
+            for item in os.getenv("BACKTEST_CRYPTO_YAHOO_ASSETS", "").split(",")
+            if item.strip()
+        }
     )
     provider = (
         "yahoo"
-        if backtest_daily_yahoo_fallback or backtest_crypto_yahoo_fallback
+        if backtest_daily_yahoo_fallback or backtest_crypto_yahoo_override
         else (
             "yahoo"
             if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
@@ -3023,6 +3027,20 @@ def download_data(asset, interval="15m"):
                 _has_daily_gaps,
             )
 
+    elif (
+        interval == "1d"
+        and asset in CRYPTO_ASSETS
+        and asset in {
+            item.strip().upper()
+            for item in os.getenv("BACKTEST_CRYPTO_YAHOO_ASSETS", "").split(",")
+            if item.strip()
+        }
+    ):
+        # Explicit per-asset research source override. This avoids silently
+        # mixing providers inside a snapshot: Yahoo must independently pass
+        # USD metadata, OHLC and 24/7 daily continuity validation.
+        dataframe = _download_yahoo(asset, config, interval)
+
     elif provider == "twelvedata":
         if extended_backtest:
             dataframe = _download_twelvedata_extended(
@@ -3036,24 +3054,6 @@ def download_data(asset, interval="15m"):
                 config,
                 interval,
             )
-        # Twelve Data remains primary. If its extended daily crypto history
-        # fails strict continuity validation, try Yahoo's independent USD
-        # spot series only in explicitly enabled backtests. Never fill or
-        # interpolate missing candles; Yahoo must pass the same gap validator.
-        if (
-            dataframe is None
-            and interval == "1d"
-            and asset in CRYPTO_ASSETS
-            and os.getenv(
-                "BACKTEST_CRYPTO_YAHOO_FALLBACK", "false"
-            ).strip().lower() in {"1", "true", "yes", "on"}
-        ):
-            logger.warning(
-                "CRYPTO DAILY FALLBACK | %s | Twelve Data rejected; "
-                "trying independent Yahoo USD spot history",
-                asset,
-            )
-            dataframe = _download_yahoo(asset, config, interval)
 
     elif provider == "yahoo":
         dataframe = _download_yahoo(
