@@ -425,6 +425,25 @@ class TestStrategies(unittest.TestCase):
 
         self.assertIn("Volumen superior a la media", result["reasons"])
 
+    def test_volume_bonus_survives_research_truncation_with_full_source_metadata(self):
+        data = make_valid_data(rows=MIN_BARS * 2)
+        data["Volume"] = 10.0
+        data.attrs.update({
+            "volume_quality": "available",
+            "volume_column_present": True,
+            "volume_invalid_count_before_normalization": 0,
+            "volume_positive_count_before_normalization": MIN_BARS * 2,
+            "volume_zero_count_before_normalization": 0,
+            "volume_source_row_count": MIN_BARS * 2,
+        })
+
+        # Research keeps only the development/validation slice while the
+        # provenance counters continue to describe the full persisted source.
+        truncated = data.iloc[-MIN_BARS:].copy()
+        result = evaluate_signal_at("AAPL", truncated, "1d")
+
+        self.assertIn("Volumen superior a la media", result["reasons"])
+
     def test_partial_invalid_volume_provenance_suppresses_bonus(self):
         data = make_valid_data()
         data.attrs.update({
