@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from config import ASSETS
 from research.twelvedata_split_adjustment_audit import (
@@ -173,6 +174,21 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
                 unadjusted, list(unadjusted),
                 [{"date": "2020-08-31", "ratio": 4.0}],
             )
+
+    def test_manual_workflow_confirmation_is_a_valid_unescaped_expression(self):
+        workflow = (
+            Path(__file__).resolve().parents[1]
+            / ".github"
+            / "workflows"
+            / "twelvedata_split_adjustment_audit.yml"
+        ).read_text(encoding="utf-8")
+        expression_start = "$" + "{{"
+        self.assertIn("if: " + expression_start + " inputs.confirm_api_usage != true }}", workflow)
+        self.assertIn("if: " + expression_start + " inputs.confirm_api_usage == true }}", workflow)
+        self.assertNotIn(chr(92) + expression_start, workflow)
+        self.assertIn("five Twelve Data daily requests", workflow)
+        self.assertIn("--lookback-days 3650", workflow)
+        self.assertIn("default: false", workflow)
 
     def test_compares_all_ohlc_fields(self):
         td = {
