@@ -531,6 +531,42 @@ class TestBotValidation(unittest.TestCase):
         )
         self.assertFalse(result["tradable"])
 
+    def test_twelvedata_daily_crypto_spot_accepts_not_applicable_adjustment_status(self):
+        candidate = {
+            **self.candidate,
+            "asset": "BTC",
+            "data_valid": True,
+            "data_timestamp": datetime.now(timezone.utc).isoformat(),
+            "data_age_minutes": 1.0,
+            "data_provider": "twelvedata",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        }
+        with patch.object(Bot, "is_twelvedata_daily_adjustment_verified") as stock_split_check:
+            result = Bot.apply_validation_gate(candidate, {"status": "UNKNOWN"})
+        self.assertNotIn(
+            "Ajuste diario por splits de Twelve Data solicitado, pero no verificado independientemente",
+            result["validation_reasons"],
+        )
+        stock_split_check.assert_not_called()
+
+    def test_twelvedata_daily_crypto_spot_requires_explicit_not_applicable_status(self):
+        candidate = {
+            **self.candidate,
+            "asset": "BTC",
+            "data_valid": True,
+            "data_timestamp": datetime.now(timezone.utc).isoformat(),
+            "data_age_minutes": 1.0,
+            "data_provider": "twelvedata",
+            "price_adjustment_verified": False,
+            "price_adjustment_verification_status": "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
+        }
+        result = Bot.apply_validation_gate(candidate, {"status": "UNKNOWN"})
+        self.assertIn(
+            "La serie cripto diaria no acredita el estado NOT_APPLICABLE_CRYPTO_SPOT",
+            result["validation_reasons"],
+        )
+
     def test_twelvedata_daily_claim_without_config_evidence_is_blocked(self):
         candidate = {
             **self.candidate,
