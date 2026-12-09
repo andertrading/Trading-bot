@@ -201,7 +201,7 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
                 {"date": "2020-08-31", "ratio": 5.0},
                 {"date": "2022-08-25", "ratio": 3.0},
             ],
-            "NVDA": [{"date": "2024-06-10", "ratio": 10.0}],
+            "NVDA": [{"date": "2021-07-20", "ratio": 4.0}, {"date": "2024-06-10", "ratio": 10.0}],
             "MSFT": [],
             "TTWO": [],
         }
