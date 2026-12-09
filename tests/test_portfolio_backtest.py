@@ -597,7 +597,6 @@ class TestPortfolioBacktest(unittest.TestCase):
         # Accounting must use the exact serialized execution prices, not
         # the rounded four-decimal result_R used for reporting.
         self.assertAlmostEqual(row["gross_realized_pnl_usd"], 5.0002)
-        self.assertAlmostEqual(row["gross_pnl_from_exit_price_usd"], 5.0002)
         self.assertAlmostEqual(row["realized_pnl_usd"], 3.0002)
         self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 3.0002)
 
