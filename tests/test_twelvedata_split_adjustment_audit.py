@@ -106,30 +106,25 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
         self.assertEqual(set(AUDIT_ASSETS), enabled_us_stocks)
 
     def test_full_lookback_split_events_match_expected_issuer_events(self):
-        observed = [
-            {"date": "2020-08-31", "ratio": 4.0},
-            {"date": "2020-08-31", "ratio": 5.0},
-            {"date": "2022-08-25", "ratio": 3.0},
-            {"date": "2024-06-10", "ratio": 10.0},
-        ]
-        for symbol in ("AAPL", "TSLA", "NVDA"):
+        observed_by_symbol = {
+            "AAPL": [{"date": "2020-08-31", "ratio": 4.0}],
+            "TSLA": [
+                {"date": "2020-08-31", "ratio": 5.0},
+                {"date": "2022-08-25", "ratio": 3.0},
+            ],
+            "NVDA": [{"date": "2024-06-10", "ratio": 10.0}],
+            "MSFT": [],
+            "TTWO": [],
+        }
+        for symbol, expected_observed in observed_by_symbol.items():
             expected = AUDIT_ASSETS[symbol]["expected_splits"]
             selected = _validate_yahoo_split_events(
-                observed,
+                expected_observed,
                 expected,
                 "2016-12-01",
                 "2026-12-08",
             )
-            self.assertEqual(
-                len(selected),
-                len(expected),
-            )
-        self.assertEqual(
-            _validate_yahoo_split_events(
-                observed, [], "2016-12-01", "2026-12-08"
-            ),
-            [],
-        )
+            self.assertEqual(len(selected), len(expected))
 
     def test_rejects_missing_or_unexpected_split_events(self):
         with self.assertRaisesRegex(ValueError, "count mismatch"):
