@@ -258,6 +258,17 @@ def _mtf_volume_candidate_frame():
 
 class TestVolumeConfirmedBreakouts(unittest.TestCase):
 
+    def test_daily_volume_breakout_accepts_valid_truncated_source_frame(self):
+        data = _daily_volume_candidate_frame()
+        # The persisted provenance describes the full 30-row source, while
+        # this research frame has been truncated to 21 rows before holdout.
+        data.attrs["volume_source_row_count"] = 30
+        data.attrs["volume_positive_count_before_normalization"] = 30
+        result = daily_swing_volume_confirmed_breakout(
+            data, "AAPL", "1d", index=20
+        )
+        self.assertEqual(result["action"], "BUY CANDIDATE")
+
     def test_daily_volume_breakout_requires_trend_breakout_and_volume(self):
         data = _daily_volume_candidate_frame()
         result = daily_swing_volume_confirmed_breakout(
