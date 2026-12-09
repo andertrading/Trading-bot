@@ -23,6 +23,65 @@ def _number(row, key):
         return None
 
 
+def _net_rr_trade_diagnostic_rows(
+    trades,
+    strategy,
+    timeframe,
+    broker_scenario,
+    spread_bps,
+    execution_costs,
+    capital_usd=None,
+):
+    """Build entry-time net-RR rows without consulting realized trade outcomes."""
+    scenario_costs = {**execution_costs, "spread_bps": spread_bps}
+    rows = []
+    for trade_index, trade in enumerate(trades):
+        try:
+            diagnostic = bt.estimate_candidate_net_rr(
+                asset=trade["asset"],
+                entry=trade["entry"],
+                stop=trade["stop"],
+                target=trade["target"],
+                score=trade.get("score", 85),
+                execution_costs=scenario_costs,
+                capital_usd=(
+                    bt.INITIAL_CAPITAL_USD if capital_usd is None else capital_usd
+                ),
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            rows.append({
+                "strategy": strategy,
+                "timeframe": timeframe,
+                "asset": trade.get("asset"),
+                "entry_time": trade.get("entry_time"),
+                "trade_index": trade_index,
+                "broker_scenario": broker_scenario,
+                "spread_bps_scenario": spread_bps,
+                "diagnostic_status": "INVALID_ENTRY_INPUT",
+                "diagnostic_error": str(exc),
+                "costs_verified": False,
+                "evaluation_period": "VALIDATION_ONLY",
+            })
+            continue
+        rows.append({
+            "strategy": strategy,
+            "timeframe": timeframe,
+            "asset": trade["asset"],
+            "entry_time": trade.get("entry_time"),
+            "trade_index": trade_index,
+            "broker_scenario": broker_scenario,
+            "spread_bps_scenario": spread_bps,
+            "diagnostic_status": "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
+            "evaluation_period": "VALIDATION_ONLY",
+            "entry": trade["entry"],
+            "stop": trade["stop"],
+            "target": trade["target"],
+            "score": trade.get("score", 85),
+            **diagnostic,
+        })
+    return rows
+
+
 def _candidate(data, asset, timeframe, index, reasons):
     row = data.iloc[index]
     price = _number(row, "Close")
@@ -1423,51 +1482,19 @@ def main():
                         capital_usd=bt.INITIAL_CAPITAL_USD,
                         execution_costs=scenario_costs,
                     )
-                    # Entry-time diagnostic: uses only entry, stop, target,
-                    # score and the scenario's known cost assumptions. The
-                    # realized exit price/result is deliberately never passed.
-                    for trade_index, trade in enumerate(selected):
-                        try:
-                            net_rr = bt.estimate_candidate_net_rr(
-                                asset=trade["asset"],
-                                entry=trade["entry"],
-                                stop=trade["stop"],
-                                target=trade["target"],
-                                score=trade.get("score", 85),
-                                execution_costs=scenario_costs,
-                                capital_usd=bt.INITIAL_CAPITAL_USD,
-                            )
-                        except (KeyError, TypeError, ValueError, OverflowError) as exc:
-                            net_rr_trade_rows.append({
-                                "strategy": strategy_name,
-                                "timeframe": timeframe,
-                                "asset": trade.get("asset"),
-                                "entry_time": trade.get("entry_time"),
-                                "trade_index": trade_index,
-                                "broker_scenario": broker_scenario,
-                                "spread_bps_scenario": spread_bps,
-                                "diagnostic_status": "INVALID_ENTRY_INPUT",
-                                "diagnostic_error": str(exc),
-                                "costs_verified": False,
-                                "evaluation_period": "VALIDATION_ONLY",
-                            })
-                            continue
-                        net_rr_trade_rows.append({
-                            "strategy": strategy_name,
-                            "timeframe": timeframe,
-                            "asset": trade["asset"],
-                            "entry_time": trade.get("entry_time"),
-                            "trade_index": trade_index,
-                            "broker_scenario": broker_scenario,
-                            "spread_bps_scenario": spread_bps,
-                            "diagnostic_status": "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
-                            "evaluation_period": "VALIDATION_ONLY",
-                            "entry": trade["entry"],
-                            "stop": trade["stop"],
-                            "target": trade["target"],
-                            "score": trade.get("score", 85),
-                            **net_rr,
-                        })
+                    # Realized exit/result fields are never passed to this
+                    # entry-time opportunity diagnostic.
+                    net_rr_trade_rows.extend(
+                        _net_rr_trade_diagnostic_rows(
+                            selected,
+                            strategy_name,
+                            timeframe,
+                            broker_scenario,
+                            spread_bps,
+                            cost_model,
+                            capital_usd=bt.INITIAL_CAPITAL_USD,
+                        )
+                    )
                     net_portfolio_rows.append({
                         "strategy": strategy_name,
                         "timeframe": timeframe,
