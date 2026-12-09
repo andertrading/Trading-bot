@@ -15,7 +15,7 @@ on:
           - TTWO
         default: AAPL
       run_full_audit:
-        description: "Run the full five-symbol validation instead of the one-symbol diagnostic"
+        description: "Run the full audit (five Twelve Data daily requests) instead of the one-symbol diagnostic"
         required: true
         type: boolean
         default: false
