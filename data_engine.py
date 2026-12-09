@@ -2313,14 +2313,6 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             return None, None
         trusted_columns = _trusted_primary_ohlc_columns(primary_row)
         alternate_trusted_columns = _trusted_primary_ohlc_columns(alternate_row)
-        if "Close" not in trusted_columns or "Close" not in alternate_trusted_columns:
-            logger.error(
-                "No hay cierres fiables en ambos listings para corroborar la reparación | %s | %s",
-                asset,
-                timestamp,
-            )
-            return None, None
-
         invalid_columns = (
             {"Open", "High", "Low", "Close"} - trusted_columns
         )
@@ -2334,19 +2326,56 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             )
             return None, None
 
-        primary_close = float(primary_row["Close"])
-        alternate_close = float(alternate_row["Close"])
-        close_deviation = abs(primary_close / alternate_close - 1.0) * 100.0
-        if close_deviation > MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+        # Prefer the same-session close as the identity anchor. If that field
+        # is missing or differs because of venue-specific closing prints, use
+        # the same-date open only when both listings independently mark it
+        # structurally trustworthy. At least one common anchor must agree.
+        anchor_field = None
+        anchor_deviation = None
+        close_deviation = None
+        if "Close" in trusted_columns and "Close" in alternate_trusted_columns:
+            primary_close = float(primary_row["Close"])
+            alternate_close = float(alternate_row["Close"])
+            close_deviation = abs(
+                primary_close / alternate_close - 1.0
+            ) * 100.0
+            maximum_close_deviation = max(
+                maximum_close_deviation, close_deviation
+            )
+            if close_deviation <= MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+                anchor_field = "Close"
+                anchor_deviation = close_deviation
+
+        if (
+            anchor_field is None
+            and "Open" in trusted_columns
+            and "Open" in alternate_trusted_columns
+        ):
+            primary_open = float(primary_row["Open"])
+            alternate_open = float(alternate_row["Open"])
+            open_deviation = abs(
+                primary_open / alternate_open - 1.0
+            ) * 100.0
+            if open_deviation <= MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+                anchor_field = "Open"
+                anchor_deviation = open_deviation
+
+        if anchor_field is None:
             logger.error(
-                "Divergencia de cierre entre listings superior al límite | %s | %s | %.4f%%",
+                "Sin ancla OHLC común fiable dentro del límite | %s | %s | close_deviation=%s",
                 asset,
                 timestamp,
-                close_deviation,
+                (
+                    f"{close_deviation:.4f}%"
+                    if close_deviation is not None
+                    else "no disponible"
+                ),
             )
             return None, None
-        maximum_close_deviation = max(
-            maximum_close_deviation, close_deviation
+
+        maximum_anchor_deviation = max(
+            maximum_close_deviation,
+            anchor_deviation,
         )
 
         for column in sorted(invalid_columns):
@@ -2390,7 +2419,8 @@ def _patch_incoherent_daily_ohlc_from_alternate(
     metadata = {
         "price_source_detail": (
             "Yahoo LSE primary; only invalid OHLC fields patched from the "
-            "same-date, same-ISIN USD SIX listing; trusted LSE fields retained"
+            "same-date, same-ISIN USD SIX listing; trusted LSE fields retained; "
+            "Close anchor preferred with Open fallback"
         ),
         "ohlc_repair_count": len(invalid_index),
         "ohlc_repair_fields_count": repaired_fields,
@@ -2399,21 +2429,21 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             maximum_close_deviation, 6
         ),
         "ohlc_repair_max_trusted_field_deviation_pct": round(
-            maximum_close_deviation, 6
+            maximum_anchor_deviation, 6
         ),
         "ohlc_repair_comparison_policy": (
-            "trusted LSE Close only <= 0.5%; cross-venue Open/High/Low "
-            "differences are not compared because session windows differ"
+            "trusted LSE Close preferred; trusted Open fallback; at least "
+            "one common anchor <= 0.5%; cross-venue High/Low are not compared"
         ),
     }
     logger.warning(
         "YAHOO ALTERNATE OHLC REPAIR | %s | repaired_rows=%s | fields=%s | "
-        "source=%s | max_close_deviation=%.4f%%",
+        "source=%s | max_anchor_deviation=%.4f%%",
         asset,
         len(invalid_index),
         repaired_fields,
         alternate_ticker,
-        maximum_close_deviation,
+        maximum_anchor_deviation,
     )
     return patched, metadata
 
