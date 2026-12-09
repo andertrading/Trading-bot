@@ -564,6 +564,21 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(updated["monitor_status"], "TARGET_TOUCHED")
         self.assertEqual(updated["status"], "EXPIRED")
 
+    def test_untimestamped_price_after_monitoring_expiry_cannot_claim_target(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        end = datetime.fromisoformat(signal["monitoring_expires_at"])
+        expired, event = advance_signal(signal, end)
+        self.assertEqual(event, "SIGNAL_EXPIRED")
+
+        updated, event = advance_signal(
+            expired,
+            end + timedelta(minutes=20),
+            latest_price=184.0,
+        )
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ENDED")
+        self.assertEqual(updated["status"], "EXPIRED")
+
     def test_stop_level_invalidates_without_claiming_position_closed(self):
         signal = build_signal_record(candidate(), NOW, 30)
         updated, event = advance_signal(signal, NOW + timedelta(minutes=5), 178.0)
