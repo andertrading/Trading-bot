@@ -5,6 +5,7 @@ from pathlib import Path
 from research.twelvedata_historical_price_crosscheck import (
     max_ohlc_deviation_pct,
     read_bars,
+    relative_volume_threshold_summary,
     session_alignment,
     split_boundary_report,
 )
@@ -49,6 +50,23 @@ class TestTwelveDataHistoricalPriceCrosscheck(unittest.TestCase):
         td_only, yahoo_only = session_alignment(td, yahoo)
         self.assertEqual(td_only, [])
         self.assertEqual(yahoo_only, ["2025-12-25"])
+
+    def test_relative_volume_threshold_flip_is_reported_not_verified(self):
+        td = {}
+        yahoo = {}
+        for index in range(20):
+            day = f"2025-01-{index + 1:02d}"
+            volume_td = 13.0 if index == 19 else 10.0
+            volume_yahoo = 12.0 if index == 19 else 10.0
+            base = {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0}
+            td[day] = {**base, "Volume": volume_td}
+            yahoo[day] = {**base, "Volume": volume_yahoo}
+        result = relative_volume_threshold_summary(
+            td, yahoo, sorted(td)
+        )
+        self.assertEqual(result["valid_sessions"], 1)
+        self.assertEqual(result["threshold_flips"], 1)
+        self.assertEqual(result["volume_verification"], "NOT_ESTABLISHED")
 
     def test_split_boundary_is_checked_without_inventing_split_returns(self):
         bars = {
