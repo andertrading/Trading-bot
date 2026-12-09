@@ -336,8 +336,11 @@ def _validate_split_boundaries(twelvedata_bars, common_days, expected_events):
 
 def _diagnose_twelvedata_access(symbol, api_key, start_date, end_date):
     """Make one provider request to expose access errors without validating an asset."""
+    # The live adapter already handles listing-filter HTTP 404 responses.
+    # Request by symbol only to preserve the one-request budget; the parser
+    # still requires exact symbol, NASDAQ, XNAS, USD and common-stock metadata.
     params = {
-        "symbol": symbol, "exchange": "NASDAQ", "mic_code": "XNAS",
+        "symbol": symbol,
         "interval": "1day", "timezone": "UTC", "adjust": "splits",
         "start_date": start_date, "end_date": end_date, "apikey": api_key,
     }
@@ -355,8 +358,6 @@ def _diagnose_twelvedata_access(symbol, api_key, start_date, end_date):
 def _audit_asset(symbol, case, api_key, start_date, end_date):
     td_params = {
         "symbol": symbol,
-        "exchange": "NASDAQ",
-        "mic_code": "XNAS",
         "interval": "1day",
         "timezone": "UTC",
         "adjust": "splits",

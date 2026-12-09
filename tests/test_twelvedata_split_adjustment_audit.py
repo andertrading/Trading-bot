@@ -91,7 +91,12 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
         self.assertEqual(result["last_bar_date"], "2026-12-08")
         self.assertIn("not split-adjustment", result["note"])
         self.assertEqual(get.call_count, 1)
-        self.assertEqual(get.call_args.kwargs["params"]["apikey"], "secret-token")
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(params["apikey"], "secret-token")
+        self.assertEqual(params["symbol"], "AAPL")
+        self.assertEqual(params["adjust"], "splits")
+        self.assertNotIn("exchange", params)
+        self.assertNotIn("mic_code", params)
 
     def test_parses_twelvedata_metadata_and_daily_ohlc(self):
         payload = {
