@@ -3437,7 +3437,7 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertIsNone(repaired)
         self.assertIsNone(metadata)
 
-    def test_rejects_repair_when_trusted_high_deviates_even_if_close_matches(self):
+    def test_ignores_cross_venue_high_difference_and_retains_trusted_lse_field(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
         self.alternate.loc[self.bad_date, "High"] = 104.0
 
@@ -3445,8 +3445,27 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
             self.primary, self.alternate, "CSPX", "CSSPX.SW"
         )
 
-        self.assertIsNone(repaired)
-        self.assertIsNone(metadata)
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(repaired.loc[self.bad_date, "High"], 102.0)
+        self.assertEqual(metadata["ohlc_repair_count"], 1)
+        self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
+
+    def test_repairs_eight_percent_of_rows_when_each_close_is_corroborated(self):
+        index = pd.bdate_range("2016-01-01", periods=2511, tz="UTC")
+        primary = make_ohlcv(index)
+        alternate = make_ohlcv(index)
+        bad_rows = index[:210]
+        primary.loc[bad_rows, "Low"] = 101.5
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            primary, alternate, "CNDX", "CSNDX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(metadata["ohlc_repair_count"], 210)
+        self.assertEqual(metadata["ohlc_repair_source_ticker"], "CSNDX.SW")
+        self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
 
     def test_rejects_repair_when_alternate_bar_is_structurally_invalid(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
