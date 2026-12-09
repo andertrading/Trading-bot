@@ -148,9 +148,16 @@ class TestAssetEconomicEligibility(unittest.TestCase):
 
     def test_current_config_fails_closed_for_all_10_active_assets(self):
         report = eligibility.build_eligibility_report()
-        self.assertEqual(len(report["assets"]), 10)
+        # The report deliberately retains all 12 configured registry entries;
+        # only the 10 enabled assets are eligible for active-universe analysis.
+        self.assertEqual(len(report["assets"]), 12)
         self.assertEqual(report["summary"]["ELIGIBLE"], 0)
         self.assertEqual(report["summary"]["COSTS_UNVERIFIED"], 10)
+        self.assertEqual(report["summary"]["INELIGIBLE"], 2)
+        self.assertEqual(
+            {item["asset"] for item in report["assets"] if item["status"] == "INELIGIBLE"},
+            {"CSPX", "CNDX"},
+        )
         self.assertFalse(report["account_portfolio_data_accessed"])
         self.assertFalse(report["orders_or_alerts_enabled"])
         self.assertFalse(report["sizing_enabled"])
