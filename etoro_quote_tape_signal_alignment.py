@@ -101,6 +101,7 @@ def align_signal_quote_evidence(
         "entry_touch_observed": 0,
         "exit_level_observed": 0,
         "no_entry_touch_observed": 0,
+        "entry_window_closed_before_quote": 0,
         "insufficient_quote_coverage": 0,
         "unsupported_or_invalid_signal": 0,
     }
@@ -184,16 +185,21 @@ def align_signal_quote_evidence(
                 and quote["quote_timestamp"] <= entry_window_end
                 for quote in asset_quotes
             )
-            status = (
-                "NO_ENTRY_TOUCH_OBSERVED"
-                if had_window_quote
-                else "NO_FRESH_QUOTE_COVERAGE"
+            had_quote_before_expiry = any(
+                quote["captured_at"] >= generated_at
+                and quote["quote_timestamp"] >= generated_at
+                and quote["quote_timestamp"] <= expires_at
+                for quote in asset_quotes
             )
-            counts[
-                "no_entry_touch_observed"
-                if had_window_quote
-                else "insufficient_quote_coverage"
-            ] += 1
+            if had_window_quote:
+                status = "NO_ENTRY_TOUCH_OBSERVED"
+                counts["no_entry_touch_observed"] += 1
+            elif entry_window_end < expires_at and had_quote_before_expiry:
+                status = "ENTRY_WINDOW_CLOSED_BEFORE_QUOTE"
+                counts["entry_window_closed_before_quote"] += 1
+            else:
+                status = "NO_FRESH_QUOTE_COVERAGE"
+                counts["insufficient_quote_coverage"] += 1
             results.append({
                 "signal_id": signal_id,
                 "asset": asset,
