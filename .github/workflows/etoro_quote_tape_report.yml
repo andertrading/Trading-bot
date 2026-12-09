@@ -1,0 +1,85 @@
+name: eToro Forward Quote Reports (Read Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_read_only_report:
+        description: "Confirm read-only retrieval of the quote tape and stored signal state"
+        required: true
+        type: boolean
+        default: false
+      days:
+        description: "Quote capture window in days (1-100)"
+        required: true
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+concurrency:
+  group: etoro-forward-quote-reports
+  cancel-in-progress: false
+
+jobs:
+  no-report:
+    if: ${{ inputs.confirm_read_only_report != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: No data read
+        run: echo "Report not run. Re-launch and confirm the read-only report."
+
+  report:
+    if: ${{ inputs.confirm_read_only_report == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Validate report inputs and required secrets
+        env:
+          REPORT_DAYS: ${{ inputs.days }}
+        run: |
+          python - <<'PY'
+          import os
+          days = int(os.environ["REPORT_DAYS"])
+          if not 1 <= days <= 100:
+              raise SystemExit("REPORT_DAYS must be between 1 and 100")
+          missing = [
+              key for key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN")
+              if not os.getenv(key)
+          ]
+          if missing:
+              raise SystemExit("Missing required GitHub Actions secrets: " + ", ".join(missing))
+          print("Read-only Upstash credentials and report inputs are valid; values are hidden.")
+          PY
+      - name: Build forward spread distribution report
+        run: python etoro_quote_tape_report.py --days "${REPORT_DAYS}" > quote_spread_report.json
+        env:
+          REPORT_DAYS: ${{ inputs.days }}
+      - name: Align forward quotes with stored signals
+        run: python etoro_quote_tape_signal_alignment.py --days "__REPORT_DAYS__" > signal_alignment_report.json
+        env:
+          REPORT_DAYS: ${{ inputs.days }}
+      - name: Upload read-only reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: etoro-forward-quote-reports-${{ github.run_id }}
+          path: |
+            quote_spread_report.json
+            signal_alignment_report.json
+          if-no-files-found: warn
+          retention-days: 90
