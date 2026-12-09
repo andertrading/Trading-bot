@@ -1057,7 +1057,7 @@ class ScheduledScanTests(unittest.TestCase):
             "last_price": 99.5,
             "last_high": 100.0,
             "last_low": 98.8,
-            "data_timestamp": current_bar_timestamp.isoformat(),
+            "data_timestamp": (self.now - timedelta(minutes=15)).isoformat(),
         }
         scan = {
             "timeframes": ["15m"],
@@ -1460,7 +1460,7 @@ class ScheduledScanTests(unittest.TestCase):
             "last_price": 98.8,
             "last_high": 100.0,
             "last_low": 98.7,
-            "data_timestamp": (self.now - timedelta(minutes=15)).isoformat(),
+            "data_timestamp": current_bar_timestamp.isoformat(),
         }
         scan = {
             "timeframes": ["1d"],
