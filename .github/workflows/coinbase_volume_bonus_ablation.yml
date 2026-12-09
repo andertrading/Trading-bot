@@ -1,0 +1,132 @@
+name: Coinbase volume-bonus ablation (research only)
+# Workflow runner import-path fix is included in the paired ablation script.
+
+on:
+  push:
+    branches:
+      - research/coinbase-volume-ablation-20261209
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: coinbase-volume-ablation
+  cancel-in-progress: true
+
+jobs:
+  ablation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Run full repository test suite
+        run: |
+          python -m unittest discover -s . -p "test_*.py" -v
+          python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Smoke-test application startup and health endpoints
+        run: |
+          python - <<'PY'
+          import Bot
+          assert Bot.app is not None
+          client = Bot.app.test_client()
+          assert client.get("/").status_code == 200
+          assert client.get("/health").status_code == 200
+          print("OK: Bot.py startup and health endpoints")
+          PY
+      - name: Download immutable Coinbase-only source snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: coinbase-only-ohlcv-48181316704
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48181316704
+          path: data/coinbase_only
+      - name: Run paired volume-bonus ablation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p research_results
+          for asset in BTC ETH SOL XLM XRP; do
+            for timeframe in 15m 1d; do
+              python research/coinbase_volume_bonus_ablation.py --csv "data/coinbase_only/$asset"_"$timeframe".csv --manifest data/coinbase_only/manifest.json --asset "$asset" --interval "$timeframe" --output "research_results/$asset"_"$timeframe".json
+            done
+          done
+          python - <<'PY'
+          import json
+          import math
+          from pathlib import Path
+
+          files = sorted(Path("research_results").glob("*.json"))
+          assert len(files) == 10, f"Expected 10 outputs, got {len(files)}"
+          total_bonus_applications = 0
+          invariant_fields = (
+              "signal_time", "entry_time", "signal_reference", "signal_close",
+              "entry", "stop", "target", "exit", "exit_reason",
+              "duration_bars", "result_R",
+          )
+
+          for path in files:
+              result = json.loads(path.read_text())
+              assert result["source"] == "coinbase_exchange_only"
+              assert result["capture_github_run_id"] == "48181316704"
+              assert result["same_ohlcv_snapshot_for_both_variants"] is True
+              assert result["cost_adjusted_verified_performance"] is None
+
+              variants = {}
+              for variant, rows_key in (
+                  ("with_volume_bonus", "trade_rows_with_bonus"),
+                  ("without_volume_bonus", "trade_rows_without_bonus"),
+              ):
+                  metrics = result[variant]
+                  rows = result[rows_key]
+                  assert metrics["network_requests"] == 0
+                  assert metrics["all_segments_completed"] is True
+                  assert len(metrics["segments"]) == 1
+                  assert len(rows) == metrics["trades"], (
+                      f"{path}: {variant} trade count does not match exported rows"
+                  )
+                  assert math.isfinite(metrics["total_R"])
+                  keyed = {(row["signal_time"], row["entry_time"]): row for row in rows}
+                  assert len(keyed) == len(rows), f"{path}: duplicate signal/entry key"
+                  variants[variant] = keyed
+
+              with_rows = variants["with_volume_bonus"]
+              without_rows = variants["without_volume_bonus"]
+              common = set(with_rows) & set(without_rows)
+              assert common, f"{path}: no shared entries to verify paired scoring"
+
+              for key in common:
+                  on_row = with_rows[key]
+                  off_row = without_rows[key]
+                  score_delta = on_row["score"] - off_row["score"]
+                  assert score_delta in (0, 10), (
+                      f"{path}: unexpected score delta {score_delta} at {key}"
+                  )
+                  total_bonus_applications += score_delta == 10
+                  for field in invariant_fields:
+                      assert on_row[field] == off_row[field], (
+                          f"{path}: {field} changed beyond the scoring bonus at {key}"
+                      )
+
+          assert total_bonus_applications > 0, "No +10 volume-bonus applications were observed"
+          print(
+              "PASS: 10 Coinbase-only pairs; immutable shared snapshots; "
+              "trade rows reconcile; 0 network requests; all segments complete; "
+              "shared entries differ only by score bonus (0 or +10); "
+              "verified net costs remain null."
+          )
+          PY
+      - name: Upload ablation results
+        uses: actions/upload-artifact@v4
+        with:
+          name: coinbase-volume-ablation-${{ github.run_id }}
+          path: research_results/
+          if-no-files-found: error
+          retention-days: 90
