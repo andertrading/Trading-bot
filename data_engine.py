@@ -2791,17 +2791,23 @@ def _attach_market_data_metadata(dataframe, asset, interval):
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
     )
-    # Historical Yahoo fallback is equity-only; crypto keeps its configured
-    # Twelve Data source to avoid introducing an unrelated quote series.
+    # Research-only Yahoo fallback for equities and, when explicitly enabled,
+    # crypto daily spot histories. It is accepted only after the same strict
+    # currency, OHLC and 24/7 continuity checks as the primary provider.
     backtest_daily_yahoo_fallback = (
         interval == "1d"
         and asset not in LONDON_ASSETS
         and asset not in CRYPTO_ASSETS
         and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
     )
+    backtest_crypto_yahoo_fallback = (
+        interval == "1d"
+        and asset in CRYPTO_ASSETS
+        and os.getenv("BACKTEST_CRYPTO_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
     provider = (
         "yahoo"
-        if backtest_daily_yahoo_fallback
+        if backtest_daily_yahoo_fallback or backtest_crypto_yahoo_fallback
         else (
             "yahoo"
             if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
@@ -2974,6 +2980,24 @@ def download_data(asset, interval="15m"):
                 config,
                 interval,
             )
+        # Twelve Data remains primary. If its extended daily crypto history
+        # fails strict continuity validation, try Yahoo's independent USD
+        # spot series only in explicitly enabled backtests. Never fill or
+        # interpolate missing candles; Yahoo must pass the same gap validator.
+        if (
+            dataframe is None
+            and interval == "1d"
+            and asset in CRYPTO_ASSETS
+            and os.getenv(
+                "BACKTEST_CRYPTO_YAHOO_FALLBACK", "false"
+            ).strip().lower() in {"1", "true", "yes", "on"}
+        ):
+            logger.warning(
+                "CRYPTO DAILY FALLBACK | %s | Twelve Data rejected; "
+                "trying independent Yahoo USD spot history",
+                asset,
+            )
+            dataframe = _download_yahoo(asset, config, interval)
 
     elif provider == "yahoo":
         dataframe = _download_yahoo(
