@@ -783,8 +783,10 @@ def _simulate_portfolio_net(
         )
         open_risk = sum(p["allocated_risk_usd"] for p in open_positions.values())
         open_notional = sum(p["notional_usd"] for p in open_positions.values())
+        # Reserve the closing-side cost using entry notional only. The future
+        # exit price must never influence position sizing at entry.
         reserved_exit_costs = sum(
-            p["exit_cost_usd"] for p in open_positions.values()
+            p["reserved_exit_cost_usd"] for p in open_positions.values()
         )
         available_cash = max(0.0, equity - open_notional - reserved_exit_costs)
         equity_for_limits = max(0.0, equity)
@@ -814,13 +816,14 @@ def _simulate_portfolio_net(
                     requested_risk * factor / float(item["risk_per_unit"])
                 )
                 entry_notional = float(item["entry"]) * quantity
-                exit_notional = float(item["exit_price"]) * quantity
+                # At entry, reserve a conservative second-side cost using
+                # the known entry notional. Actual exit notional is unknowable.
                 notional += entry_notional
                 entry_cost += _scenario_side_cost(
                     item["asset"], entry_notional, execution_costs
                 )
                 exit_cost += _scenario_side_cost(
-                    item["asset"], exit_notional, execution_costs
+                    item["asset"], entry_notional, execution_costs
                 )
             return notional, entry_cost, exit_cost
 
@@ -866,12 +869,13 @@ def _simulate_portfolio_net(
                 continue
             quantity = allocated_risk / float(item["risk_per_unit"])
             entry_notional = float(item["entry"]) * quantity
-            exit_notional = float(item["exit_price"]) * quantity
             entry_cost = _scenario_side_cost(
                 item["asset"], entry_notional, execution_costs
             )
-            exit_cost = _scenario_side_cost(
-                item["asset"], exit_notional, execution_costs
+            # This is a cash reserve, not the eventual exit charge. It uses
+            # only information available at entry and is recalculated at exit.
+            reserved_exit_cost = _scenario_side_cost(
+                item["asset"], entry_notional, execution_costs
             )
             position = {
                 **item,
@@ -880,7 +884,7 @@ def _simulate_portfolio_net(
                 "notional_usd": entry_notional,
                 "allocation_factor": allocation_factor,
                 "entry_cost_usd": entry_cost,
-                "exit_cost_usd": exit_cost,
+                "reserved_exit_cost_usd": reserved_exit_cost,
             }
             open_positions[int(item["source_index"])] = position
             new_positions.append(position)
@@ -915,7 +919,13 @@ def _simulate_portfolio_net(
             gross_pnl = (
                 position["allocated_risk_usd"] * float(position["result_R"])
             )
-            exit_cost = float(position["exit_cost_usd"])
+            actual_exit_notional = (
+                float(position["exit_price"]) * float(position["quantity"])
+            )
+            exit_cost = _scenario_side_cost(
+                position["asset"], actual_exit_notional, execution_costs
+            )
+            position["exit_cost_usd"] = exit_cost
             net_trade_pnl = (
                 gross_pnl - float(position["entry_cost_usd"]) - exit_cost
             )
