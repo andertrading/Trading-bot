@@ -1228,13 +1228,25 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
         frame = make_ohlcv(
             pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
         )
-        result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
+        config = dict(engine.ASSETS["TSLA"])
+        config.pop("twelvedata_daily_adjustment_verification", None)
+        with patch.dict(engine.ASSETS, {"TSLA": config}):
+            result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
         self.assertEqual(result.attrs["data_provider"], "twelvedata")
         self.assertFalse(result.attrs["price_adjustment_verified"])
         self.assertEqual(
             result.attrs["price_adjustment_verification_status"],
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
+
+    def test_audited_stock_config_contains_verified_daily_evidence(self):
+        for asset in ("AAPL", "MSFT", "NVDA", "TSLA", "TTWO"):
+            with self.subTest(asset=asset):
+                self.assertTrue(engine.is_twelvedata_daily_adjustment_verified(asset))
+                self.assertEqual(engine.ASSETS[asset]["twelvedata_daily_adjustment_verification"]["source"],
+                                 "https://github.com/andertrading/Trading-bot/actions/runs/48431743841")
+        for asset in ("CSPX", "CNDX", "BTC", "ETH", "SOL", "XLM", "XRP"):
+            self.assertFalse(engine.is_twelvedata_daily_adjustment_verified(asset))
 
     def test_twelvedata_daily_can_be_marked_verified_only_by_explicit_asset_evidence(self):
         frame = make_ohlcv(
