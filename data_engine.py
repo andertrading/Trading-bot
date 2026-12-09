@@ -1408,6 +1408,18 @@ def _has_daily_gaps(df, asset):
         if session_date >= recent_cutoff
     ]
 
+    # A provider must not invent a daily candle on a market holiday. Checking
+    # only missing sessions would otherwise allow phantom holiday bars into
+    # indicators and backtests (for example, a US equity bar on Christmas).
+    for session_date in recent_dates:
+        if not _is_trading_day(session_date, asset):
+            logger.error(
+                "VELA DIARIA EN DÍA NO OPERATIVO | %s | fecha=%s",
+                asset,
+                session_date,
+            )
+            return True
+
     for previous_date, current_date in zip(
         recent_dates,
         recent_dates[1:],
