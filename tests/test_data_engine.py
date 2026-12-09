@@ -3828,3 +3828,55 @@ class TestTwelveDataSparseRepairQuotes(unittest.TestCase):
         self.assertIsNone(
             engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
         )
+
+
+    def test_repair_only_adapter_accepts_sparse_verified_listing_quotes(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        values = [
+            {"datetime": "2026-01-05", "open": "100", "high": "102", "low": "99", "close": "101", "volume": "1000"},
+            {"datetime": "2026-01-07", "open": "100", "high": "98", "low": "99", "close": "101", "volume": "1000"},
+            {"datetime": "2026-01-08", "open": "100", "high": "103", "low": "99", "close": "102", "volume": "1000"},
+        ]
+        payload = {
+            "meta": {
+                "symbol": "CSPX",
+                "currency": "USD",
+                "exchange": "London Stock Exchange",
+                "mic_code": "XLON",
+                "type": "ETF",
+                "exchange_timezone": "Europe/London",
+            },
+            "values": values,
+        }
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "test"}),
+            patch.object(engine, "_twelvedata_request", return_value=Response(payload)) as request,
+            patch.object(
+                engine,
+                "_remove_incomplete_candle",
+                side_effect=lambda frame, interval, asset: frame,
+            ),
+            patch.object(engine, "_has_daily_gaps", side_effect=AssertionError("repair-only must not require continuity")),
+        ):
+            result = engine._download_twelvedata(
+                "CSPX",
+                engine.ASSETS["CSPX"],
+                "1d",
+                repair_only=True,
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result), 2)
+        self.assertFalse(engine._invalid_ohlc_mask(result).any())
+        self.assertEqual(request.call_args.args[0]["adjust"], "splits")
+        self.assertEqual(request.call_args.args[0]["exchange"], "London Stock Exchange")
+        self.assertEqual(request.call_args.args[0]["mic_code"], "XLON")
