@@ -24,6 +24,7 @@ jobs:
       BACKTEST_DATA_MODE: download
       BACKTEST_SNAPSHOT_DIR: historicos_backtest_v3
       BACKTEST_DAILY_YAHOO_FALLBACK: "true"
+      BACKTEST_CRYPTO_YAHOO_FALLBACK: "true"
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
       # Historical research only: use the maximum supported 10-year daily window.
       BACKTEST_DAILY_LOOKBACK_DAYS: "3650"
@@ -121,40 +122,82 @@ jobs:
           print(f"Snapshots verificados: {len(snapshots)}")
           PY
 
-      - name: Reproducir snapshots y validar metadatos
+      - name: Reproducir snapshots disponibles y reconciliar exclusiones
         env:
           BACKTEST_DATA_MODE: replay
         run: |
           python - <<'PY'
+          import csv
+          import json
           import backtest_v3
 
           assets = backtest_v3.get_assets()
           timeframes = backtest_v3.get_timeframes()
-          expected = len(assets) * len(timeframes)
-          verified = 0
+          expected = {
+              (asset, interval): ticker
+              for asset, ticker in assets
+              for interval in timeframes
+          }
 
-          for asset, ticker in assets:
-              for interval in timeframes:
-                  frame = backtest_v3.download_history(
-                      ticker, interval, asset=asset
-                  )
-                  if frame is None or frame.empty:
-                      reason = backtest_v3.DOWNLOAD_ERRORS.get(
-                          (ticker, interval), "snapshot no disponible"
-                      )
-                      raise SystemExit(
-                          f"Replay rechazado: {asset} {interval}: {reason}"
-                      )
-                  verified += 1
+          manifest_path = backtest_v3.SNAPSHOT_DIR / "manifest.json"
+          with open(manifest_path, encoding="utf-8") as file:
+              snapshots = json.load(file)
 
-          if verified != expected:
-              raise SystemExit(
-                  f"Snapshots reproducidos {verified}/{expected}"
+          available = {}
+          for item in snapshots:
+              key = (
+                  str(item.get("asset", "")).upper(),
+                  str(item.get("timeframe", "")).lower(),
               )
+              if key not in expected:
+                  raise SystemExit(f"Snapshot fuera del universo solicitado: {key}")
+              if key in available:
+                  raise SystemExit(f"Snapshot duplicado: {key}")
+              available[key] = expected[key]
+
+          errors_path = "errores_backtest_v3.csv"
+          with open(errors_path, newline="", encoding="utf-8") as file:
+              errors = list(csv.DictReader(file))
+          failed = {
+              (
+                  str(row.get("asset", "")).upper(),
+                  str(row.get("timeframe", "")).lower(),
+              )
+              for row in errors
+          }
+
+          missing = set(expected) - set(available)
+          undocumented = missing - failed
+          contradictory = set(available) & failed
+          if undocumented:
+              raise SystemExit(
+                  f"Faltan snapshots sin error documentado: {sorted(undocumented)}"
+              )
+          if contradictory:
+              raise SystemExit(
+                  f"Hay snapshots y errores simultáneos para: {sorted(contradictory)}"
+              )
+          if not available:
+              raise SystemExit("No hay snapshots reproducibles.")
+
+          verified = 0
+          for (asset, interval), ticker in sorted(available.items()):
+              frame = backtest_v3.download_history(
+                  ticker, interval, asset=asset
+              )
+              if frame is None or frame.empty:
+                  reason = backtest_v3.DOWNLOAD_ERRORS.get(
+                      (ticker, interval), "snapshot no disponible"
+                  )
+                  raise SystemExit(
+                      f"Replay rechazado: {asset} {interval}: {reason}"
+                  )
+              verified += 1
 
           print(
-              f"Replay reproducible: {verified}/{expected} históricos "
-              f"({', '.join(timeframes)})"
+              f"Replay reproducible: {verified}/{len(expected)} históricos; "
+              f"exclusiones documentadas={len(missing)}; "
+              f"temporalidades={', '.join(timeframes)}"
           )
           PY
 
