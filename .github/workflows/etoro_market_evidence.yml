@@ -2,10 +2,11 @@ name: eToro Read-Only Market Evidence
 
 on:
   schedule:
-    # Recent scheduled starts have arrived 60–165 minutes after the configured
-    # cron. 13:30 UTC keeps the London session open for a longer dispatch delay
-    # while retaining the same single weekday capture and read-only scope.
-    - cron: "30 13 * * 1-5"
+    # Three read-only snapshots sample overlapping London/US hours and later
+    # US trading. These are observations, not verified historical spread costs.
+    - cron: "45 14 * * 1-5"
+    - cron: "0 17 * * 1-5"
+    - cron: "30 19 * * 1-5"
   workflow_dispatch:
 
 permissions:
