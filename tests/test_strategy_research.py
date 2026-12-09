@@ -976,6 +976,45 @@ class TestEntryTimeNetRewardRiskDiagnostics(unittest.TestCase):
         )
         self.assertFalse(rows[0]["costs_verified"])
 
+    def test_hybrid_net_rr_explicitly_excludes_crypto_without_fee_rate(self):
+        trade = {
+            "asset": "XLM",
+            "timeframe": "1d",
+            "entry_time": "2026-01-05T00:00:00Z",
+            "entry": 0.25,
+            "stop": 0.23,
+            "target": 0.31,
+            "score": 85,
+        }
+        costs = {
+            "venue": "HYBRID_ETORO_BITVAVO_USDC",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "crypto_rate_by_asset": {
+                "BTC": 0.0005,
+                "ETH": 0.0005,
+                "SOL": 0.0005,
+                "XRP": 0.0005,
+            },
+        }
+        rows = _net_rr_trade_diagnostic_rows(
+            [trade],
+            "daily_swing_donchian_breakout",
+            "1d",
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+            5,
+            costs,
+            capital_usd=1000.0,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["diagnostic_status"], "ASSET_NOT_IN_SCENARIO")
+        self.assertEqual(
+            rows[0]["diagnostic_error"],
+            "asset_not_in_scenario_crypto_fee_schedule",
+        )
+        self.assertNotIn("net_rr", rows[0])
+        self.assertFalse(rows[0]["costs_verified"])
+
 
 
 class TestValidationEntryCandidateSelection(unittest.TestCase):
