@@ -119,6 +119,19 @@ def align_signal_quote_evidence(
                 signal.get("monitoring_expires_at") or signal.get("expires_at"),
                 "monitoring_expires_at",
             )
+            entry_window_end = expires_at
+            if (
+                str(signal.get("status", "")).upper() == "INVALIDATED"
+                and str(signal.get("last_event", "")).upper()
+                in {"SIGNAL_INVALIDATED", "SIGNAL_ENTRY_ZONE_INVALIDATED"}
+            ):
+                try:
+                    invalidated_at = _aware_utc(
+                        signal.get("last_checked_at"), "last_checked_at"
+                    )
+                    entry_window_end = min(entry_window_end, invalidated_at)
+                except ValueError:
+                    entry_window_end = generated_at
             entry_reference = _positive_decimal(signal.get("entry_reference"), "entry_reference")
             stop = _positive_decimal(signal.get("stop"), "stop")
             target = _positive_decimal(signal.get("target"), "target")
@@ -147,7 +160,7 @@ def align_signal_quote_evidence(
             if (
                 quote["captured_at"] < generated_at
                 or quote["quote_timestamp"] < generated_at
-                or quote["quote_timestamp"] > expires_at
+                or quote["quote_timestamp"] > entry_window_end
             ):
                 continue
             if quote["ask"] > entry_reference:
@@ -168,7 +181,7 @@ def align_signal_quote_evidence(
             had_window_quote = any(
                 quote["captured_at"] >= generated_at
                 and quote["quote_timestamp"] >= generated_at
-                and quote["quote_timestamp"] <= expires_at
+                and quote["quote_timestamp"] <= entry_window_end
                 for quote in asset_quotes
             )
             status = (
@@ -187,7 +200,7 @@ def align_signal_quote_evidence(
                 "direction": direction,
                 "status": status,
                 "generated_at": generated_at.isoformat(),
-                "entry_expires_at": expires_at.isoformat(),
+                "entry_expires_at": entry_window_end.isoformat(),
                 "rejected_entry_observations": rejected_entry_observations,
                 "note": (
                     "No sampled ASK at/below the entry reference was observed. "
