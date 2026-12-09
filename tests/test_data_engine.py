@@ -2534,11 +2534,19 @@ class TestYahooDownload(unittest.TestCase):
         self.assertGreater(second_period, first_period)
 
     def test_discards_incomplete_daily_candle_before_ohlc_validation(self):
-        index = pd.bdate_range(
+        # Build actual London exchange sessions, not weekdays: weekday-only
+        # fixtures include holidays that the daily validator now correctly rejects.
+        candidates = pd.bdate_range(
             end="2026-11-19",
-            periods=221,
+            periods=400,
             tz="UTC",
         )
+        index = pd.DatetimeIndex([
+            timestamp
+            for timestamp in candidates
+            if engine._is_trading_day(timestamp.date(), "CSPX")
+        ][-221:])
+        self.assertEqual(len(index), 221)
         values = {
             "open": [100.0] * len(index),
             "high": [102.0] * len(index),
