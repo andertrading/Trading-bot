@@ -165,6 +165,30 @@ class QuoteTapeTests(unittest.TestCase):
         self.assertIn("ZADD", command[1])
         self.assertIn("ZREMRANGEBYRANK", command[1])
 
+    def test_upstash_store_reads_a_timestamp_window_from_the_dedicated_tape(self):
+        session = Mock()
+        stored = {
+            "mode": "FORWARD_READ_ONLY_QUOTE_TAPE",
+            "captured_at": NOW.isoformat(),
+            "account_data_accessed": False,
+            "orders_submitted": False,
+            "snapshot_id": "abc",
+        }
+        response = Mock()
+        response.json.return_value = {"result": [json.dumps(stored)]}
+        session.post.return_value = response
+        store = UpstashEtoroQuoteTapeStore(
+            "https://example.upstash.io", "secret", session=session
+        )
+        result = store.read_window(
+            datetime(2026, 12, 9, 19, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 9, 21, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(result, [stored])
+        command = json.loads(session.post.call_args.kwargs["data"])
+        self.assertEqual(command[0], "ZRANGEBYSCORE")
+        self.assertEqual(command[1], DEFAULT_TAPE_KEY)
+
     def test_upstash_store_refuses_non_quote_or_personal_account_data(self):
         store = UpstashEtoroQuoteTapeStore("https://example.upstash.io", "secret", session=Mock())
         with self.assertRaisesRegex(ValueError, "forward read-only"):
