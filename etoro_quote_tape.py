@@ -100,6 +100,33 @@ def load_enabled_instruments(
     return instruments
 
 
+def _validate_snapshot_payload(snapshot: Mapping[str, Any]) -> datetime:
+    if (
+        not isinstance(snapshot, Mapping)
+        or snapshot.get("mode") != "FORWARD_READ_ONLY_QUOTE_TAPE"
+        or snapshot.get("account_data_accessed") is not False
+        or snapshot.get("orders_submitted") is not False
+        or snapshot.get("historical_replay") is not False
+    ):
+        raise ValueError("quote snapshot violates the forward-only read-only safety boundary")
+    snapshot_id = snapshot.get("snapshot_id")
+    if not isinstance(snapshot_id, str) or len(snapshot_id) != 64:
+        raise ValueError("quote snapshot is missing its SHA-256 identity")
+    unsigned = dict(snapshot)
+    unsigned.pop("snapshot_id", None)
+    canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    expected_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if snapshot_id != expected_id:
+        raise ValueError("quote snapshot SHA-256 identity does not match its payload")
+    try:
+        captured_at = datetime.fromisoformat(
+            str(snapshot.get("captured_at")).replace("Z", "+00:00")
+        )
+    except ValueError as exc:
+        raise ValueError("quote snapshot capture timestamp is invalid") from exc
+    return _utc(captured_at)
+
+
 def _quote_response_for_item(
     item: Mapping[str, Any],
     response: EtoroResponse,
@@ -341,22 +368,17 @@ class UpstashEtoroQuoteTapeStore:
                 snapshot = json.loads(raw)
             except json.JSONDecodeError as exc:
                 raise RuntimeError("Upstash quote-tape record contains invalid JSON") from exc
-            if (
-                not isinstance(snapshot, dict)
-                or snapshot.get("mode") != "FORWARD_READ_ONLY_QUOTE_TAPE"
-                or snapshot.get("account_data_accessed") is not False
-                or snapshot.get("orders_submitted") is not False
-            ):
-                raise RuntimeError("Upstash quote-tape record failed its safety/schema check")
+            try:
+                captured_at = _validate_snapshot_payload(snapshot)
+            except ValueError as exc:
+                raise RuntimeError("Upstash quote-tape record failed its safety/integrity check") from exc
+            if captured_at < start or captured_at > end:
+                raise RuntimeError("Upstash quote-tape record is outside the requested time window")
             snapshots.append(snapshot)
         return snapshots
 
     def append(self, snapshot: Mapping[str, Any]) -> dict[str, Any]:
-        if not isinstance(snapshot, Mapping) or snapshot.get("mode") != "FORWARD_READ_ONLY_QUOTE_TAPE":
-            raise ValueError("only forward read-only quote snapshots may be stored")
-        if snapshot.get("account_data_accessed") is not False or snapshot.get("orders_submitted") is not False:
-            raise ValueError("quote snapshot violates the read-only safety boundary")
-        captured_at = _utc(datetime.fromisoformat(str(snapshot.get("captured_at")).replace("Z", "+00:00")))
+        captured_at = _validate_snapshot_payload(snapshot)
         encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         command = [
             "EVAL",
