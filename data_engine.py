@@ -2248,9 +2248,10 @@ def _patch_incoherent_daily_ohlc_from_alternate(
     """Repair only invalid LSE fields using the same-date, same-ISIN USD SIX bar.
 
     LSE and SIX have different trading sessions, so their daily Open/High/Low
-    values are not expected to match. We therefore corroborate instrument
-    identity with the trusted Close only, retain every trustworthy LSE field,
-    and copy only structurally invalid fields from the alternate listing.
+    values are not expected to match. We corroborate with the trusted Close
+    where possible, falling back to the trusted Open only when necessary,
+    retain every trustworthy LSE field, and copy only structurally invalid
+    fields from the alternate listing.
     High/Low are widened only when needed to keep the repaired OHLC envelope
     internally coherent. No dates or candles are synthesized.
     """
@@ -2297,6 +2298,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
     maximum_close_deviation = None
     maximum_anchor_deviation = 0.0
     repaired_fields = 0
+    corroboration_fields = set()
 
     for timestamp in invalid_index:
         if timestamp not in alternate_dataframe.index:
@@ -2379,6 +2381,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         maximum_anchor_deviation = max(
             maximum_anchor_deviation, anchor_deviation
         )
+        corroboration_fields.add(anchor_field)
 
         for column in sorted(invalid_columns):
             value = pd.to_numeric(
@@ -2426,6 +2429,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         ),
         "ohlc_repair_count": len(invalid_index),
         "ohlc_repair_fields_count": repaired_fields,
+        "ohlc_repair_corroboration_fields": sorted(corroboration_fields),
         "ohlc_repair_source_ticker": alternate_ticker,
         "ohlc_repair_max_close_deviation_pct": (
             round(maximum_close_deviation, 6)
