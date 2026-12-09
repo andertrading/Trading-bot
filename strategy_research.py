@@ -803,6 +803,28 @@ def _history_calendar_coverage(history_bounds, assets, timeframes):
 
 
 
+def _synchronized_validation_entry_candidates(
+    trades, timeframe, history_start, history_end
+):
+    """Select validation entries using entry time only, never realized exits."""
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return []
+    _, development_end, _, folds = bounds
+    validation_end = folds[-1][1]
+    selected = []
+    for trade in trades or []:
+        if str(trade.get("timeframe", "")).lower() != str(timeframe).lower():
+            continue
+        try:
+            entry_time = _utc_timestamp(trade["entry_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if development_end < entry_time < validation_end:
+            selected.append(dict(trade))
+    return selected
+
+
 def _synchronized_oos_trades(trades, timeframe, history_start, history_end):
     """Select validation-only trades, excluding the locked final 15% holdout."""
     bounds = _chronological_period_bounds(history_start, history_end)
@@ -1467,6 +1489,11 @@ def main():
             selected = _synchronized_oos_trades(
                 source_trades, timeframe, common_start, common_end
             )
+            # For entry-time diagnostics, select by entry timestamp only.
+            # Do not require a known exit inside validation.
+            entry_candidates = _synchronized_validation_entry_candidates(
+                source_trades, timeframe, common_start, common_end
+            )
             metrics = bt.calculate_metrics(selected)
             portfolio = bt.simulate_portfolio(
                 selected, capital_usd=bt.INITIAL_CAPITAL_USD
@@ -1486,7 +1513,7 @@ def main():
                     # entry-time opportunity diagnostic.
                     net_rr_trade_rows.extend(
                         _net_rr_trade_diagnostic_rows(
-                            selected,
+                            entry_candidates,
                             strategy_name,
                             timeframe,
                             broker_scenario,
