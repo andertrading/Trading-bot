@@ -424,6 +424,10 @@ def advance_signal(
             or latest_low is not None
         ):
             updated["last_market_data_timestamp"] = incoming_timestamp.isoformat()
+    elif monitoring_expired:
+        # Legacy callers without a candle timestamp cannot prove that the
+        # supplied price belongs to the monitoring window.
+        price_data_is_new = False
 
     # Use the completed candle's high/low so intrabar stop/target touches
     # are not missed merely because the candle later closed back inside.
