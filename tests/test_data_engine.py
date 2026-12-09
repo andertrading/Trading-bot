@@ -1284,6 +1284,7 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             **engine.ASSETS["TSLA"],
             "twelvedata_daily_adjustment_independently_verified": True,
         }
+        config.pop("twelvedata_daily_adjustment_verification", None)
         with patch.dict(engine.ASSETS, {"TSLA": config}):
             result = engine._attach_market_data_metadata(frame, "TSLA", "1d")
         self.assertFalse(result.attrs["price_adjustment_verified"])
