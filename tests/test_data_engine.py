@@ -724,6 +724,9 @@ class TestNextExpectedCompletedBars(unittest.TestCase):
 class TestDailyDataFreshness(unittest.TestCase):
 
     def setUp(self):
+        self._asset_config_patch = patch.dict(engine.ASSETS, {symbol: {**engine.ASSETS[symbol], "enabled": True} for symbol in ("CSPX", "CNDX")})
+        self._asset_config_patch.start()
+        self.addCleanup(self._asset_config_patch.stop)
         self.df = make_ohlcv(
             pd.to_datetime(
                 [
@@ -2840,6 +2843,11 @@ class TestDataTimestamp(unittest.TestCase):
 
 class TestAutomatedScanSchedulingHelpers(unittest.TestCase):
 
+    def setUp(self):
+        self._asset_config_patch = patch.dict(engine.ASSETS, {symbol: {**engine.ASSETS[symbol], "enabled": True} for symbol in ("CSPX", "CNDX")})
+        self._asset_config_patch.start()
+        self.addCleanup(self._asset_config_patch.stop)
+
     def test_market_sessions_use_configured_exchange_calendar_holidays(self):
         self.assertFalse(engine._is_trading_day(date(2026, 11, 26), "AAPL"))
         self.assertFalse(engine._is_trading_day(date(2026, 12, 25), "CSPX"))
@@ -3092,6 +3100,9 @@ class TestExtendedDailyYahooCleaning(unittest.TestCase):
 
 class TestExtendedDailyHistoryIsBacktestOnly(unittest.TestCase):
     def setUp(self):
+        self._asset_config_patch = patch.dict(engine.ASSETS, {symbol: {**engine.ASSETS[symbol], "enabled": True} for symbol in ("CSPX", "CNDX")})
+        self._asset_config_patch.start()
+        self.addCleanup(self._asset_config_patch.stop)
         engine._data_cache.clear()
 
     @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
