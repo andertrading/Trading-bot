@@ -550,6 +550,23 @@ class TestBotValidation(unittest.TestCase):
         )
         stock_split_check.assert_not_called()
 
+    def test_stock_cannot_bypass_split_audit_with_crypto_not_applicable_status(self):
+        candidate = {
+            **self.candidate,
+            "asset": "AAPL",
+            "data_valid": True,
+            "data_timestamp": datetime.now(timezone.utc).isoformat(),
+            "data_age_minutes": 1.0,
+            "data_provider": "twelvedata",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        }
+        result = Bot.apply_validation_gate(candidate, {"status": "UNKNOWN"})
+        self.assertIn(
+            "Ajuste diario por splits de Twelve Data solicitado, pero no verificado independientemente",
+            result["validation_reasons"],
+        )
+
     def test_twelvedata_daily_crypto_spot_requires_explicit_not_applicable_status(self):
         candidate = {
             **self.candidate,
