@@ -596,6 +596,89 @@ def _scenario_side_cost(asset, notional_usd, execution_costs):
     return commission + spread
 
 
+
+def estimate_candidate_net_rr(
+    asset,
+    entry,
+    stop,
+    target,
+    score,
+    execution_costs,
+    capital_usd=None,
+):
+    """Estimate entry-time reward/risk after modeled costs, without future data.
+
+    Quantity is sized from the configured score risk tier and reference
+    capital, capped by cash notional. Reward and loss cases each include
+    entry costs plus their own target/stop exit costs. This is diagnostic
+    only: it does not change candidate admission or represent verified fees.
+    """
+    asset = str(asset or "").upper()
+    if asset not in ASSETS:
+        raise ValueError("activo no admitido")
+    _validate_execution_costs(execution_costs)
+
+    values = (entry, stop, target, score)
+    if not all(_finite(value) for value in values):
+        raise ValueError("entrada, stop, objetivo o score inválido")
+    entry = float(entry)
+    stop = float(stop)
+    target = float(target)
+    if entry <= 0 or stop <= 0 or target <= entry or stop >= entry:
+        raise ValueError("niveles de entrada, stop u objetivo incoherentes")
+
+    capital = INITIAL_CAPITAL_USD if capital_usd is None else capital_usd
+    if not _finite(capital) or float(capital) <= 0:
+        raise ValueError("capital de referencia inválido")
+    capital = float(capital)
+
+    risk_pct = float(risk_pct_for_score(int(score)))
+    if not _finite(risk_pct) or risk_pct <= 0:
+        raise ValueError("nivel de riesgo no válido")
+    quantity = min(
+        capital * risk_pct / (entry - stop),
+        capital / entry,
+    )
+    if not _finite(quantity) or quantity <= 0:
+        raise ValueError("cantidad hipotética no válida")
+
+    entry_notional = entry * quantity
+    target_notional = target * quantity
+    stop_notional = stop * quantity
+    entry_cost = _scenario_side_cost(asset, entry_notional, execution_costs)
+    target_exit_cost = _scenario_side_cost(
+        asset, target_notional, execution_costs
+    )
+    stop_exit_cost = _scenario_side_cost(
+        asset, stop_notional, execution_costs
+    )
+
+    gross_reward = (target - entry) * quantity
+    gross_risk = (entry - stop) * quantity
+    total_target_cost = entry_cost + target_exit_cost
+    total_stop_cost = entry_cost + stop_exit_cost
+    net_reward = gross_reward - total_target_cost
+    net_risk = gross_risk + total_stop_cost
+    net_rr = net_reward / net_risk if net_risk > 0 else None
+
+    return {
+        "asset": asset,
+        "quantity": quantity,
+        "capital_reference_usd": capital,
+        "gross_reward_usd": gross_reward,
+        "gross_risk_usd": gross_risk,
+        "entry_cost_usd": entry_cost,
+        "target_exit_cost_usd": target_exit_cost,
+        "stop_exit_cost_usd": stop_exit_cost,
+        "net_reward_usd": net_reward,
+        "net_risk_usd": net_risk,
+        "gross_rr": gross_reward / gross_risk,
+        "net_rr": net_rr,
+        "net_reward_positive": net_reward > 0,
+        "costs_verified": False,
+        "diagnostic_only": True,
+    }
+
 def _validate_execution_costs(execution_costs):
     if not isinstance(execution_costs, dict):
         raise ValueError("execution_costs debe ser un objeto")
