@@ -2311,16 +2311,26 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         if isinstance(alternate_row, pd.DataFrame):
             logger.error("Fecha alternativa duplicada al reparar %s", asset)
             return None, None
-        if _invalid_ohlc_mask(alternate_dataframe.loc[[timestamp]]).iloc[0]:
-            logger.error("Vela alternativa defectuosa | %s | %s", asset, timestamp)
-            return None, None
-
         trusted_columns = _trusted_primary_ohlc_columns(primary_row)
-        if "Close" not in trusted_columns:
+        alternate_trusted_columns = _trusted_primary_ohlc_columns(alternate_row)
+        if "Close" not in trusted_columns or "Close" not in alternate_trusted_columns:
             logger.error(
-                "No hay cierre LSE fiable para corroborar la reparación | %s | %s",
+                "No hay cierres fiables en ambos listings para corroborar la reparación | %s | %s",
                 asset,
                 timestamp,
+            )
+            return None, None
+
+        invalid_columns = (
+            {"Open", "High", "Low", "Close"} - trusted_columns
+        )
+        if not invalid_columns.issubset(alternate_trusted_columns):
+            logger.error(
+                "Campos alternativos necesarios no fiables | %s | %s | primary_invalid=%s | alternate_trusted=%s",
+                asset,
+                timestamp,
+                ",".join(sorted(invalid_columns)),
+                ",".join(sorted(alternate_trusted_columns)),
             )
             return None, None
 
@@ -2339,9 +2349,6 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             maximum_close_deviation, close_deviation
         )
 
-        invalid_columns = (
-            {"Open", "High", "Low", "Close"} - trusted_columns
-        )
         for column in sorted(invalid_columns):
             value = pd.to_numeric(
                 pd.Series([alternate_row.get(column)]),
