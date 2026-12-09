@@ -2801,25 +2801,62 @@ def _download_yahoo(asset, config, interval):
                         repair_metadata = chart_metadata
 
                 # If the same-listing chart quote cannot safely repair every
-                # bad field, retain the existing same-ISIN SIX fallback.
+                # bad field, try the verified same-ISIN SIX listing.
                 if repair_metadata is None:
+                    primary_dataframe = df
                     alternate = _download_yahoo_alternate_daily(
                         asset,
                         start,
                         now,
                         configured_currency,
                     )
-                    if alternate is None:
-                        return None
-                    alternate_dataframe, alternate_ticker = alternate
-                    df, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
-                        df,
-                        alternate_dataframe,
+                    if alternate is not None:
+                        alternate_dataframe, alternate_ticker = alternate
+                        repaired, alternate_metadata = (
+                            _patch_incoherent_daily_ohlc_from_alternate(
+                                primary_dataframe,
+                                alternate_dataframe,
+                                asset,
+                                alternate_ticker,
+                            )
+                        )
+                        if repaired is not None:
+                            df = repaired
+                            repair_metadata = alternate_metadata
+
+                # The ETF's configured Twelve Data listing is a final
+                # corroborating source. Its instrument type, exchange, MIC,
+                # timezone and USD currency are validated by the normal
+                # Twelve Data adapter; adjust=splits matches Yahoo's policy.
+                # The repair still requires a same-date Close/Open anchor
+                # within the strict deviation limit. Never use it to replace
+                # a complete bar or to fabricate a missing session.
+                if repair_metadata is None:
+                    twelve_data_dataframe = _download_twelvedata(
                         asset,
-                        alternate_ticker,
+                        config,
+                        "1d",
                     )
-                    if df is None:
-                        return None
+                    if twelve_data_dataframe is not None:
+                        repaired, twelve_data_metadata = (
+                            _patch_incoherent_daily_ohlc_from_alternate(
+                                primary_dataframe,
+                                twelve_data_dataframe,
+                                asset,
+                                f"Twelve Data:{asset}",
+                                source_description="same-listing Twelve Data",
+                            )
+                        )
+                        if repaired is not None:
+                            df = repaired
+                            repair_metadata = twelve_data_metadata
+
+                if repair_metadata is None:
+                    logger.error(
+                        "No se pudo reparar el OHLC con Yahoo chart, SIX ni Twelve Data | %s",
+                        asset,
+                    )
+                    return None
             else:
                 _, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
                     df, None, asset, None
