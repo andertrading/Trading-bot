@@ -2252,11 +2252,11 @@ def _patch_incoherent_daily_ohlc_from_alternate(
 ):
     """Repair only invalid primary fields using a corroborated same-date quote.
 
-    LSE and SIX have different trading sessions, so their daily Open/High/Low
-    values are not expected to match. We corroborate with the trusted Close
-    where possible, falling back to the trusted Open only when necessary,
-    retain every trustworthy LSE field, and copy only structurally invalid
-    fields from the alternate listing.
+    The candidate may be the same-ticker Yahoo chart quote or the verified
+    same-ISIN SIX listing. The latter can have a different session range, so
+    only a common trusted Close or Open is used as the cross-source anchor.
+    Retain every trustworthy primary field and copy only structurally invalid
+    fields from a coherent same-date candidate.
     High/Low are widened only when needed to keep the repaired OHLC envelope
     internally coherent. No dates or candles are synthesized.
     """
@@ -2445,8 +2445,9 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             maximum_anchor_deviation, 6
         ),
         "ohlc_repair_comparison_policy": (
-            "trusted LSE Close preferred; trusted Open fallback; at least "
-            "one common anchor <= 1.0%; cross-venue High/Low are not compared"
+            "trusted primary Close preferred; trusted primary Open fallback; "
+            "at least one common anchor <= 1.0%; candidate High/Low are not "
+            "used as cross-source identity anchors"
         ),
     }
     logger.warning(
