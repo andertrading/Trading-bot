@@ -534,7 +534,7 @@ class TestBotValidation(unittest.TestCase):
         self.assertFalse(result["tradable"])
 
     def test_daily_crypto_scan_reaches_data_provider_without_stock_split_audit(self):
-        now = datetime.now(timezone.utc)
+        now = pd.Timestamp.now(tz="UTC")
         frame = pd.DataFrame(
             {
                 "Open": [100.0],
