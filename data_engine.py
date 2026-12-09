@@ -2274,7 +2274,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
     # whether the same-ISIN alternate could safely repair each one.
     maximum_repairs = max(
         MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM,
-        int(np.ceil(len(dataframe) * 0.10)),
+        int(np.ceil(len(dataframe) * MAX_ALTERNATE_OHLC_REPAIRS_FRACTION)),
     )
     if len(invalid_index) > maximum_repairs:
         logger.error(
