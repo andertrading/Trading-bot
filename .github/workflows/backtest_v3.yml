@@ -1,6 +1,11 @@
 name: Trading Bot 3.0 - Backtest
 
 on:
+  # One full-universe rerun after the validated ETF repair changes.
+  push:
+    branches:
+      - fix/net-aware-gap-risk-reporting-20261208
+
   # Manual para no agotar los límites diarios de los proveedores gratuitos.
   # Permite ejecutar un universo explícito cuando un proveedor bloquea
   # temporalmente uno o varios activos; vacío conserva el universo completo.
