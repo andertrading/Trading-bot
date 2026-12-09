@@ -90,3 +90,12 @@ can miss a price touch between captures. If an exit level is observed, the
 ASK-to-BID price change is shown before commission and without any claim of
 realized P&L. This report must never be treated as a backtest or profitability
 validation.
+
+
+## Manual report workflow
+
+\`.github/workflows/etoro_quote_tape_report.yml\` can generate both reports from
+stored data. It requires a boolean confirmation (default false), reads only the
+dedicated quote tape and signal-state key, and uploads JSON artifacts. It does
+not call eToro, send Telegram messages, or write to Upstash. The workflow is
+available only after it is present on the default branch.
