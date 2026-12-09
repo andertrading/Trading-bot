@@ -247,9 +247,11 @@ def _provider_for_asset(asset, interval):
     if (
         interval == "1d"
         and asset in CRYPTO_ASSETS
-        and os.getenv(
-            "BACKTEST_CRYPTO_YAHOO_FALLBACK", "false"
-        ).strip().lower() in {"1", "true", "yes", "on"}
+        and asset in {
+            item.strip().upper()
+            for item in os.getenv("BACKTEST_CRYPTO_YAHOO_ASSETS", "").split(",")
+            if item.strip()
+        }
     ):
         return "yahoo"
     if (
