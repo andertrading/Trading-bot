@@ -1366,6 +1366,7 @@ def main():
     synchronized_rows = []
     synchronized_cost_rows = []
     net_portfolio_rows = []
+    net_rr_trade_rows = []
     net_sizing_sweep_rows = []
     sizing_caps = (0.0025, 0.005, 0.0075)
     for timeframe in timeframes:
@@ -1413,14 +1414,60 @@ def main():
             )
             for broker_scenario, cost_model, fee_model_note in _net_portfolio_cost_scenarios():
                 for spread_bps in (0, 5, 10, 20):
+                    scenario_costs = {
+                        **cost_model,
+                        "spread_bps": spread_bps,
+                    }
                     net_portfolio = bt.simulate_portfolio(
                         selected,
                         capital_usd=bt.INITIAL_CAPITAL_USD,
-                        execution_costs={
-                            **cost_model,
-                            "spread_bps": spread_bps,
-                        },
+                        execution_costs=scenario_costs,
                     )
+                    # Entry-time diagnostic: uses only entry, stop, target,
+                    # score and the scenario's known cost assumptions. The
+                    # realized exit price/result is deliberately never passed.
+                    for trade_index, trade in enumerate(selected):
+                        try:
+                            net_rr = bt.estimate_candidate_net_rr(
+                                asset=trade["asset"],
+                                entry=trade["entry"],
+                                stop=trade["stop"],
+                                target=trade["target"],
+                                score=trade.get("score", 85),
+                                execution_costs=scenario_costs,
+                                capital_usd=bt.INITIAL_CAPITAL_USD,
+                            )
+                        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                            net_rr_trade_rows.append({
+                                "strategy": strategy_name,
+                                "timeframe": timeframe,
+                                "asset": trade.get("asset"),
+                                "entry_time": trade.get("entry_time"),
+                                "trade_index": trade_index,
+                                "broker_scenario": broker_scenario,
+                                "spread_bps_scenario": spread_bps,
+                                "diagnostic_status": "INVALID_ENTRY_INPUT",
+                                "diagnostic_error": str(exc),
+                                "costs_verified": False,
+                                "evaluation_period": "VALIDATION_ONLY",
+                            })
+                            continue
+                        net_rr_trade_rows.append({
+                            "strategy": strategy_name,
+                            "timeframe": timeframe,
+                            "asset": trade["asset"],
+                            "entry_time": trade.get("entry_time"),
+                            "trade_index": trade_index,
+                            "broker_scenario": broker_scenario,
+                            "spread_bps_scenario": spread_bps,
+                            "diagnostic_status": "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
+                            "evaluation_period": "VALIDATION_ONLY",
+                            "entry": trade["entry"],
+                            "stop": trade["stop"],
+                            "target": trade["target"],
+                            "score": trade.get("score", 85),
+                            **net_rr,
+                        })
                     net_portfolio_rows.append({
                         "strategy": strategy_name,
                         "timeframe": timeframe,
@@ -1706,6 +1753,10 @@ def main():
     )
     pd.DataFrame(net_portfolio_rows).to_csv(
         "strategy_research_net_aware_portfolio.csv",
+        index=False,
+    )
+    pd.DataFrame(net_rr_trade_rows).to_csv(
+        "strategy_research_net_rr_by_trade.csv",
         index=False,
     )
     pd.DataFrame(net_sizing_sweep_rows).to_csv(
