@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_api_usage:
-        description: "Confirm two Twelve Data daily requests may consume API credits"
+        description: "Confirm five Twelve Data daily requests may consume API credits"
         required: true
         type: boolean
         default: false
@@ -18,16 +18,16 @@ concurrency:
 
 jobs:
   no-api:
-    if: \${{ inputs.confirm_api_usage != true }}
+    if: ${{ inputs.confirm_api_usage != true }}
     runs-on: ubuntu-latest
     steps:
       - name: No API calls made
-        run: echo "Audit not run. Re-launch manually and confirm API usage to make two Twelve Data requests."
+        run: echo "Audit not run. Re-launch manually and confirm API usage to make five Twelve Data requests."
 
   audit:
-    if: \${{ inputs.confirm_api_usage == true }}
+    if: ${{ inputs.confirm_api_usage == true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,21 +35,21 @@ jobs:
       - name: Configure Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - name: Install dependency
         run: python -m pip install requests
 
       - name: Run split adjustment audit
         env:
-          TWELVE_DATA_API_KEY: \${{ secrets.TWELVE_DATA_API_KEY }}
-        run: python research/twelvedata_split_adjustment_audit.py
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+        run: python research/twelvedata_split_adjustment_audit.py --lookback-days 3650
 
       - name: Upload audit evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: twelvedata-split-adjustment-audit-\${{ github.run_id }}
+          name: twelvedata-split-adjustment-audit-${{ github.run_id }}
           path: twelvedata_split_adjustment_audit.json
           if-no-files-found: warn
           retention-days: 90
