@@ -1,11 +1,16 @@
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
+
+import requests
 
 from config import ASSETS
 from research.twelvedata_split_adjustment_audit import (
     AUDIT_ASSETS,
+    _diagnose_twelvedata_access,
     _max_ohlc_deviation_pct,
     _parse_twelvedata_payload,
+    _safe_json_request,
     _parse_yahoo_payload,
     _validate_split_boundaries,
     _validate_yahoo_split_event,
@@ -14,6 +19,79 @@ from research.twelvedata_split_adjustment_audit import (
 
 
 class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_error_reports_status_and_provider_message_without_request_url(self, get):
+        response = Mock()
+        response.status_code = 401
+        response.json.return_value = {
+            "code": 401,
+            "status": "error",
+            "message": "Invalid API key",
+        }
+        error = requests.HTTPError(response=response)
+        get.return_value.raise_for_status.side_effect = error
+        with self.assertRaisesRegex(RuntimeError, "status=401") as raised:
+            _safe_json_request(
+                "https://api.twelvedata.com/time_series",
+                {"apikey": "secret-token"},
+                "Twelve Data AAPL",
+            )
+        self.assertIn("Invalid API key", str(raised.exception))
+        self.assertNotIn("secret-token", str(raised.exception))
+        self.assertNotIn("apikey", str(raised.exception))
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_error_redacts_api_key_and_provider_urls(self, get):
+        response = Mock()
+        response.status_code = 403
+        response.json.return_value = {"code": 403, "message": "Denied for key secret-token; see https://provider.example/debug?token=secret-token"}
+        get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with self.assertRaises(RuntimeError) as raised:
+            _safe_json_request("https://api.twelvedata.com/time_series", {"apikey": "secret-token"}, "Twelve Data AAPL")
+        message = str(raised.exception)
+        self.assertNotIn("secret-token", message)
+        self.assertNotIn("https://", message)
+        self.assertIn("[redacted-url]", message)
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_200_provider_error_is_sanitised(self, get):
+        get.return_value.raise_for_status.return_value = None
+        get.return_value.json.return_value = {"status": "error", "code": "secret-token https://provider.example/code", "message": "Invalid key secret-token; docs https://provider.example/error"}
+        with self.assertRaises(RuntimeError) as raised:
+            _safe_json_request("https://api.twelvedata.com/time_series", {"apikey": "secret-token"}, "Twelve Data AAPL")
+        message = str(raised.exception)
+        self.assertNotIn("secret-token", message)
+        self.assertNotIn("https://", message)
+        self.assertIn("[redacted-url]", message)
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_error_without_json_body_still_reports_status(self, get):
+        response = Mock()
+        response.status_code = 429
+        response.json.side_effect = ValueError("not json")
+        get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with self.assertRaisesRegex(RuntimeError, "status=429"):
+            _safe_json_request("https://api.twelvedata.com/time_series", {}, "Twelve Data MSFT")
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_single_symbol_diagnostic_is_explicitly_not_validation(self, get):
+        get.return_value.raise_for_status.return_value = None
+        get.return_value.json.return_value = {
+            "meta": {"symbol": "AAPL", "exchange": "NASDAQ", "mic_code": "XNAS", "type": "Common Stock", "currency": "USD"},
+            "values": [
+                {"datetime": "2026-12-08", "open": "100", "high": "101", "low": "99", "close": "100.5"},
+                {"datetime": "2026-12-07", "open": "98", "high": "100", "low": "97", "close": "99"},
+            ],
+        }
+        result = _diagnose_twelvedata_access("AAPL", "secret-token", "2016-12-09", "2026-12-08")
+        self.assertEqual(result["status"], "DIAGNOSTIC_ONLY")
+        self.assertEqual(result["bars_returned"], 2)
+        self.assertEqual(result["first_bar_date"], "2026-12-07")
+        self.assertEqual(result["last_bar_date"], "2026-12-08")
+        self.assertIn("not split-adjustment", result["note"])
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_args.kwargs["params"]["apikey"], "secret-token")
 
     def test_parses_twelvedata_metadata_and_daily_ohlc(self):
         payload = {
