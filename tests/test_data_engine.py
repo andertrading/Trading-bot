@@ -3520,6 +3520,33 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertIsNone(repaired)
         self.assertIsNone(metadata)
 
+    def test_chart_daily_builder_normalizes_exchange_local_dates(self):
+        timestamps = [
+            int(pd.Timestamp("2026-03-02T14:30:00Z").timestamp()),
+            int(pd.Timestamp("2026-03-03T14:30:00Z").timestamp()),
+        ]
+        quote = {
+            "open": [100.0, 101.0],
+            "high": [102.0, 103.0],
+            "low": [99.0, 100.0],
+            "close": [101.0, 102.0],
+            "volume": [1000, 1100],
+        }
+
+        result = engine._yahoo_chart_daily_history(
+            timestamps, quote, "Europe/London"
+        )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.index,
+            pd.DatetimeIndex([
+                "2026-03-02T00:00:00Z",
+                "2026-03-03T00:00:00Z",
+            ]),
+        )
+        self.assertEqual(list(result.columns), engine.COLUMNS)
+
     @patch.object(engine, "_download_yahoo_daily_history")
     @patch.object(engine.requests, "get")
     def test_alternate_download_validates_six_metadata_then_uses_daily_history(
@@ -3615,9 +3642,13 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertFalse(engine._invalid_ohlc_mask(result).any())
         self.assertEqual(result.loc[self.bad_date, "Low"], 99.0)
         self.assertEqual(result.attrs["ohlc_repair_count"], 1)
-        self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSSPX.SW")
+        self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSPX.L")
+        self.assertIn(
+            "same-ticker Yahoo chart endpoint",
+            result.attrs["price_source_detail"],
+        )
         self.assertEqual(download_history.call_count, 1)
-        download_alternate.assert_called_once()
+        download_alternate.assert_not_called()
 
 class TestYahooExtendedRepairScope(unittest.TestCase):
     @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
