@@ -695,6 +695,29 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertAlmostEqual(result["summary"]["ending_equity_usd"], 404.0)
 
 
+    def test_exit_cost_reserve_uses_planned_target_not_future_exit(self):
+        execution_costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 100.0,
+        }
+        trade = self.make_trade(
+            asset="BTC", entry=100.0, stop=90.0,
+            result_R=2.0, exit_price=120.0,
+        )
+        trade["target"] = 120.0
+        result = simulate_portfolio(
+            [trade], capital_usd=1000.0, execution_costs=execution_costs,
+        )
+        row = result["trades"][0]
+        expected_exit_reserve = (
+            row["quantity"] * 120.0 * (0.01 + 0.01 / 2.0)
+        )
+        self.assertAlmostEqual(
+            row["exit_cost_usd"], expected_exit_reserve, places=8,
+        )
+
     def test_future_exit_price_never_changes_entry_allocation(self):
         """Entry sizing is invariant to outcomes only known at exit."""
         execution_costs = {
