@@ -935,9 +935,12 @@ def _simulate_portfolio_net(
             position = open_positions.pop(int(item["source_index"]), None)
             if position is None:
                 continue
+            # Use serialized execution prices as the accounting source of
+            # truth. result_R is rounded by backtest_v3 for reporting and can
+            # differ slightly from the exact realized USD P&L.
             gross_pnl = (
-                position["allocated_risk_usd"] * float(position["result_R"])
-            )
+                float(position["exit_price"]) - float(position["entry"])
+            ) * float(position["quantity"])
             actual_exit_notional = (
                 float(position["exit_price"]) * float(position["quantity"])
             )
