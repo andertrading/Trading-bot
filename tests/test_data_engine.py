@@ -3428,7 +3428,7 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
 
     def test_uses_open_anchor_when_close_deviation_exceeds_limit(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
-        self.alternate.loc[self.bad_date, "Close"] = 102.0
+        self.alternate.loc[self.bad_date, "Close"] = 102.5
 
         repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
             self.primary, self.alternate, "CSPX", "CSSPX.SW"
@@ -3453,8 +3453,8 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
 
     def test_rejects_repair_when_no_common_close_or_open_anchor_matches(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
-        self.alternate.loc[self.bad_date, "Open"] = 102.0
-        self.alternate.loc[self.bad_date, "Close"] = 102.0
+        self.alternate.loc[self.bad_date, "Open"] = 103.0
+        self.alternate.loc[self.bad_date, "Close"] = 103.0
 
         repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
             self.primary, self.alternate, "CSPX", "CSSPX.SW"
