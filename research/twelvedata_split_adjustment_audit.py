@@ -88,7 +88,7 @@ def _safe_provider_detail(value, api_key=None):
     if api_key:
         detail = detail.replace(str(api_key), "[redacted]")
     detail = re.sub(r"https?://[^\s\"'<>]+", "[redacted-url]", detail, flags=re.IGNORECASE)
-    detail = re.sub(r"(?i)\b(?:api[_-]?key|token|access[_-]?token)\s*[:=]\s*([^\s,;]+)", r"\1=[redacted]", detail)
+    detail = re.sub(r"(?i)\b(?:api[_-]?key|token|access[_-]?token)\s*[:=]\s*[^\s,;]+", "[credential]=[redacted]", detail)
     return re.sub(r"[\r\n\t]+", " ", detail)[:160]
 
 def _safe_json_request(url, params, label):
@@ -109,7 +109,7 @@ def _safe_json_request(url, params, label):
         if response is not None:
             try:
                 error_payload = response.json()
-            except ValueError:
+            except Exception:
                 error_payload = {}
             if isinstance(error_payload, dict):
                 provider_code = error_payload.get("code")
@@ -135,7 +135,8 @@ def _safe_json_request(url, params, label):
         provider_code = payload.get("code")
         api_key = params.get("apikey") if isinstance(params, dict) else None
         provider_message = _safe_provider_detail(payload.get("message", "provider returned an error"), api_key)
-        code_detail = f" code={provider_code}" if provider_code is not None else ""
+        safe_code = _safe_provider_detail(provider_code, api_key) if provider_code is not None else ""
+        code_detail = f" code={safe_code}" if safe_code else ""
         raise RuntimeError(f"{label} API error{code_detail}: {provider_message}")
     return payload
 
