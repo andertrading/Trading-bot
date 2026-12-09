@@ -24,11 +24,11 @@ class QuoteTapeReportTests(unittest.TestCase):
     def test_spread_distribution_uses_only_fresh_realtime_quotes(self):
         snapshots = [
             make_snapshot("2026-12-09T10:00:00+00:00", {
-                "AAPL": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "200", "quote_age_seconds": 1, "bid": "99", "ask": "101"},
+                "AAPL": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "200", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_age_seconds": 1, "bid": "99", "ask": "101"},
                 "BTC": {"status": "LAST_SESSION_NOT_EXECUTABLE", "actionable_quote": False, "spread_bps": None},
             }),
             make_snapshot("2026-12-09T10:15:00+00:00", {
-                "AAPL": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "100", "quote_age_seconds": 1, "bid": "99.5", "ask": "100.5"},
+                "AAPL": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "100", "quote_timestamp": "2026-12-09T10:14:59+00:00", "quote_age_seconds": 1, "bid": "99.5", "ask": "100.5"},
                 "BTC": {"status": "MISSING_QUOTE", "actionable_quote": False, "spread_bps": None},
             }),
         ]
@@ -45,7 +45,7 @@ class QuoteTapeReportTests(unittest.TestCase):
 
     def test_duplicate_snapshot_ids_are_counted_once(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
-            "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "10", "quote_age_seconds": 1, "bid": "99.95", "ask": "100.05"},
+            "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "10", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_age_seconds": 1, "bid": "99.95", "ask": "100.05"},
         })
         report = summarize_quote_snapshots([snapshot, snapshot], min_samples=2)
         self.assertEqual(report["snapshot_count"], 1)
@@ -57,6 +57,21 @@ class QuoteTapeReportTests(unittest.TestCase):
         })
         snapshot["assets"]["BTC"]["spread_bps"] = "500"
         with self.assertRaisesRegex(ValueError, "SHA-256"):
+            summarize_quote_snapshots([snapshot])
+
+    def test_quote_age_must_reconcile_to_capture_and_quote_timestamps(self):
+        snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
+            "AAPL": {
+                "status": "FRESH_REALTIME",
+                "actionable_quote": True,
+                "spread_bps": "10",
+                "quote_age_seconds": 1,
+                "quote_timestamp": "2026-12-09T09:59:30+00:00",
+                "bid": "99.95",
+                "ask": "100.05",
+            },
+        })
+        with self.assertRaisesRegex(ValueError, "does not reconcile"):
             summarize_quote_snapshots([snapshot])
 
     def test_invalid_or_negative_spreads_are_rejected(self):
