@@ -720,6 +720,10 @@ def _load_snapshot(asset, ticker, interval):
         "volume_invalid_count_before_normalization": metadata.get(
             "volume_invalid_count_before_normalization"
         ),
+        # Counts above describe the complete persisted source. Research may
+        # truncate the frame to protect the locked holdout, so retain the
+        # original row count separately from the current frame length.
+        "volume_source_row_count": metadata.get("row_count"),
     })
 
     SNAPSHOT_MANIFEST.append(metadata)
