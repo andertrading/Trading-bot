@@ -511,3 +511,22 @@ Se corrigió el gate:
   activos los demás bloqueos de costes, cartera y validación de estrategia.
 
 Pruebas de regresión añadidas para ambos lados del gate.
+
+
+### Corrección del gate previo a la descarga diaria cripto (2026-12-09)
+
+La revisión adicional de \`Bot.analyze_asset()\` encontró el mismo supuesto en el
+gate anterior a la descarga: también omitía el histórico diario de todos los
+activos Twelve Data sin evidencia de splits. Se añadió la misma distinción por
+tipo configurado:
+- Cripto spot llega al proveedor diario y conserva el estado explícito
+  \`NOT_APPLICABLE_CRYPTO_SPOT\`.
+- Acciones siguen sin solicitar el histórico diario hasta que la auditoría
+  independiente de splits pase.
+- La validación posterior mantiene el control cripto y los demás bloqueos de
+  costes/cartera/estrategia.
+
+Estado esperado tras esta corrección: los cinco activos cripto pueden analizarse
+en diario; las cinco acciones activas continúan bloqueadas antes de descargar
+hasta ejecutar y aprobar la auditoría de diez años. No se habilitan alertas ni
+se declara rentabilidad.
