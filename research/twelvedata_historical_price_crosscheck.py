@@ -108,6 +108,9 @@ def relative_volume_threshold_summary(td_bars, yahoo_bars, common_days):
     yahoo_only_bonus_days = 0
     max_difference = 0.0
     valid_sessions = 0
+    td_only_dates = []
+    yahoo_only_dates = []
+    flip_dates = []
     for index in range(19, len(common_days)):
         window = common_days[index - 19:index + 1]
         td_volumes = [td_bars[day]["Volume"] for day in window]
@@ -125,6 +128,12 @@ def relative_volume_threshold_summary(td_bars, yahoo_bars, common_days):
         yahoo_bonus_days += yahoo_bonus
         td_only_bonus_days += td_bonus and not yahoo_bonus
         yahoo_only_bonus_days += yahoo_bonus and not td_bonus
+        if td_bonus and not yahoo_bonus:
+            td_only_dates.append(common_days[index])
+        elif yahoo_bonus and not td_bonus:
+            yahoo_only_dates.append(common_days[index])
+        if td_bonus != yahoo_bonus:
+            flip_dates.append(common_days[index])
         max_difference = max(max_difference, abs(td_relative - yahoo_relative))
     return {
         "rule": "current_volume / 20-session SMA including current >= 1.2",
@@ -134,6 +143,9 @@ def relative_volume_threshold_summary(td_bars, yahoo_bars, common_days):
         "threshold_flips": td_only_bonus_days + yahoo_only_bonus_days,
         "twelvedata_only_bonus_days": td_only_bonus_days,
         "yahoo_only_bonus_days": yahoo_only_bonus_days,
+        "threshold_flip_dates": flip_dates,
+        "twelvedata_only_bonus_dates": td_only_dates,
+        "yahoo_only_bonus_dates": yahoo_only_dates,
         "max_relative_volume_absolute_difference": round(max_difference, 8),
         "volume_verification": "NOT_ESTABLISHED",
     }
