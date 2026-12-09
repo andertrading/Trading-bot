@@ -1335,6 +1335,17 @@ class TestTwelveDataInstrumentMetadata(unittest.TestCase):
             )
         )
 
+    def test_accepts_nasdaq_global_select_stock_segment(self):
+        meta = {"exchange": "NASDAQ", "mic_code": "XNGS",
+                "type": "Common Stock", "exchange_timezone": "America/New_York"}
+        self.assertTrue(engine._validate_twelvedata_instrument_metadata(
+            "AAPL", engine.ASSETS["AAPL"], meta))
+        for wrong in ("XNDQ", "XNYS"):
+            self.assertFalse(engine._validate_twelvedata_instrument_metadata(
+                "AAPL", engine.ASSETS["AAPL"], {**meta, "mic_code": wrong}))
+        self.assertFalse(engine._validate_twelvedata_instrument_metadata(
+            "AAPL", engine.ASSETS["AAPL"], {**meta, "exchange": "NYSE"}))
+
     def test_rejects_missing_security_mic_code(self):
         meta = {
             "exchange": "NASDAQ",
