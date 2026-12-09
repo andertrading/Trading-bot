@@ -91,11 +91,40 @@ def _safe_json_request(url, params, label):
         )
         response.raise_for_status()
         payload = response.json()
+    except requests.HTTPError as exc:
+        # Keep diagnostics useful without ever exposing the request URL/API key.
+        response = exc.response
+        status_code = response.status_code if response is not None else None
+        provider_detail = ""
+        if response is not None:
+            try:
+                error_payload = response.json()
+            except ValueError:
+                error_payload = {}
+            if isinstance(error_payload, dict):
+                provider_code = error_payload.get("code")
+                provider_message = error_payload.get("message")
+                provider_status = error_payload.get("status")
+                details = [
+                    str(value).strip()
+                    for value in (provider_code, provider_status, provider_message)
+                    if value is not None and str(value).strip()
+                ]
+                provider_detail = "; ".join(details)[:240]
+        suffix = f"; provider: {provider_detail}" if provider_detail else ""
+        raise RuntimeError(
+            f"{label} HTTP request failed (status={status_code}){suffix}"
+        ) from None
     except Exception as exc:
         # Never expose request URLs: the Twelve Data URL contains the API key.
         raise RuntimeError(f"{label} request failed ({type(exc).__name__})") from None
     if not isinstance(payload, dict):
         raise RuntimeError(f"{label} returned an invalid JSON object")
+    if str(payload.get("status", "")).casefold() == "error":
+        provider_code = payload.get("code")
+        provider_message = str(payload.get("message", "provider returned an error"))[:240]
+        code_detail = f" code={provider_code}" if provider_code is not None else ""
+        raise RuntimeError(f"{label} API error{code_detail}: {provider_message}")
     return payload
 
 
