@@ -46,7 +46,7 @@ ASSETS = {
         "type": "ETF",
         "market_calendar": "XLON",
         "currency": "USD",
-        "enabled": True,
+        "enabled": False,
         "twelvedata_exchange": "London Stock Exchange",
         "twelvedata_mic_code": "XLON",
     },
@@ -57,7 +57,7 @@ ASSETS = {
         "type": "ETF",
         "market_calendar": "XLON",
         "currency": "USD",
-        "enabled": True,
+        "enabled": False,
         "twelvedata_exchange": "London Stock Exchange",
         "twelvedata_mic_code": "XLON",
     },
@@ -153,6 +153,9 @@ ASSETS = {
     },
 }
 
+# CSPX y CNDX se mantienen en el registro económico como referencia,
+# pero quedan fuera del universo activo: el histórico diario no supera
+# la validación de continuidad y la reparación fiable exige fuentes no disponibles.
 # Activos deshabilitados por restricciones de CFD.
 DISABLED_ASSETS = {
     "EURUSD": "EURUSD=X",
