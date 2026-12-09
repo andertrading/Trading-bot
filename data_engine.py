@@ -2065,7 +2065,8 @@ YAHOO_EXTENDED_DAILY_REPAIR_TICKERS = {
 }
 MAX_ALTERNATE_OHLC_REPAIRS_FRACTION = 0.10
 MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM = 10
-MAX_ALTERNATE_CLOSE_DEVIATION_PCT = 0.5
+MAX_ALTERNATE_ANCHOR_DEVIATION_PCT = 1.0
+MAX_ALTERNATE_ANCHOR_DEVIATION_PCT = MAX_ALTERNATE_ANCHOR_DEVIATION_PCT
 
 
 def _invalid_ohlc_mask(dataframe):
@@ -2347,7 +2348,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
                 if maximum_close_deviation is None
                 else max(maximum_close_deviation, close_deviation)
             )
-            if close_deviation <= MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+            if close_deviation <= MAX_ALTERNATE_ANCHOR_DEVIATION_PCT:
                 anchor_field = "Close"
                 anchor_deviation = close_deviation
 
@@ -2361,7 +2362,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             open_deviation = abs(
                 primary_open / alternate_open - 1.0
             ) * 100.0
-            if open_deviation <= MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+            if open_deviation <= MAX_ALTERNATE_ANCHOR_DEVIATION_PCT:
                 anchor_field = "Open"
                 anchor_deviation = open_deviation
 
@@ -2441,7 +2442,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         ),
         "ohlc_repair_comparison_policy": (
             "trusted LSE Close preferred; trusted Open fallback; at least "
-            "one common anchor <= 0.5%; cross-venue High/Low are not compared"
+            "one common anchor <= 1.0%; cross-venue High/Low are not compared"
         ),
     }
     logger.warning(
