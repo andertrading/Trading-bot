@@ -24,13 +24,40 @@ def _decimal(value: object, field: str) -> Decimal:
     return number
 
 
-def _validated_fresh_spread(record: dict, symbol: str) -> Decimal:
+def _validated_fresh_spread(
+    record: dict,
+    symbol: str,
+    captured_at: datetime,
+) -> Decimal:
     try:
         age = Decimal(str(record.get("quote_age_seconds")))
     except (InvalidOperation, TypeError, ValueError):
         raise ValueError(f"{symbol}.quote_age_seconds is invalid") from None
     if not age.is_finite() or age < Decimal("-5") or age > Decimal("30"):
         raise ValueError(f"{symbol}.quote_age_seconds is outside the accepted freshness window")
+    timestamp = record.get("quote_timestamp")
+    if not isinstance(timestamp, str) or not timestamp.strip():
+        raise ValueError(f"{symbol}.quote_timestamp is missing")
+    try:
+        parsed_timestamp = datetime.fromisoformat(
+            timestamp.strip().replace("Z", "+00:00")
+        )
+    except ValueError:
+        raise ValueError(f"{symbol}.quote_timestamp is invalid") from None
+    if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
+        raise ValueError(f"{symbol}.quote_timestamp must include a timezone")
+    capture_age = Decimal(str(
+        (captured_at - parsed_timestamp.astimezone(timezone.utc)).total_seconds()
+    ))
+    if (
+        not capture_age.is_finite()
+        or capture_age < Decimal("-5")
+        or capture_age > Decimal("30")
+        or abs(capture_age - age) > Decimal("0.01")
+    ):
+        raise ValueError(
+            f"{symbol}.quote_age_seconds does not reconcile to captured_at and quote_timestamp"
+        )
     bid = _decimal(record.get("bid"), f"{symbol}.bid")
     ask = _decimal(record.get("ask"), f"{symbol}.ask")
     if bid <= 0 or ask <= 0 or ask < bid:
@@ -93,7 +120,7 @@ def summarize_quote_snapshots(
             })
             item["capture_count"] += 1
             if record.get("status") == "FRESH_REALTIME" and record.get("actionable_quote") is True:
-                spread = _validated_fresh_spread(record, symbol)
+                spread = _validated_fresh_spread(record, symbol, captured_at)
                 item["fresh_spreads_bps"].append(spread)
             elif record.get("status") == "LAST_SESSION_NOT_EXECUTABLE":
                 item["last_session_count"] += 1
