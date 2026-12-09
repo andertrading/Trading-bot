@@ -87,7 +87,10 @@ def _safe_provider_detail(value, api_key=None):
     detail = str(value).strip()
     if api_key:
         detail = detail.replace(str(api_key), "[redacted]")
-    detail = re.sub(r"https?://[^\\s\"'<>]+", "[redacted-url]", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"https?://[^\s\"'<>]+", "[redacted-url]", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"(?i)\b(?:api[_-]?key|token|access[_-]?token)\s*[:=]\s*([^\s,;]+)", r"\1=[redacted]", detail)
+    return re.sub(r"[\r\n\t]+", " ", detail)[:160]
+
     detail = re.sub(r"(?i)\\b(?:api[_-]?key|token|access[_-]?token)\\s*[:=]\\s*([^\\s,;]+)", r"\\1=[redacted]", detail)
     return re.sub(r"[\\r\\n\\t]+", " ", detail)[:160]
 
