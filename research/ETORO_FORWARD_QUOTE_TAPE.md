@@ -70,3 +70,23 @@ that defaults to false.
 A successful collector run proves only that a quote snapshot was captured and
 stored. It does not validate any strategy, authorize position sizing, enable
 Telegram alerts, or establish net profitability.
+
+
+## Signal-to-quote alignment
+
+\`etoro_quote_tape_signal_alignment.py\` is a read-only analysis utility. It loads
+the stored signal records and quote snapshots, then:
+- ignores quotes timestamped before signal creation;
+- only considers an entry ASK at/below the long entry reference and reuses the
+  signal's existing remaining-risk / minimum-RR entry gate;
+- monitors subsequent BID observations for stop or target level touches;
+- respects the signal's persistent \`entry_window_closed_at\` timestamp, so a
+  later monitoring event cannot reopen an invalidated/expired entry window;
+- distinguishes no observed entry touch, no quote coverage, invalidation before
+  the next quote, and missing post-entry quote coverage.
+
+The output labels touches as observations, not broker fills. A 15-minute sample
+can miss a price touch between captures. If an exit level is observed, the
+ASK-to-BID price change is shown before commission and without any claim of
+realized P&L. This report must never be treated as a backtest or profitability
+validation.
