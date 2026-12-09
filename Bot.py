@@ -1558,9 +1558,15 @@ def analyze_asset(asset, timeframe, include_paper_bars=False):
     )
 
     try:
+        asset_config = ASSETS.get(str(asset).upper(), {})
+        is_crypto_spot = (
+            isinstance(asset_config, dict)
+            and str(asset_config.get("type", "")).upper() == "CRYPTO"
+        )
         if (
             timeframe == "1d"
             and PROVIDER_MAP.get(asset) == "twelvedata"
+            and not is_crypto_spot
             and not is_twelvedata_daily_adjustment_verified(asset)
         ):
             return no_trade(
