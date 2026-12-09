@@ -490,3 +490,24 @@ Fuentes corporativas utilizadas:
 - TTWO: https://www.sec.gov/Archives/edgar/data/946581/000112528206000471/b411065-10k.htm
 
 El cambio no equivale a una auditoría ejecutada: aún requiere que se ejecute el workflow y que se revisen los cinco resultados antes de registrar evidencia en la configuración.
+
+
+### Corrección del gate diario para cripto spot (2026-12-09)
+
+La revisión estática encontró que \`data_engine.py\` marcaba correctamente las
+series cripto diarias con \`NOT_APPLICABLE_CRYPTO_SPOT\`, pero
+\`Bot.apply_validation_gate()\` aplicaba después el gate de splits de acciones a
+cualquier serie Twelve Data diaria. Eso bloqueaba también BTC, ETH, SOL, XLM y
+XRP por un requisito que no les corresponde.
+
+Se corrigió el gate:
+- Los activos cuyo tipo configurado es \`CRYPTO\` solo pasan este control si
+  \`price_adjustment_verified=True\` y el estado exacto es
+  \`NOT_APPLICABLE_CRYPTO_SPOT\`.
+- Las acciones siguen exigiendo \`INDEPENDENTLY_VERIFIED\` y evidencia de
+  configuración; no pueden eludir el control usando el estado cripto.
+- No se cambia ningún límite de riesgo, tamaño, estrategia, coste ni permiso de
+  alertas. Superar este control no implica que la señal sea tradable: siguen
+  activos los demás bloqueos de costes, cartera y validación de estrategia.
+
+Pruebas de regresión añadidas para ambos lados del gate.
