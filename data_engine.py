@@ -1604,8 +1604,79 @@ def _twelvedata_request(params):
         )
 
 
+def _normalise_twelvedata_repair_quotes(dataframe, asset):
+    """Keep only valid, dated bars for corroboration; continuity is not required.
+
+    This path is restricted to repairing already-existing Yahoo sessions.
+    Instrument identity and currency are validated by the Twelve Data adapter
+    before this helper is called. It never creates or fills missing dates.
+    """
+    if dataframe is None or not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
+        return None
+
+    frame = dataframe.copy()
+    frame.columns = [str(column).strip().title() for column in frame.columns]
+    if any(column not in frame.columns for column in ("Open", "High", "Low", "Close")):
+        logger.error("Twelve Data repair quotes missing OHLC columns | %s", asset)
+        return None
+
+    try:
+        index = pd.to_datetime(frame.index, utc=True, errors="coerce")
+    except Exception:
+        logger.exception("Invalid Twelve Data repair timestamps | %s", asset)
+        return None
+    if index.isna().any():
+        logger.error("Invalid Twelve Data repair timestamps | %s", asset)
+        return None
+    frame.index = pd.DatetimeIndex(index).normalize()
+    frame.index.name = "Datetime"
+
+    if "Volume" not in frame.columns:
+        frame["Volume"] = 0.0
+    for column in ("Open", "High", "Low", "Close", "Volume"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+
+    required = frame[["Open", "High", "Low", "Close"]]
+    values = required.to_numpy(dtype=float)
+    finite_positive = np.isfinite(values).all(axis=1) & (values > 0).all(axis=1)
+    coherent = (
+        (required["High"] >= required["Low"])
+        & (required["High"] >= required["Open"])
+        & (required["High"] >= required["Close"])
+        & (required["Low"] <= required["Open"])
+        & (required["Low"] <= required["Close"])
+    ).to_numpy()
+    valid = finite_positive & coherent
+    rejected = int((~valid).sum())
+    if rejected:
+        logger.warning(
+            "Twelve Data repair quotes: invalid bars excluded | %s | excluded=%s",
+            asset,
+            rejected,
+        )
+    frame = frame.loc[valid, COLUMNS].copy()
+    if frame.empty:
+        logger.error("No valid Twelve Data repair quotes | %s", asset)
+        return None
+
+    if frame.index.has_duplicates:
+        duplicated = frame.index.duplicated(keep=False)
+        for timestamp, group in frame.loc[duplicated].groupby(level=0):
+            if len(group.drop_duplicates()) > 1:
+                logger.error(
+                    "Conflicting duplicate Twelve Data repair date | %s | %s",
+                    asset,
+                    timestamp,
+                )
+                return None
+        frame = frame.loc[~frame.index.duplicated(keep="last")]
+    frame["Volume"] = frame["Volume"].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    frame.loc[frame["Volume"] < 0, "Volume"] = 0.0
+    return frame.sort_index()
+
+
 def _download_twelvedata(
-    asset, config, interval, start_date=None, end_date=None
+    asset, config, interval, start_date=None, end_date=None, repair_only=False
 ):
     api_key = os.getenv("TWELVE_DATA_API_KEY")
 
@@ -1812,6 +1883,24 @@ def _download_twelvedata(
         )
 
         df = df.set_index("datetime")
+
+        if repair_only:
+            # Sparse corroboration is sufficient here: the repair routine
+            # consumes only exact matching dates and never creates sessions.
+            # Identity, exchange, MIC, timezone and currency remain validated.
+            df = _normalise_twelvedata_repair_quotes(df, asset)
+            if df is None:
+                return None
+            df = _remove_incomplete_candle(df, interval, asset)
+            if df is None or df.empty:
+                logger.warning("No completed Twelve Data repair quotes | %s", asset)
+                return None
+            logger.info(
+                "Twelve Data repair-only quotes OK | %s | %s valid bars",
+                asset,
+                len(df),
+            )
+            return df
 
         df = _normalise_dataframe(df)
 
@@ -2836,6 +2925,7 @@ def _download_yahoo(asset, config, interval):
                         asset,
                         config,
                         "1d",
+                        repair_only=True,
                     )
                     if twelve_data_dataframe is not None:
                         repaired, twelve_data_metadata = (
