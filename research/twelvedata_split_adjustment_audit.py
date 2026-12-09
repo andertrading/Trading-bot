@@ -11,6 +11,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -81,6 +82,15 @@ AUDIT_ASSETS = {
 }
 
 
+def _safe_provider_detail(value, api_key=None):
+    """Sanitise provider-controlled text before placing it in a public CI artifact."""
+    detail = str(value).strip()
+    if api_key:
+        detail = detail.replace(str(api_key), "[redacted]")
+    detail = re.sub(r"https?://[^\\s\"'<>]+", "[redacted-url]", detail, flags=re.IGNORECASE)
+    detail = re.sub(r"(?i)\\b(?:api[_-]?key|token|access[_-]?token)\\s*[:=]\\s*([^\\s,;]+)", r"\\1=[redacted]", detail)
+    return re.sub(r"[\\r\\n\\t]+", " ", detail)[:160]
+
 def _safe_json_request(url, params, label):
     try:
         response = requests.get(
@@ -105,8 +115,9 @@ def _safe_json_request(url, params, label):
                 provider_code = error_payload.get("code")
                 provider_message = error_payload.get("message")
                 provider_status = error_payload.get("status")
+                api_key = params.get("apikey") if isinstance(params, dict) else None
                 details = [
-                    str(value).strip()
+                    _safe_provider_detail(value, api_key)
                     for value in (provider_code, provider_status, provider_message)
                     if value is not None and str(value).strip()
                 ]
@@ -122,7 +133,8 @@ def _safe_json_request(url, params, label):
         raise RuntimeError(f"{label} returned an invalid JSON object")
     if str(payload.get("status", "")).casefold() == "error":
         provider_code = payload.get("code")
-        provider_message = str(payload.get("message", "provider returned an error"))[:240]
+        api_key = params.get("apikey") if isinstance(params, dict) else None
+        provider_message = _safe_provider_detail(payload.get("message", "provider returned an error"), api_key)
         code_detail = f" code={provider_code}" if provider_code is not None else ""
         raise RuntimeError(f"{label} API error{code_detail}: {provider_message}")
     return payload
