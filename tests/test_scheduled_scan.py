@@ -1057,7 +1057,7 @@ class ScheduledScanTests(unittest.TestCase):
             "last_price": 99.5,
             "last_high": 100.0,
             "last_low": 98.8,
-            "data_timestamp": (self.now - timedelta(minutes=15)).isoformat(),
+            "data_timestamp": current_bar_timestamp.isoformat(),
         }
         scan = {
             "timeframes": ["15m"],
@@ -1428,6 +1428,10 @@ class ScheduledScanTests(unittest.TestCase):
     @patch.object(scheduled_scan.Bot, "send_telegram_message", return_value=False)
     def test_new_lifecycle_event_does_not_overtake_an_older_failed_event(self, send):
         store = MemoryStore("url", "token")
+        signal_bar_timestamp = (
+            self.now - timedelta(days=1)
+        ).replace(hour=0, minute=0, second=0, microsecond=0)
+        current_bar_timestamp = signal_bar_timestamp + timedelta(days=1)
         old = {
             "schema_version": 1,
             "signal_id": "ordered-signal",
@@ -1435,7 +1439,7 @@ class ScheduledScanTests(unittest.TestCase):
             "timeframe": "1d",
             "status": "PENDING",
             "monitor_status": "ACTIVE",
-            "generated_at": (self.now - timedelta(minutes=30)).isoformat(),
+            "generated_at": signal_bar_timestamp.isoformat(),
             "expires_at": (self.now + timedelta(minutes=30)).isoformat(),
             "monitoring_expires_at": (self.now + timedelta(hours=4)).isoformat(),
             "direction": "LONG",
@@ -1445,7 +1449,7 @@ class ScheduledScanTests(unittest.TestCase):
             "alert_sent": True,
             "pending_notification_event": "SIGNAL_INVALIDATED",
             "pending_notification_events": ["SIGNAL_INVALIDATED"],
-            "data_timestamp": (self.now - timedelta(minutes=30)).isoformat(),
+            "data_timestamp": signal_bar_timestamp.isoformat(),
         }
         store.upsert(old)
         current = {
