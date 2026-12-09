@@ -41,6 +41,29 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
         self.assertNotIn("apikey", str(raised.exception))
 
     @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_error_redacts_api_key_and_provider_urls(self, get):
+        response = Mock()
+        response.status_code = 403
+        response.json.return_value = {"code": 403, "message": "Denied for key secret-token; see https://provider.example/debug?token=secret-token"}
+        get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with self.assertRaises(RuntimeError) as raised:
+            _safe_json_request("https://api.twelvedata.com/time_series", {"apikey": "secret-token"}, "Twelve Data AAPL")
+        message = str(raised.exception)
+        self.assertNotIn("secret-token", message)
+        self.assertNotIn("https://", message)
+        self.assertIn("[redacted-url]", message)
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_200_provider_error_is_sanitised(self, get):
+        get.return_value.raise_for_status.return_value = None
+        get.return_value.json.return_value = {"status": "error", "code": 401, "message": "Invalid key secret-token; docs https://provider.example/error"}
+        with self.assertRaises(RuntimeError) as raised:
+            _safe_json_request("https://api.twelvedata.com/time_series", {"apikey": "secret-token"}, "Twelve Data AAPL")
+        message = str(raised.exception)
+        self.assertNotIn("secret-token", message)
+        self.assertNotIn("https://", message)
+        self.assertIn("[redacted-url]", message)
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
     def test_http_error_without_json_body_still_reports_status(self, get):
         response = Mock()
         response.status_code = 429
