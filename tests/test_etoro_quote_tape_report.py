@@ -45,7 +45,7 @@ class QuoteTapeReportTests(unittest.TestCase):
 
     def test_duplicate_snapshot_ids_are_counted_once(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
-            "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "10", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_age_seconds": 1, "bid": "99.95", "ask": "100.05"},
+            "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "10", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_age_seconds": 1, "bid": "99.95", "ask": "100.05"},
         })
         report = summarize_quote_snapshots([snapshot, snapshot], min_samples=2)
         self.assertEqual(report["snapshot_count"], 1)
@@ -76,7 +76,7 @@ class QuoteTapeReportTests(unittest.TestCase):
 
     def test_invalid_or_negative_spreads_are_rejected(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
-            "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "-1", "quote_age_seconds": 1, "bid": "99.95", "ask": "100.05"},
+            "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "-1", "quote_timestamp": "2026-12-09T09:59:59+00:00", "quote_age_seconds": 1, "bid": "99.95", "ask": "100.05"},
         })
         with self.assertRaisesRegex(ValueError, "non-negative"):
             summarize_quote_snapshots([snapshot])
