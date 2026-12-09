@@ -26,6 +26,7 @@ from strategy_research import (
     _asset_class_universes,
     _net_rr_trade_diagnostic_rows,
     _synchronized_validation_entry_candidates,
+    _synchronized_development_entry_candidates,
 )
 
 
@@ -1044,3 +1045,22 @@ class TestValidationEntryCandidateSelection(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0]["entry_time"], trade["entry_time"])
 
+
+
+class TestDevelopmentNetRR(unittest.TestCase):
+    def test_development_boundaries_and_break_even(self):
+        start = pd.Timestamp("2020-01-01", tz="UTC")
+        end = pd.Timestamp("2021-01-01", tz="UTC")
+        _, boundary, _, folds = _chronological_period_bounds(start, end)
+        base = {"asset": "AAPL", "timeframe": "1d", "entry": 100, "stop": 90, "target": 130, "score": 85}
+        trades = [{**base, "entry_time": date.isoformat()} for date in (start, boundary, boundary + pd.Timedelta(seconds=1), folds[-1][1])]
+        selected = _synchronized_development_entry_candidates(trades, "1d", start, end)
+        self.assertEqual(len(selected), 2)
+        costs = {"venue": "ETORO_REAL", "stock_fee_per_side_usd": 1.0, "crypto_rate_per_side": 0.01}
+        rows = _net_rr_trade_diagnostic_rows(selected, "test", "1d", "test", 0, costs, evaluation_period="DEVELOPMENT_ONLY")
+        for row in rows:
+            self.assertEqual(row["evaluation_period"], "DEVELOPMENT_ONLY")
+            self.assertAlmostEqual(row["binary_break_even_win_rate"], 1 / (1 + row["net_rr"]))
+            self.assertFalse(row["costs_verified"])
+        with self.assertRaises(ValueError):
+            _net_rr_trade_diagnostic_rows(selected, "test", "1d", "test", 0, costs, evaluation_period="HOLDOUT")
