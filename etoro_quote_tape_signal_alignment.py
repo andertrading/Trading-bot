@@ -102,6 +102,7 @@ def align_signal_quote_evidence(
         "exit_level_observed": 0,
         "no_entry_touch_observed": 0,
         "entry_window_closed_before_quote": 0,
+        "no_post_entry_quote_coverage": 0,
         "insufficient_quote_coverage": 0,
         "unsupported_or_invalid_signal": 0,
     }
@@ -217,14 +218,20 @@ def align_signal_quote_evidence(
 
         counts["entry_touch_observed"] += 1
         exit_quote = None
-        exit_status = "NO_EXIT_LEVEL_OBSERVED"
-        for quote in asset_quotes:
-            if (
-                quote["captured_at"] <= entry_quote["captured_at"]
-                or quote["quote_timestamp"] <= entry_quote["quote_timestamp"]
-                or quote["quote_timestamp"] > monitor_until
-            ):
-                continue
+        post_entry_quotes = [
+            quote for quote in asset_quotes
+            if quote["captured_at"] > entry_quote["captured_at"]
+            and quote["quote_timestamp"] > entry_quote["quote_timestamp"]
+            and quote["quote_timestamp"] <= monitor_until
+        ]
+        exit_status = (
+            "NO_EXIT_LEVEL_OBSERVED"
+            if post_entry_quotes
+            else "NO_POST_ENTRY_QUOTE_COVERAGE"
+        )
+        if not post_entry_quotes:
+            counts["no_post_entry_quote_coverage"] += 1
+        for quote in post_entry_quotes:
             if quote["bid"] <= stop:
                 exit_quote = quote
                 exit_status = "STOP_LEVEL_OBSERVED"
@@ -238,7 +245,7 @@ def align_signal_quote_evidence(
             "signal_id": signal_id,
             "asset": asset,
             "direction": direction,
-            "status": exit_status if exit_quote else "ENTRY_TOUCH_NO_EXIT_OBSERVED",
+            "status": exit_status if not exit_quote else exit_status,
             "entry_observation": {
                 "quote_timestamp": entry_quote["quote_timestamp"].isoformat(),
                 "captured_at": entry_quote["captured_at"].isoformat(),
@@ -277,8 +284,8 @@ def align_signal_quote_evidence(
             )
         else:
             result["note"] = (
-                "No sampled BID at/through stop or target was observed before the "
-                "monitoring window ended or quote coverage stopped."
+                ("No post-entry quote coverage was recorded." if not post_entry_quotes else
+                "No sampled BID at/through stop or target was observed before the monitoring window ended.")
             )
         results.append(result)
 
