@@ -1,11 +1,15 @@
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
+
+import requests
 
 from config import ASSETS
 from research.twelvedata_split_adjustment_audit import (
     AUDIT_ASSETS,
     _max_ohlc_deviation_pct,
     _parse_twelvedata_payload,
+    _safe_json_request,
     _parse_yahoo_payload,
     _validate_split_boundaries,
     _validate_yahoo_split_event,
@@ -14,6 +18,36 @@ from research.twelvedata_split_adjustment_audit import (
 
 
 class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_error_reports_status_and_provider_message_without_request_url(self, get):
+        response = Mock()
+        response.status_code = 401
+        response.json.return_value = {
+            "code": 401,
+            "status": "error",
+            "message": "Invalid API key",
+        }
+        error = requests.HTTPError(response=response)
+        get.return_value.raise_for_status.side_effect = error
+        with self.assertRaisesRegex(RuntimeError, "status=401") as raised:
+            _safe_json_request(
+                "https://api.twelvedata.com/time_series",
+                {"apikey": "secret-token"},
+                "Twelve Data AAPL",
+            )
+        self.assertIn("Invalid API key", str(raised.exception))
+        self.assertNotIn("secret-token", str(raised.exception))
+        self.assertNotIn("apikey", str(raised.exception))
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_http_error_without_json_body_still_reports_status(self, get):
+        response = Mock()
+        response.status_code = 429
+        response.json.side_effect = ValueError("not json")
+        get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with self.assertRaisesRegex(RuntimeError, "status=429"):
+            _safe_json_request("https://api.twelvedata.com/time_series", {}, "Twelve Data MSFT")
 
     def test_parses_twelvedata_metadata_and_daily_ohlc(self):
         payload = {
