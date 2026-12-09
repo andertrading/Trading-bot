@@ -162,7 +162,11 @@ def _parse_twelvedata_payload(payload, symbol):
     }
     if not all(checks.values()):
         failed = [key for key, passed in checks.items() if not passed]
-        raise ValueError("Twelve Data instrument metadata mismatch: " + ", ".join(failed))
+        mic = meta.get("mic_code")
+        # Only expose a syntactically valid MIC, never arbitrary provider text.
+        observed_mic = mic if isinstance(mic, str) and len(mic) == 4 and mic.isascii() and mic.isalnum() else ("MISSING" if mic is None or mic == "" else "INVALID_FORMAT")
+        detail = f"; observed_mic={observed_mic}" if "mic_code" in failed else ""
+        raise ValueError("Twelve Data instrument metadata mismatch: " + ", ".join(failed) + detail)
 
     bars = {}
     for item in payload["values"]:
