@@ -3595,3 +3595,44 @@ class TestYahooExtendedRepairScope(unittest.TestCase):
     def test_same_isin_repair_remains_disabled_without_backtest_opt_in(self):
         self.assertFalse(engine._yahoo_repair_enabled("1d", "CSPX"))
 
+
+
+class TestCryptoDailyResearchSourceOverride(unittest.TestCase):
+
+    @patch.dict(os.environ, {
+        "BACKTEST_EXTENDED_DAILY_HISTORY": "true",
+        "BACKTEST_CRYPTO_YAHOO_ASSETS": "ETH",
+    })
+    def test_eth_daily_uses_explicit_yahoo_source_only_in_research(self):
+        index = pd.date_range(
+            "2025-01-01T00:00:00Z",
+            periods=220,
+            freq="D",
+        )
+        expected = make_ohlcv(index)
+
+        with (
+            patch.object(
+                engine,
+                "ASSETS",
+                {"ETH": {"enabled": True, "currency": "USD", "yahoo": "ETH-USD"}},
+            ),
+            patch.object(engine, "CRYPTO_ASSETS", {"ETH"}),
+            patch.object(engine, "PROVIDER_MAP", {"ETH": "twelvedata"}),
+            patch.object(engine, "_get_cached_data", return_value=None),
+            patch.object(engine, "_download_yahoo", return_value=expected) as yahoo,
+            patch.object(engine, "_save_cached_data"),
+        ):
+            result = engine.download_data("ETH", "1d")
+
+        yahoo.assert_called_once_with(
+            "ETH",
+            {"enabled": True, "currency": "USD", "yahoo": "ETH-USD"},
+            "1d",
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "yahoo")
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
