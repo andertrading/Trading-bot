@@ -25,7 +25,10 @@ def _decimal(value: object, field: str) -> Decimal:
 
 
 def _validated_fresh_spread(record: dict, symbol: str) -> Decimal:
-    age = Decimal(str(record.get("quote_age_seconds")))
+    try:
+        age = Decimal(str(record.get("quote_age_seconds")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{symbol}.quote_age_seconds is invalid") from None
     if not age.is_finite() or age < Decimal("-5") or age > Decimal("30"):
         raise ValueError(f"{symbol}.quote_age_seconds is outside the accepted freshness window")
     bid = _decimal(record.get("bid"), f"{symbol}.bid")
