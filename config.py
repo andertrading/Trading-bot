@@ -70,6 +70,12 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
+            "verified_at": "2026-12-09T23:34:36.763056+00:00",
+            "method": "3650-day Twelve Data adjust=splits OHLC reconciled against Yahoo split-adjusted OHLC and issuer corporate-action history; all split events and boundaries validated.",
+        },
     },
     "NVDA": {
         "name": "Nvidia",
@@ -80,6 +86,12 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
+            "verified_at": "2026-12-09T23:34:36.763056+00:00",
+            "method": "3650-day Twelve Data adjust=splits OHLC reconciled against Yahoo split-adjusted OHLC and issuer corporate-action history; all split events and boundaries validated.",
+        },
     },
     "AAPL": {
         "name": "Apple",
@@ -90,6 +102,12 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
+            "verified_at": "2026-12-09T23:34:36.763056+00:00",
+            "method": "3650-day Twelve Data adjust=splits OHLC reconciled against Yahoo split-adjusted OHLC and issuer corporate-action history; all split events and boundaries validated.",
+        },
     },
     "MSFT": {
         "name": "Microsoft",
@@ -100,6 +118,12 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
+            "verified_at": "2026-12-09T23:34:36.763056+00:00",
+            "method": "3650-day Twelve Data adjust=splits OHLC reconciled against Yahoo split-adjusted OHLC and issuer corporate-action history; all split events and boundaries validated.",
+        },
     },
     "TTWO": {
         "name": "Take-Two Interactive",
@@ -110,6 +134,12 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_adjustment_verification": {
+            "status": "INDEPENDENTLY_VERIFIED",
+            "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
+            "verified_at": "2026-12-09T23:34:36.763056+00:00",
+            "method": "3650-day Twelve Data adjust=splits OHLC reconciled against Yahoo split-adjusted OHLC and issuer corporate-action history; all split events and boundaries validated.",
+        },
     },
     "BTC": {
         "name": "Bitcoin",
