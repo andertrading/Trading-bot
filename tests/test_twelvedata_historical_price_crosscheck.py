@@ -67,7 +67,8 @@ class TestTwelveDataHistoricalPriceCrosscheck(unittest.TestCase):
         self.assertEqual(result["valid_sessions"], 1)
         self.assertEqual(result["threshold_flips"], 1)
         self.assertEqual(result["threshold_flip_dates"], ["2025-01-20"])
-        self.assertEqual(result["yahoo_only_bonus_dates"], ["2025-01-20"])
+        self.assertEqual(result["twelvedata_only_bonus_dates"], ["2025-01-20"])
+        self.assertEqual(result["yahoo_only_bonus_dates"], [])
         self.assertEqual(result["volume_verification"], "NOT_ESTABLISHED")
 
     def test_split_boundary_is_checked_without_inventing_split_returns(self):
