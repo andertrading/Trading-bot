@@ -136,7 +136,7 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
                 "close": "297",
             }],
         }
-        with self.assertRaisesRegex(ValueError, "mic_code"):
+        with self.assertRaisesRegex(ValueError, "mic_code; observed_mic=XNYS"):
             _parse_twelvedata_payload(payload, "TSLA")
 
     def test_parses_yahoo_ohlc_and_split_event(self):
