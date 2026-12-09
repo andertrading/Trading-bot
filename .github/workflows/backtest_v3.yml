@@ -1,11 +1,6 @@
 name: Trading Bot 3.0 - Backtest
 
 on:
-  # Trigger the authorized full-universe validation run on this research branch only.
-  push:
-    branches:
-      - fix/net-aware-gap-risk-reporting-20261208
-
   # Manual para no agotar los límites diarios de los proveedores gratuitos.
   # Permite ejecutar un universo explícito cuando un proveedor bloquea
   # temporalmente uno o varios activos; vacío conserva el universo completo.
