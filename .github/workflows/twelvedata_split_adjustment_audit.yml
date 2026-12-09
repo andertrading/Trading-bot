@@ -3,8 +3,24 @@ name: Twelve Data Split Adjustment Audit
 on:
   workflow_dispatch:
     inputs:
+      diagnostic_symbol:
+        description: "Symbol for the default one-request access diagnostic"
+        required: true
+        type: choice
+        options:
+          - AAPL
+          - MSFT
+          - NVDA
+          - TSLA
+          - TTWO
+        default: AAPL
+      run_full_audit:
+        description: "Run the full five-symbol validation instead of the one-symbol diagnostic"
+        required: true
+        type: boolean
+        default: false
       confirm_api_usage:
-        description: "Confirm five Twelve Data daily requests may consume API credits"
+        description: "Confirm the selected Twelve Data request(s) may consume API credits"
         required: true
         type: boolean
         default: false
@@ -22,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: No API calls made
-        run: echo "Audit not run. Re-launch manually and confirm API usage to make five Twelve Data requests."
+        run: echo "No API calls made. Confirm API usage to run the one-symbol diagnostic or explicitly select the full five-symbol audit."
 
   audit:
     if: ${{ inputs.confirm_api_usage == true }}
@@ -43,7 +59,12 @@ jobs:
       - name: Run split adjustment audit
         env:
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
-        run: python research/twelvedata_split_adjustment_audit.py --lookback-days 3650
+        run: |
+          if [ "${{ inputs.run_full_audit }}" = "true" ]; then
+            python research/twelvedata_split_adjustment_audit.py --lookback-days 3650
+          else
+            python research/twelvedata_split_adjustment_audit.py --lookback-days 3650 --diagnostic-symbol "${{ inputs.diagnostic_symbol }}"
+          fi
 
       - name: Upload audit evidence
         if: always()
