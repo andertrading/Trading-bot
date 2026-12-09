@@ -5,6 +5,7 @@ from pathlib import Path
 from research.twelvedata_historical_price_crosscheck import (
     max_ohlc_deviation_pct,
     read_bars,
+    session_alignment,
     split_boundary_report,
 )
 
@@ -20,6 +21,34 @@ class TestTwelveDataHistoricalPriceCrosscheck(unittest.TestCase):
         self.assertEqual(len(common), 2)
         self.assertEqual(comparisons, 8)
         self.assertTrue(all(value == 0.0 for value in fields.values()))
+
+    def test_unmatched_twelvedata_session_fails_alignment(self):
+        td = {
+            "2025-12-24": {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+            "2025-12-25": {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+            "2025-12-26": {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+        }
+        yahoo = {
+            "2025-12-24": dict(td["2025-12-24"]),
+            "2025-12-26": dict(td["2025-12-26"]),
+        }
+        td_only, yahoo_only = session_alignment(td, yahoo)
+        self.assertEqual(td_only, ["2025-12-25"])
+        self.assertEqual(yahoo_only, [])
+
+    def test_missing_twelvedata_session_is_reported(self):
+        td = {
+            "2025-12-24": {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+            "2025-12-26": {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+        }
+        yahoo = {
+            "2025-12-24": dict(td["2025-12-24"]),
+            "2025-12-25": {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 1.0},
+            "2025-12-26": dict(td["2025-12-26"]),
+        }
+        td_only, yahoo_only = session_alignment(td, yahoo)
+        self.assertEqual(td_only, [])
+        self.assertEqual(yahoo_only, ["2025-12-25"])
 
     def test_split_boundary_is_checked_without_inventing_split_returns(self):
         bars = {
