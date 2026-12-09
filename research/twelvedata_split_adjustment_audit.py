@@ -91,9 +91,6 @@ def _safe_provider_detail(value, api_key=None):
     detail = re.sub(r"(?i)\b(?:api[_-]?key|token|access[_-]?token)\s*[:=]\s*([^\s,;]+)", r"\1=[redacted]", detail)
     return re.sub(r"[\r\n\t]+", " ", detail)[:160]
 
-    detail = re.sub(r"(?i)\\b(?:api[_-]?key|token|access[_-]?token)\\s*[:=]\\s*([^\\s,;]+)", r"\\1=[redacted]", detail)
-    return re.sub(r"[\\r\\n\\t]+", " ", detail)[:160]
-
 def _safe_json_request(url, params, label):
     try:
         response = requests.get(
