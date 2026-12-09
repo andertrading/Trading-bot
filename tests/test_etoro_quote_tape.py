@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from datetime import datetime, timezone
@@ -38,6 +39,19 @@ def fixture_inputs():
         }},
     }}
     return assets, registry
+
+
+def stored_snapshot():
+    snapshot = {
+        "mode": "FORWARD_READ_ONLY_QUOTE_TAPE",
+        "captured_at": NOW.isoformat(),
+        "account_data_accessed": False,
+        "orders_submitted": False,
+        "historical_replay": False,
+    }
+    canonical = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    snapshot["snapshot_id"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return snapshot
 
 
 class FakeRatesClient:
@@ -166,10 +180,7 @@ class QuoteTapeTests(unittest.TestCase):
         response.json.return_value = {"result": [1, 42]}
         session.post.return_value = response
         store = UpstashEtoroQuoteTapeStore("https://example.upstash.io", "secret", session=session)
-        snapshot = {
-            "mode": "FORWARD_READ_ONLY_QUOTE_TAPE", "captured_at": NOW.isoformat(),
-            "account_data_accessed": False, "orders_submitted": False, "snapshot_id": "abc",
-        }
+        snapshot = stored_snapshot()
         result = store.append(snapshot)
         self.assertTrue(result["inserted"])
         self.assertEqual(result["retained_records"], 42)
@@ -182,13 +193,7 @@ class QuoteTapeTests(unittest.TestCase):
 
     def test_upstash_store_reads_a_timestamp_window_from_the_dedicated_tape(self):
         session = Mock()
-        stored = {
-            "mode": "FORWARD_READ_ONLY_QUOTE_TAPE",
-            "captured_at": NOW.isoformat(),
-            "account_data_accessed": False,
-            "orders_submitted": False,
-            "snapshot_id": "abc",
-        }
+        stored = stored_snapshot()
         response = Mock()
         response.json.return_value = {"result": [json.dumps(stored)]}
         session.post.return_value = response
@@ -206,7 +211,7 @@ class QuoteTapeTests(unittest.TestCase):
 
     def test_upstash_store_refuses_non_quote_or_personal_account_data(self):
         store = UpstashEtoroQuoteTapeStore("https://example.upstash.io", "secret", session=Mock())
-        with self.assertRaisesRegex(ValueError, "forward read-only"):
+        with self.assertRaisesRegex(ValueError, "forward-only"):
             store.append({"mode": "PAPER_LEDGER"})
         with self.assertRaisesRegex(ValueError, "safety boundary"):
             store.append({
