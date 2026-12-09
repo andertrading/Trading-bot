@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 import backtest_v3 as bt
+import portfolio_backtest as pb
 import strategies
 
 
@@ -37,7 +38,7 @@ def _net_rr_trade_diagnostic_rows(
     rows = []
     for trade_index, trade in enumerate(trades):
         try:
-            diagnostic = bt.estimate_candidate_net_rr(
+            diagnostic = pb.estimate_candidate_net_rr(
                 asset=trade["asset"],
                 entry=trade["entry"],
                 stop=trade["stop"],
