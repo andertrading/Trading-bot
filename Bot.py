@@ -1343,18 +1343,32 @@ def apply_validation_gate(result, portfolio_status):
     if (
         result.get("timeframe") == "1d"
         and result.get("data_provider") == "twelvedata"
-        and (
+    ):
+        asset_config = ASSETS.get(str(result.get("asset", "")).upper(), {})
+        is_crypto_spot = (
+            isinstance(asset_config, dict)
+            and str(asset_config.get("type", "")).upper() == "CRYPTO"
+        )
+        if is_crypto_spot:
+            if (
+                result.get("price_adjustment_verified") is not True
+                or result.get("price_adjustment_verification_status")
+                != "NOT_APPLICABLE_CRYPTO_SPOT"
+            ):
+                blockers.append(
+                    "La serie cripto diaria no acredita el estado NOT_APPLICABLE_CRYPTO_SPOT"
+                )
+        elif (
             result.get("price_adjustment_verified") is not True
             or result.get("price_adjustment_verification_status")
             != "INDEPENDENTLY_VERIFIED"
             or not is_twelvedata_daily_adjustment_verified(
                 result.get("asset")
             )
-        )
-    ):
-        blockers.append(
-            "Ajuste diario por splits de Twelve Data solicitado, pero no verificado independientemente"
-        )
+        ):
+            blockers.append(
+                "Ajuste diario por splits de Twelve Data solicitado, pero no verificado independientemente"
+            )
 
     try:
         risk_is_valid = (
