@@ -912,7 +912,25 @@ def process_signal_bar(
                                     "costs_blockers": list(cost_sizing.get("unpriced_costs", [])),
                                     "completed_at": timestamp.isoformat(),
                                 })
-                        if capital_base <= 0:
+                        unresolved_verified_close = require_verified_costs and any(
+                            prior.get("status") == "CLOSED"
+                            and prior.get("cost_mode") == "VERIFIED_REGISTRY"
+                            and (
+                                prior.get("costs_usd") is None
+                                or prior.get("net_pnl_usd") is None
+                            )
+                            for prior in state["trades"].values()
+                            if isinstance(prior, dict)
+                        )
+                        if unresolved_verified_close:
+                            trade.update({
+                                "status": "REJECTED_COSTS_UNVERIFIED",
+                                "costs_blockers": [
+                                    "unresolved_prior_verified_close_costs"
+                                ],
+                                "completed_at": timestamp.isoformat(),
+                            })
+                        elif capital_base <= 0:
                             trade.update({
                                 "status": "REJECTED_NO_LEVERAGE_CASH",
                                 "rejection_reason": "paper_equity_depleted",
