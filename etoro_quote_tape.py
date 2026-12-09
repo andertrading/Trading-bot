@@ -287,6 +287,70 @@ class UpstashEtoroQuoteTapeStore:
         self.timeout = float(timeout)
         self.session = session or requests
 
+    def read_window(
+        self,
+        start_utc: datetime,
+        end_utc: datetime,
+        *,
+        limit: int = DEFAULT_MAX_RECORDS,
+    ) -> list[dict[str, Any]]:
+        """Read stored snapshots by capture time for later signal/quote alignment."""
+        start = _utc(start_utc)
+        end = _utc(end_utc)
+        if end < start:
+            raise ValueError("quote tape window end precedes start")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= self.max_records
+        ):
+            raise ValueError("quote tape read limit is outside the configured retention")
+        command = [
+            "ZRANGEBYSCORE",
+            self.key,
+            str(int(start.timestamp() * 1000)),
+            str(int(end.timestamp() * 1000)),
+            "LIMIT",
+            "0",
+            str(limit),
+        ]
+        body = json.dumps(command, separators=(",", ":")).encode("utf-8")
+        if len(body) > MAX_REQUEST_BYTES:
+            raise ValueError("quote tape read request exceeds the request-size limit")
+        response = self.session.post(
+            self.url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, Mapping) or "error" in payload:
+            raise RuntimeError("Upstash quote-tape read failed")
+        result = payload.get("result")
+        if not isinstance(result, list) or len(result) > limit:
+            raise RuntimeError("Upstash quote-tape read returned an invalid result")
+        snapshots = []
+        for raw in result:
+            if not isinstance(raw, str):
+                raise RuntimeError("Upstash quote-tape record is not a JSON string")
+            try:
+                snapshot = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("Upstash quote-tape record contains invalid JSON") from exc
+            if (
+                not isinstance(snapshot, dict)
+                or snapshot.get("mode") != "FORWARD_READ_ONLY_QUOTE_TAPE"
+                or snapshot.get("account_data_accessed") is not False
+                or snapshot.get("orders_submitted") is not False
+            ):
+                raise RuntimeError("Upstash quote-tape record failed its safety/schema check")
+            snapshots.append(snapshot)
+        return snapshots
+
     def append(self, snapshot: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(snapshot, Mapping) or snapshot.get("mode") != "FORWARD_READ_ONLY_QUOTE_TAPE":
             raise ValueError("only forward read-only quote snapshots may be stored")
