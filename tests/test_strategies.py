@@ -413,6 +413,7 @@ class TestStrategies(unittest.TestCase):
 
     def test_volume_bonus_requires_explicit_valid_provenance(self):
         data = make_valid_data()
+        data["Volume"] = 10.0
         data.attrs.update({
             "volume_quality": "available",
             "volume_column_present": True,
@@ -511,6 +512,8 @@ class TestStrategies(unittest.TestCase):
 
     def test_genuine_zero_volume_bars_can_still_qualify(self):
         data = make_valid_data()
+        data["Volume"] = 10.0
+        data.iloc[:2, data.columns.get_loc("Volume")] = 0.0
         data.attrs.update({
             "volume_quality": "contains_zero_bars",
             "volume_column_present": True,
