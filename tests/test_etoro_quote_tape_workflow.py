@@ -34,6 +34,10 @@ class EtoroQuoteTapeWorkflowTests(unittest.TestCase):
         self.assertNotIn("ETORO_USER_KEY", content)
         self.assertNotIn("TELEGRAM_TOKEN", content)
         self.assertIn("contents: read", content)
+        expression_start = "$" + "{{"
+        self.assertIn("if: " + expression_start + " inputs.confirm_read_only_report == true }}", content)
+        self.assertNotIn(chr(92) + expression_start, content)
+        self.assertIn("REPORT_DAYS: " + expression_start + " inputs.days }}", content)
 
     def test_quote_tape_has_read_only_repository_permissions(self):
         path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "etoro_quote_tape.yml"
