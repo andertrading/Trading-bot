@@ -422,6 +422,36 @@ class UpstashEtoroQuoteTapeStore:
         }
 
 
+def summarize_quote_capture_assets(snapshot: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return safe per-asset capture diagnostics without publishing bid/ask or errors."""
+    assets = snapshot.get("assets") if isinstance(snapshot, Mapping) else None
+    if not isinstance(assets, Mapping):
+        raise ValueError("quote snapshot assets field is invalid")
+
+    diagnostics = {}
+    for symbol, record in sorted(assets.items()):
+        if not isinstance(symbol, str) or not symbol or not isinstance(record, Mapping):
+            raise ValueError("quote snapshot asset diagnostic is invalid")
+        status = record.get("status")
+        if status not in {
+            "FRESH_REALTIME",
+            "LAST_SESSION_NOT_EXECUTABLE",
+            "MISSING_QUOTE",
+            "QUOTE_REJECTED",
+        }:
+            raise ValueError(f"{symbol}: quote status is invalid")
+        diagnostics[symbol] = {
+            "status": status,
+            "actionable_quote": (
+                status == "FRESH_REALTIME"
+                and record.get("actionable_quote") is True
+            ),
+            "quote_age_seconds": record.get("quote_age_seconds"),
+            "spread_bps": record.get("spread_bps") if status == "FRESH_REALTIME" else None,
+        }
+    return diagnostics
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", default=str(DEFAULT_REGISTRY_PATH))
@@ -442,6 +472,7 @@ def main() -> int:
         "captured_at": snapshot["captured_at"],
         "source_http_status": snapshot["source_http_status"],
         "summary": snapshot["summary"],
+        "asset_diagnostics": summarize_quote_capture_assets(snapshot),
         "retained_records": stored["retained_records"],
         "snapshot_id": stored["snapshot_id"],
         "account_data_accessed": False,
