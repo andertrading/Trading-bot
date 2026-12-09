@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timezone
 
 from asset_economic_registry import load_registry
-from portfolio_backtest import simulate_portfolio
+from portfolio_backtest import estimate_candidate_net_rr, simulate_portfolio
 
 
 class TestPortfolioBacktest(unittest.TestCase):
@@ -771,6 +771,34 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertNotAlmostEqual(
             down_row["exit_cost_usd"], up_row["exit_cost_usd"], places=6,
         )
+
+
+    def test_candidate_net_rr_uses_entry_stop_target_and_both_cost_sides(self):
+        execution_costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 0,
+        }
+        result = estimate_candidate_net_rr(
+            asset="AAPL",
+            entry=100.0,
+            stop=90.0,
+            target=130.0,
+            score=80,
+            execution_costs=execution_costs,
+            capital_usd=1000.0,
+        )
+
+        self.assertAlmostEqual(result["gross_rr"], 3.0)
+        self.assertAlmostEqual(result["entry_cost_usd"], 1.0)
+        self.assertAlmostEqual(result["target_exit_cost_usd"], 1.0)
+        self.assertAlmostEqual(result["stop_exit_cost_usd"], 1.0)
+        self.assertLess(result["net_rr"], result["gross_rr"])
+        self.assertGreater(result["net_risk_usd"], result["gross_risk_usd"])
+        self.assertLess(result["net_reward_usd"], result["gross_reward_usd"])
+        self.assertFalse(result["costs_verified"])
+        self.assertTrue(result["diagnostic_only"])
 
 
 if __name__ == "__main__":
