@@ -3426,8 +3426,34 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(metadata["ohlc_repair_source_ticker"], "CSSPX.SW")
         self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
 
-    def test_rejects_repair_when_same_date_close_deviation_exceeds_limit(self):
+    def test_uses_open_anchor_when_close_deviation_exceeds_limit(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
+        self.alternate.loc[self.bad_date, "Close"] = 102.0
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            self.primary, self.alternate, "CSPX", "CSSPX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(metadata["ohlc_repair_count"], 1)
+        self.assertIn("Open fallback", metadata["ohlc_repair_comparison_policy"])
+
+    def test_uses_open_anchor_when_alternate_close_is_missing(self):
+        self.primary.loc[self.bad_date, "Low"] = 101.5
+        self.alternate.loc[self.bad_date, "Close"] = np.nan
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            self.primary, self.alternate, "CSPX", "CSSPX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertIsNone(metadata["ohlc_repair_max_close_deviation_pct"])
+
+    def test_rejects_repair_when_no_common_close_or_open_anchor_matches(self):
+        self.primary.loc[self.bad_date, "Low"] = 101.5
+        self.alternate.loc[self.bad_date, "Open"] = 102.0
         self.alternate.loc[self.bad_date, "Close"] = 102.0
 
         repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
