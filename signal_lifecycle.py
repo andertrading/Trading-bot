@@ -192,6 +192,7 @@ def build_signal_record(result: dict, generated_at: datetime | str,
         "monitor_status": "ACTIVE",
         "generated_at": generated.isoformat(),
         "expires_at": expiry.isoformat(),
+        "entry_window_closed_at": None,
         "monitoring_expires_at": (
             expiry + (
                 timedelta(hours=8)
@@ -528,6 +529,15 @@ def advance_signal(
 
     updated["last_event"] = event
     updated["last_checked_at"] = current.isoformat()
+    if (
+        entry_status == "PENDING"
+        and updated.get("status") != "PENDING"
+        and not updated.get("entry_window_closed_at")
+    ):
+        # Preserve the first timestamp that closed the entry window. Later
+        # monitoring events may overwrite last_event/last_checked_at, but must
+        # not make an invalidated or expired entry appear valid again.
+        updated["entry_window_closed_at"] = current.isoformat()
     # The bot cannot know whether the user entered manually.
     updated["position_status"] = "UNKNOWN"
     return updated, event
