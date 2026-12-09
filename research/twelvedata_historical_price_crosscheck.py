@@ -89,6 +89,17 @@ def max_ohlc_deviation_pct(td_bars, yahoo_bars):
     return maximum, per_field, common, comparisons
 
 
+def session_alignment(td_bars, yahoo_bars):
+    """Return unmatched dates inside the Twelve Data capture window."""
+    td_only = sorted(set(td_bars) - set(yahoo_bars))
+    td_start, td_end = min(td_bars), max(td_bars)
+    yahoo_only = sorted(
+        day for day in set(yahoo_bars) - set(td_bars)
+        if td_start <= day <= td_end
+    )
+    return td_only, yahoo_only
+
+
 def split_boundary_report(bars, split):
     event_date = split["date"]
     before = [day for day in bars if day < event_date]
@@ -143,12 +154,7 @@ def audit_asset(asset, td_root, yahoo_root, td_manifest, yahoo_manifest):
     maximum, per_field, common, comparisons = max_ohlc_deviation_pct(td_bars, yahoo_bars)
     if maximum > MAX_OHLC_DEVIATION_PCT:
         raise ValueError(f"{asset}: OHLC deviation {maximum:.8f}% exceeds limit")
-    td_only_sessions = sorted(set(td_bars) - set(yahoo_bars))
-    td_start, td_end = min(td_bars), max(td_bars)
-    yahoo_only_sessions = sorted(
-        day for day in set(yahoo_bars) - set(td_bars)
-        if td_start <= day <= td_end
-    )
+    td_only_sessions, yahoo_only_sessions = session_alignment(td_bars, yahoo_bars)
     calendar_alignment_pass = not td_only_sessions and not yahoo_only_sessions
 
     volume_differences = 0
