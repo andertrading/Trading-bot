@@ -29,16 +29,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: daily-history-5y-47912308814
-          github-token: \${{ secrets.GITHUB_TOKEN }}
-          repository: \${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
           run-id: 47912308814
           path: data/twelvedata
       - name: Download immutable Yahoo daily comparison snapshot
         uses: actions/download-artifact@v4
         with:
           name: resultados-backtest-v3
-          github-token: \${{ secrets.GITHUB_TOKEN }}
-          repository: \${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
           run-id: 48180062966
           path: data/yahoo
       - name: Run cross-source OHLC and split-boundary audit
@@ -52,7 +52,7 @@ jobs:
       - name: Upload audit report
         uses: actions/upload-artifact@v4
         with:
-          name: twelvedata-historical-price-crosscheck-\${{ github.run_id }}
+          name: twelvedata-historical-price-crosscheck-${{ github.run_id }}
           path: research_results/twelvedata_historical_price_crosscheck.json
           if-no-files-found: error
           retention-days: 90
