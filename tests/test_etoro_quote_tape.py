@@ -116,10 +116,11 @@ class QuoteTapeTests(unittest.TestCase):
     def test_last_session_quote_is_never_actionable(self):
         assets, registry = fixture_inputs()
         last_close = datetime(2026, 12, 8, 21, 0, tzinfo=timezone.utc)
+        closed_now = datetime(2026, 12, 9, 23, 0, tzinfo=timezone.utc)
         client = FakeRatesClient(EtoroResponse({
             "rates": [self._rate(1001, date=last_close.isoformat())],
         }, 200, {}))
-        snapshot = collect_forward_quote_snapshot(client, assets=assets, registry=registry, now_utc=NOW)
+        snapshot = collect_forward_quote_snapshot(client, assets=assets, registry=registry, now_utc=closed_now)
         quote = snapshot["assets"]["AAPL"]
         self.assertEqual(quote["status"], "LAST_SESSION_NOT_EXECUTABLE")
         self.assertFalse(quote["actionable_quote"])
