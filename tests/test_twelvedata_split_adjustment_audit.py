@@ -107,6 +107,7 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
     def test_full_lookback_split_events_match_expected_issuer_events(self):
         observed = [
             {"date": "2020-08-31", "ratio": 4.0},
+            {"date": "2020-08-31", "ratio": 5.0},
             {"date": "2022-08-25", "ratio": 3.0},
             {"date": "2024-06-10", "ratio": 10.0},
         ]
@@ -118,7 +119,10 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
                 "2016-12-01",
                 "2026-12-08",
             )
-            self.assertEqual(len(selected), 1)
+            self.assertEqual(
+                len(selected),
+                len(expected),
+            )
         self.assertEqual(
             _validate_yahoo_split_events(
                 observed, [], "2016-12-01", "2026-12-08"
