@@ -37,38 +37,46 @@ AUDIT_ASSETS = {
         "expected_splits": [
             {"date": "2020-08-31", "ratio": 4.0},
         ],
-        "official_source": (
-            "https://www.sec.gov/Archives/edgar/data/320193/"
-            "000032019320000060/a8-kexhibit991q3202062.htm"
-        ),
+        "official_sources": [
+            (
+                "https://www.sec.gov/Archives/edgar/data/320193/"
+                "000032019320000060/a8-kexhibit991q3202062.htm"
+            ),
+        ],
     },
     "MSFT": {
         "expected_splits": [],
-        "official_source": "https://www.microsoft.com/en-us/investor/faq",
+        "official_sources": ["https://www.microsoft.com/en-us/investor/faq"],
     },
     "NVDA": {
         "expected_splits": [
             {"date": "2024-06-10", "ratio": 10.0},
         ],
-        "official_source": (
-            "https://investor.nvidia.com/files/doc_downloads/2024/05/"
-            "NVIDIA-2024-Stock-Split-FAQ.pdf"
-        ),
+        "official_sources": [
+            (
+                "https://investor.nvidia.com/files/doc_downloads/2024/05/"
+                "NVIDIA-2024-Stock-Split-FAQ.pdf"
+            ),
+        ],
     },
     "TSLA": {
         "expected_splits": [
+            {"date": "2020-08-31", "ratio": 5.0},
             {"date": "2022-08-25", "ratio": 3.0},
         ],
-        "official_source": (
-            "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split"
-        ),
+        "official_sources": [
+            "https://ir.tesla.com/press-release/tesla-announces-five-one-stock-split",
+            "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
+        ],
     },
     "TTWO": {
         "expected_splits": [],
-        "official_source": (
-            "https://www.sec.gov/Archives/edgar/data/946581/"
-            "000112528206000471/b411065-10k.htm"
-        ),
+        "official_sources": [
+            (
+                "https://www.sec.gov/Archives/edgar/data/946581/"
+                "000112528206000471/b411065-10k.htm"
+            ),
+        ],
     },
 }
 
@@ -349,7 +357,7 @@ def _audit_asset(symbol, case, api_key, start_date, end_date):
         "lookback_end": end_date,
         "expected_split_events": case["expected_splits"],
         "observed_split_events": observed_events,
-        "official_corporate_action_source": case["official_source"],
+        "official_corporate_action_sources": case["official_sources"],
         "provider_metadata": provider_metadata,
         "adjust_parameter": "splits",
         "twelvedata_bars": len(td_bars),
