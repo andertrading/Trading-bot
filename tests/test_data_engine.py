@@ -1907,6 +1907,17 @@ class TestDailyGaps(unittest.TestCase):
         ])
         self.assertFalse(engine._has_daily_gaps(df, "TSLA"))
 
+    def test_rejects_daily_candle_on_us_market_holiday(self):
+        df = self.make_daily([
+            "2025-12-24",
+            "2025-12-25",
+            "2025-12-26",
+        ])
+        with self.assertLogs("data_engine", level="ERROR") as captured:
+            self.assertTrue(engine._has_daily_gaps(df, "TTWO"))
+        self.assertIn("DÍA NO OPERATIVO", "\\n".join(captured.output))
+        self.assertIn("2025-12-25", "\\n".join(captured.output))
+
     def test_rejects_missing_us_trading_session(self):
         df = self.make_daily([
             "2026-11-18",
