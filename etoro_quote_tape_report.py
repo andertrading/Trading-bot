@@ -24,6 +24,22 @@ def _decimal(value: object, field: str) -> Decimal:
     return number
 
 
+def _validated_fresh_spread(record: dict, symbol: str) -> Decimal:
+    age = Decimal(str(record.get("quote_age_seconds")))
+    if not age.is_finite() or age < Decimal("-5") or age > Decimal("30"):
+        raise ValueError(f"{symbol}.quote_age_seconds is outside the accepted freshness window")
+    bid = _decimal(record.get("bid"), f"{symbol}.bid")
+    ask = _decimal(record.get("ask"), f"{symbol}.ask")
+    if bid <= 0 or ask <= 0 or ask < bid:
+        raise ValueError(f"{symbol} has an invalid bid/ask pair")
+    midpoint = (bid + ask) / Decimal("2")
+    expected = (ask - bid) / midpoint * Decimal("10000")
+    observed = _decimal(record.get("spread_bps"), f"{symbol}.spread_bps")
+    if abs(expected - observed) > Decimal("0.000001"):
+        raise ValueError(f"{symbol}.spread_bps does not reconcile to bid/ask")
+    return observed
+
+
 def _median(values: list[Decimal]) -> Decimal:
     ordered = sorted(values)
     count = len(ordered)
@@ -74,7 +90,7 @@ def summarize_quote_snapshots(
             })
             item["capture_count"] += 1
             if record.get("status") == "FRESH_REALTIME" and record.get("actionable_quote") is True:
-                spread = _decimal(record.get("spread_bps"), f"{symbol}.spread_bps")
+                spread = _validated_fresh_spread(record, symbol)
                 item["fresh_spreads_bps"].append(spread)
             elif record.get("status") == "LAST_SESSION_NOT_EXECUTABLE":
                 item["last_session_count"] += 1
