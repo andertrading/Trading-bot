@@ -263,16 +263,41 @@ def evaluate_signal_at(data, asset, timeframe, index=-1):
         "volume_zero_count_before_normalization"
     )
 
-    volume_provenance_valid = (
-        volume_quality in {"available", "contains_zero_bars"}
-        and volume_column_present is True
-        and type(volume_invalid_count) is int
-        and volume_invalid_count == 0
+    volume_source_row_count = volume_metadata.get(
+        "volume_source_row_count",
+        len(data),
+    )
+    volume_counts_valid = (
+        type(volume_invalid_count) is int
+        and volume_invalid_count >= 0
         and type(volume_positive_count) is int
         and volume_positive_count > 0
         and type(volume_zero_count) is int
         and volume_zero_count >= 0
-        and volume_zero_count + volume_positive_count == len(data)
+        and type(volume_source_row_count) is int
+        and volume_source_row_count >= len(data)
+        and (
+            volume_zero_count
+            + volume_positive_count
+            + volume_invalid_count
+            == volume_source_row_count
+        )
+        and volume_invalid_count == 0
+        and (volume_quality == "available") == (volume_zero_count == 0)
+    )
+    retained_volume = data["Volume"] if "Volume" in data.columns else None
+    retained_volume_valid = (
+        retained_volume is not None
+        and all(
+            _valid_number(value) and float(value) >= 0
+            for value in retained_volume.tolist()
+        )
+    )
+    volume_provenance_valid = (
+        volume_quality in {"available", "contains_zero_bars"}
+        and volume_column_present is True
+        and volume_counts_valid
+        and retained_volume_valid
     )
 
     relative_volume = row.get(
