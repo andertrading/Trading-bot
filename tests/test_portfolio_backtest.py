@@ -592,7 +592,14 @@ class TestPortfolioBacktest(unittest.TestCase):
             },
         )
         self.assertEqual(result["summary"]["trades_accepted"], 1)
-        self.assertEqual(result["trades"][0]["asset"], "AAPL")
+        row = result["trades"][0]
+        self.assertEqual(row["asset"], "AAPL")
+        # Accounting must use the exact serialized execution prices, not
+        # the rounded four-decimal result_R used for reporting.
+        self.assertAlmostEqual(row["gross_realized_pnl_usd"], 5.0002)
+        self.assertAlmostEqual(row["gross_pnl_from_exit_price_usd"], 5.0002)
+        self.assertAlmostEqual(row["realized_pnl_usd"], 3.0002)
+        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 3.0002)
 
     def test_net_scenario_allows_six_decimal_price_quantization_for_low_price_asset(self):
         # Entry/stop/exit are serialized to six decimals. For a low-priced
