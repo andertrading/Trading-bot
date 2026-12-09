@@ -24,6 +24,7 @@ from strategy_research import (
     daily_swing_volume_confirmed_breakout,
     mtf_daily_volume_confirmed_breakout,
     _asset_class_universes,
+    _net_rr_trade_diagnostic_rows,
 )
 
 
@@ -923,3 +924,54 @@ class TestResearchNetPortfolioIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TestEntryTimeNetRewardRiskDiagnostics(unittest.TestCase):
+
+    def test_net_rr_is_independent_of_realized_exit_outcome(self):
+        base_trade = {
+            "asset": "AAPL",
+            "timeframe": "1d",
+            "entry_time": "2026-01-05T00:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "target": 130.0,
+            "score": 85,
+        }
+        costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+        }
+        first = {
+            **base_trade,
+            "exit": 130.0,
+            "result_R": 3.0,
+        }
+        second = {
+            **base_trade,
+            "exit": 91.0,
+            "result_R": 0.1,
+        }
+        rows = _net_rr_trade_diagnostic_rows(
+            [first, second],
+            "daily_swing_donchian_breakout",
+            "1d",
+            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
+            5,
+            costs,
+            capital_usd=1000.0,
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["net_rr"], rows[1]["net_rr"])
+        self.assertEqual(rows[0]["net_reward_usd"], rows[1]["net_reward_usd"])
+        self.assertEqual(rows[0]["net_risk_usd"], rows[1]["net_risk_usd"])
+        self.assertNotIn("exit", rows[0])
+        self.assertNotIn("result_R", rows[0])
+        self.assertEqual(
+            rows[0]["diagnostic_status"],
+            "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
+        )
+        self.assertFalse(rows[0]["costs_verified"])
+
