@@ -64,6 +64,8 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
         self.assertEqual(result["status"], "TARGET_LEVEL_OBSERVED")
         self.assertEqual(result["entry_observation"]["ask"], "99.5")
         self.assertEqual(result["exit_observation"]["bid"], "110.5")
+        self.assertEqual(len(result["entry_observation"]["snapshot_id"]), 64)
+        self.assertEqual(len(result["exit_observation"]["snapshot_id"]), 64)
         self.assertEqual(report["counts"]["entry_touch_observed"], 1)
         self.assertEqual(report["counts"]["exit_level_observed"], 1)
         self.assertFalse(report["account_data_accessed"])
