@@ -19,6 +19,22 @@ class EtoroQuoteTapeWorkflowTests(unittest.TestCase):
         self.assertIn("default: false", content)
         self.assertIn("inputs.confirm_read_only_capture == true", content)
 
+    def test_manual_report_workflow_is_read_only_and_requires_confirmation(self):
+        path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "etoro_quote_tape_report.yml"
+        content = path.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", content)
+        self.assertIn("default: false", content)
+        self.assertIn("confirm_read_only_report", content)
+        self.assertIn("inputs.confirm_read_only_report == true", content)
+        self.assertIn("etoro_quote_tape_report.py", content)
+        self.assertIn("etoro_quote_tape_signal_alignment.py", content)
+        self.assertIn("UPSTASH_REDIS_REST_URL", content)
+        self.assertIn("UPSTASH_REDIS_REST_TOKEN", content)
+        self.assertNotIn("ETORO_API_KEY", content)
+        self.assertNotIn("ETORO_USER_KEY", content)
+        self.assertNotIn("TELEGRAM_TOKEN", content)
+        self.assertIn("contents: read", content)
+
     def test_quote_tape_has_read_only_repository_permissions(self):
         path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "etoro_quote_tape.yml"
         content = path.read_text(encoding="utf-8")
