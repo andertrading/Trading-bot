@@ -36,7 +36,29 @@ def _net_rr_trade_diagnostic_rows(
     """Build entry-time net-RR rows without consulting realized trade outcomes."""
     scenario_costs = {**execution_costs, "spread_bps": spread_bps}
     rows = []
+    crypto_rates = scenario_costs.get("crypto_rate_by_asset")
     for trade_index, trade in enumerate(trades):
+        asset = str(trade.get("asset", "")).upper()
+        asset_type = str(bt.ASSETS.get(asset, {}).get("type", "")).upper()
+        if (
+            isinstance(crypto_rates, dict)
+            and asset_type == "CRYPTO"
+            and asset not in crypto_rates
+        ):
+            rows.append({
+                "strategy": strategy,
+                "timeframe": timeframe,
+                "asset": asset,
+                "entry_time": trade.get("entry_time"),
+                "trade_index": trade_index,
+                "broker_scenario": broker_scenario,
+                "spread_bps_scenario": spread_bps,
+                "diagnostic_status": "ASSET_NOT_IN_SCENARIO",
+                "diagnostic_error": "asset_not_in_scenario_crypto_fee_schedule",
+                "costs_verified": False,
+                "evaluation_period": "VALIDATION_ONLY",
+            })
+            continue
         try:
             diagnostic = pb.estimate_candidate_net_rr(
                 asset=trade["asset"],
