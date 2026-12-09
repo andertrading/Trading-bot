@@ -118,6 +118,12 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
         bars, metadata = _parse_twelvedata_payload(payload, "TSLA")
         self.assertEqual(bars["2022-08-24"]["close"], 297.0)
         self.assertEqual(metadata["mic_code"], "XNAS")
+        payload["meta"]["mic_code"] = "XNGS"
+        _, metadata = _parse_twelvedata_payload(payload, "TSLA")
+        self.assertEqual(metadata["mic_code"], "XNGS")
+        payload["meta"]["mic_code"] = "XNDQ"
+        with self.assertRaisesRegex(ValueError, "mic_code"):
+            _parse_twelvedata_payload(payload, "TSLA")
 
     def test_rejects_wrong_twelvedata_mic(self):
         payload = {
