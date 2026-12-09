@@ -70,7 +70,7 @@ jobs:
         env:
           REPORT_DAYS: ${{ inputs.days }}
       - name: Align forward quotes with stored signals
-        run: python etoro_quote_tape_signal_alignment.py --days "__REPORT_DAYS__" > signal_alignment_report.json
+        run: python etoro_quote_tape_signal_alignment.py --days "${REPORT_DAYS}" > signal_alignment_report.json
         env:
           REPORT_DAYS: ${{ inputs.days }}
       - name: Upload read-only reports

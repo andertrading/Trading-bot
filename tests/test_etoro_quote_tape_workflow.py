@@ -38,6 +38,8 @@ class EtoroQuoteTapeWorkflowTests(unittest.TestCase):
         self.assertIn("if: " + expression_start + " inputs.confirm_read_only_report == true }}", content)
         self.assertNotIn(chr(92) + expression_start, content)
         self.assertIn("REPORT_DAYS: " + expression_start + " inputs.days }}", content)
+        self.assertIn('etoro_quote_tape_signal_alignment.py --days "${REPORT_DAYS}"', content)
+        self.assertNotIn('etoro_quote_tape_signal_alignment.py --days "__REPORT_DAYS__"', content)
 
     def test_quote_tape_has_read_only_repository_permissions(self):
         path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "etoro_quote_tape.yml"

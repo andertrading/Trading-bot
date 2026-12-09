@@ -7,7 +7,11 @@ from decimal import Decimal
 from etoro_quote_tape_signal_alignment import align_signal_quote_evidence
 
 
-def quote_snapshot(captured_at, bid, ask):
+def quote_snapshot(captured_at, bid, ask, quote_timestamp=None):
+    quote_timestamp = quote_timestamp or captured_at
+    captured_dt = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+    quote_dt = datetime.fromisoformat(quote_timestamp.replace("Z", "+00:00"))
+    quote_age_seconds = Decimal(str((captured_dt - quote_dt).total_seconds()))
     spread = (Decimal(str(ask)) - Decimal(str(bid))) / (
         (Decimal(str(ask)) + Decimal(str(bid))) / Decimal("2")
     ) * Decimal("10000")
@@ -21,8 +25,8 @@ def quote_snapshot(captured_at, bid, ask):
             "AAPL": {
                 "status": "FRESH_REALTIME",
                 "actionable_quote": True,
-                "quote_timestamp": captured_at,
-                "quote_age_seconds": "1",
+                "quote_timestamp": quote_timestamp,
+                "quote_age_seconds": format(quote_age_seconds, "f"),
                 "bid": str(bid),
                 "ask": str(ask),
                 "spread_bps": format(spread, "f"),
@@ -124,6 +128,36 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
             report["results"][0]["entry_expires_at"],
             "2026-12-09T10:10:00+00:00",
         )
+
+    def test_entry_quote_captured_after_expiry_cannot_create_entry_touch(self):
+        snapshots = [
+            quote_snapshot(
+                "2026-12-09T11:00:10+00:00",
+                "99.4",
+                "99.5",
+                quote_timestamp="2026-12-09T11:00:00+00:00",
+            ),
+        ]
+        report = align_signal_quote_evidence([make_signal()], snapshots)
+        self.assertEqual(report["results"][0]["status"], "NO_FRESH_QUOTE_COVERAGE")
+        self.assertEqual(report["counts"]["entry_touch_observed"], 0)
+
+    def test_exit_quote_captured_after_monitoring_expiry_cannot_create_exit_touch(self):
+        snapshots = [
+            quote_snapshot("2026-12-09T10:15:00+00:00", "99.4", "99.5"),
+            quote_snapshot(
+                "2026-12-09T12:00:10+00:00",
+                "110.5",
+                "110.6",
+                quote_timestamp="2026-12-09T12:00:00+00:00",
+            ),
+        ]
+        report = align_signal_quote_evidence([make_signal()], snapshots)
+        self.assertEqual(
+            report["results"][0]["status"],
+            "NO_POST_ENTRY_QUOTE_COVERAGE",
+        )
+        self.assertEqual(report["counts"]["exit_level_observed"], 0)
 
     def test_short_or_invalid_signal_is_rejected(self):
         report = align_signal_quote_evidence(

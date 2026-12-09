@@ -58,7 +58,16 @@ def _fresh_quotes_by_asset(snapshots: list[dict]) -> dict[str, list[dict]]:
                 continue
             quote_time = _aware_utc(record.get("quote_timestamp"), f"{symbol}.quote_timestamp")
             age = Decimal(str(record.get("quote_age_seconds")))
-            if not age.is_finite() or age < Decimal("-5") or age > Decimal("30"):
+            capture_age = Decimal(str((captured_at - quote_time).total_seconds()))
+            if (
+                not age.is_finite()
+                or age < Decimal("-5")
+                or age > Decimal("30")
+                or not capture_age.is_finite()
+                or capture_age < Decimal("-5")
+                or capture_age > Decimal("30")
+                or abs(capture_age - age) > Decimal("0.01")
+            ):
                 continue
             bid = _positive_decimal(record.get("bid"), f"{symbol}.bid")
             ask = _positive_decimal(record.get("ask"), f"{symbol}.ask")
@@ -176,6 +185,7 @@ def align_signal_quote_evidence(
                 quote["captured_at"] < generated_at
                 or quote["quote_timestamp"] < generated_at
                 or quote["quote_timestamp"] > entry_window_end
+                or quote["captured_at"] > entry_window_end
             ):
                 continue
             if quote["ask"] > entry_reference:
@@ -197,12 +207,14 @@ def align_signal_quote_evidence(
                 quote["captured_at"] >= generated_at
                 and quote["quote_timestamp"] >= generated_at
                 and quote["quote_timestamp"] <= entry_window_end
+                and quote["captured_at"] <= entry_window_end
                 for quote in asset_quotes
             )
             had_quote_before_expiry = any(
                 quote["captured_at"] >= generated_at
                 and quote["quote_timestamp"] >= generated_at
                 and quote["quote_timestamp"] <= expires_at
+                and quote["captured_at"] <= expires_at
                 for quote in asset_quotes
             )
             if had_window_quote:
@@ -236,6 +248,7 @@ def align_signal_quote_evidence(
             if quote["captured_at"] > entry_quote["captured_at"]
             and quote["quote_timestamp"] > entry_quote["quote_timestamp"]
             and quote["quote_timestamp"] <= monitor_until
+            and quote["captured_at"] <= monitor_until
         ]
         exit_status = (
             "NO_EXIT_LEVEL_OBSERVED"
