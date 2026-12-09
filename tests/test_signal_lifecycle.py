@@ -526,6 +526,44 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(updated["status"], "EXPIRED")
         self.assertEqual(updated["monitor_status"], "ENDED")
 
+    def test_market_bar_after_monitoring_expiry_cannot_claim_target_touch(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        end = datetime.fromisoformat(signal["monitoring_expires_at"])
+        expired, event = advance_signal(signal, end)
+        self.assertEqual(event, "SIGNAL_EXPIRED")
+
+        after_end = end + timedelta(minutes=15)
+        updated, event = advance_signal(
+            expired,
+            after_end + timedelta(minutes=1),
+            latest_price=184.0,
+            latest_high=184.2,
+            latest_low=183.8,
+            latest_data_timestamp=after_end,
+        )
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ENDED")
+        self.assertEqual(updated["status"], "EXPIRED")
+
+    def test_delayed_market_bar_before_monitoring_expiry_is_still_processed(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        end = datetime.fromisoformat(signal["monitoring_expires_at"])
+        expired, event = advance_signal(signal, end)
+        self.assertEqual(event, "SIGNAL_EXPIRED")
+
+        final_valid_bar = end - timedelta(minutes=15)
+        updated, event = advance_signal(
+            expired,
+            end + timedelta(minutes=20),
+            latest_price=184.0,
+            latest_high=184.2,
+            latest_low=183.8,
+            latest_data_timestamp=final_valid_bar,
+        )
+        self.assertEqual(event, "TARGET_LEVEL_REACHED")
+        self.assertEqual(updated["monitor_status"], "TARGET_TOUCHED")
+        self.assertEqual(updated["status"], "EXPIRED")
+
     def test_stop_level_invalidates_without_claiming_position_closed(self):
         signal = build_signal_record(candidate(), NOW, 30)
         updated, event = advance_signal(signal, NOW + timedelta(minutes=5), 178.0)
