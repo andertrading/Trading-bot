@@ -3538,12 +3538,13 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         )
 
         self.assertIsNotNone(result)
-        self.assertEqual(
-            result.index,
-            pd.DatetimeIndex([
-                "2026-03-02T00:00:00Z",
-                "2026-03-03T00:00:00Z",
-            ]),
+        self.assertTrue(
+            result.index.equals(
+                pd.DatetimeIndex([
+                    "2026-03-02T00:00:00Z",
+                    "2026-03-03T00:00:00Z",
+                ])
+            )
         )
         self.assertEqual(list(result.columns), engine.COLUMNS)
 
