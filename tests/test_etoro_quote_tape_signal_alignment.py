@@ -103,6 +103,26 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
             "2026-12-09T10:10:00+00:00",
         )
 
+    def test_persistent_entry_close_survives_later_monitoring_event(self):
+        signal = make_signal(
+            status="INVALIDATED",
+            last_event="SIGNAL_MONITORING_ENDED",
+            last_checked_at="2026-12-09T10:20:00+00:00",
+            entry_window_closed_at="2026-12-09T10:10:00+00:00",
+        )
+        snapshots = [
+            quote_snapshot("2026-12-09T10:15:00+00:00", "99.4", "99.5"),
+        ]
+        report = align_signal_quote_evidence([signal], snapshots)
+        self.assertEqual(
+            report["results"][0]["status"],
+            "ENTRY_WINDOW_CLOSED_BEFORE_QUOTE",
+        )
+        self.assertEqual(
+            report["results"][0]["entry_expires_at"],
+            "2026-12-09T10:10:00+00:00",
+        )
+
     def test_short_or_invalid_signal_is_rejected(self):
         report = align_signal_quote_evidence(
             [make_signal(direction="SHORT")],
