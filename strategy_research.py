@@ -339,11 +339,17 @@ def _has_trusted_volume_provenance(data):
     if quality not in {"available", "contains_zero_bars"} or column_present is not True:
         return False
     counts = (zero_count, positive_count, invalid_count)
+    source_row_count = metadata.get("volume_source_row_count", len(data))
     if any(type(value) is not int or value < 0 for value in counts):
         return False
-    if invalid_count != 0 or positive_count <= 0:
+    if type(source_row_count) is not int or source_row_count < len(data):
         return False
-    if zero_count + positive_count != len(data):
+    # Provenance counts refer to the full persisted source. Research can
+    # truncate rows before the locked holdout; compare source counts against
+    # the original row count, not the shorter research frame.
+    if zero_count + positive_count + invalid_count != source_row_count:
+        return False
+    if invalid_count != 0 or positive_count <= 0:
         return False
     if (quality == "available") != (zero_count == 0):
         return False
@@ -355,10 +361,9 @@ def _has_trusted_volume_provenance(data):
         return False
     actual_zero_count = int((volume == 0).sum())
     actual_positive_count = int((volume > 0).sum())
-    return (
-        actual_zero_count == zero_count
-        and actual_positive_count == positive_count
-    )
+    # Independently validate the retained subset without comparing its
+    # counts to the full-source provenance totals.
+    return actual_zero_count + actual_positive_count == len(data)
 
 
 def daily_swing_volume_confirmed_breakout(data, asset, timeframe, index=-1):
