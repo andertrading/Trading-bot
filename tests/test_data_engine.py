@@ -3813,6 +3813,7 @@ class TestTwelveDataSparseRepairQuotes(unittest.TestCase):
             "2026-01-05T12:00:00Z",
         ])
         frame = make_ohlcv(index)
+        frame.iloc[1, frame.columns.get_loc("High")] = 111.0
         frame.iloc[1, frame.columns.get_loc("Close")] = 110.0
 
         result = engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
