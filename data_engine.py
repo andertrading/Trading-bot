@@ -2294,7 +2294,8 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         return None, None
 
     patched = dataframe.copy()
-    maximum_close_deviation = 0.0
+    maximum_close_deviation = None
+    maximum_anchor_deviation = 0.0
     repaired_fields = 0
 
     for timestamp in invalid_index:
@@ -2339,8 +2340,10 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             close_deviation = abs(
                 primary_close / alternate_close - 1.0
             ) * 100.0
-            maximum_close_deviation = max(
-                maximum_close_deviation, close_deviation
+            maximum_close_deviation = (
+                close_deviation
+                if maximum_close_deviation is None
+                else max(maximum_close_deviation, close_deviation)
             )
             if close_deviation <= MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
                 anchor_field = "Close"
@@ -2374,8 +2377,7 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             return None, None
 
         maximum_anchor_deviation = max(
-            maximum_close_deviation,
-            anchor_deviation,
+            maximum_anchor_deviation, anchor_deviation
         )
 
         for column in sorted(invalid_columns):
@@ -2425,8 +2427,10 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         "ohlc_repair_count": len(invalid_index),
         "ohlc_repair_fields_count": repaired_fields,
         "ohlc_repair_source_ticker": alternate_ticker,
-        "ohlc_repair_max_close_deviation_pct": round(
-            maximum_close_deviation, 6
+        "ohlc_repair_max_close_deviation_pct": (
+            round(maximum_close_deviation, 6)
+            if maximum_close_deviation is not None
+            else None
         ),
         "ohlc_repair_max_trusted_field_deviation_pct": round(
             maximum_anchor_deviation, 6
