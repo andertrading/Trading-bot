@@ -696,6 +696,7 @@ class TestPortfolioBacktest(unittest.TestCase):
 
 
     def test_future_exit_price_never_changes_entry_allocation(self):
+        """Entry sizing is invariant to outcomes only known at exit."""
         execution_costs = {
             "venue": "ETORO_REAL",
             "stock_fee_per_side_usd": 1.0,
