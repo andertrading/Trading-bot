@@ -168,17 +168,17 @@ jobs:
 
           missing = set(expected) - set(available)
           undocumented = missing - failed
-          contradictory = set(available) & failed
           if undocumented:
               raise SystemExit(
                   f"Faltan snapshots sin error documentado: {sorted(undocumented)}"
               )
-          if contradictory:
-              raise SystemExit(
-                  f"Hay snapshots y errores simultáneos para: {sorted(contradictory)}"
-              )
           if not available:
               raise SystemExit("No hay snapshots reproducibles.")
+
+          # A pair may have a reproducible snapshot and still be rejected by
+          # the strategy layer (for example, insufficient evaluable bars).
+          # That is a research rejection, not a missing-snapshot inconsistency.
+          errors_after_snapshot = set(available) & failed
 
           verified = 0
           for (asset, interval), ticker in sorted(available.items()):
@@ -196,7 +196,8 @@ jobs:
 
           print(
               f"Replay reproducible: {verified}/{len(expected)} históricos; "
-              f"exclusiones documentadas={len(missing)}; "
+              f"exclusiones sin snapshot={len(missing)}; "
+              f"errores posteriores al snapshot={len(errors_after_snapshot)}; "
               f"temporalidades={', '.join(timeframes)}"
           )
           PY
