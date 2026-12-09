@@ -245,7 +245,7 @@ def align_signal_quote_evidence(
             "signal_id": signal_id,
             "asset": asset,
             "direction": direction,
-            "status": exit_status if not exit_quote else exit_status,
+            "status": exit_status,
             "entry_observation": {
                 "quote_timestamp": entry_quote["quote_timestamp"].isoformat(),
                 "captured_at": entry_quote["captured_at"].isoformat(),
