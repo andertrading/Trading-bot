@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -42,6 +43,35 @@ class FakeResponse:
 
     def json(self):
         return self.payload
+
+
+
+
+def fake_upstash_eval(remote, writes=None, before_compare=None):
+    """Emulate the single-key atomic EVAL compare-and-set endpoint."""
+    def fake_post(url, data=None, **kwargs):
+        command = json.loads(data)
+        if len(command) != 6 or command[0] != "EVAL" or command[2] != 1:
+            raise AssertionError("unexpected Upstash EVAL command")
+        if before_compare is not None:
+            before_compare()
+        expected = command[4]
+        current = remote.get("state")
+        if expected == "__TRADING_BOT_STATE_MISSING__":
+            matches = current is None
+        else:
+            matches = (
+                current is not None
+                and hashlib.sha1(current.encode("utf-8")).hexdigest() == expected
+            )
+        if not matches:
+            return FakeResponse({"result": 0})
+        remote["state"] = command[5]
+        if writes is not None:
+            writes.append(command[5])
+        return FakeResponse({"result": 1})
+
+    return fake_post
 
 
 class SignalLifecycleTests(unittest.TestCase):
@@ -124,6 +154,9 @@ class SignalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(signal["minimum_risk_reward"], 2.0)
         self.assertEqual(signal["minimum_remaining_risk_fraction"], 0.5)
+        self.assertEqual(signal["max_hold_bars"], 32)
+        daily_signal = build_signal_record(candidate(timeframe="1d"), NOW, 30)
+        self.assertEqual(daily_signal["max_hold_bars"], 60)
         self.assertEqual(signal["expires_at"], (NOW + timedelta(minutes=30)).isoformat())
         self.assertEqual(signal["potential_risk_pct"], 1.0)
         self.assertEqual(signal["potential_reward_pct"], 2.0)
@@ -141,6 +174,16 @@ class SignalLifecycleTests(unittest.TestCase):
             with self.subTest(validity=validity):
                 with self.assertRaises(ValueError):
                     build_signal_record(candidate(), NOW, validity)
+
+    def test_build_signal_rejects_invalid_max_hold_bars(self):
+        for value in (0, -1, 1.5, True, "many"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "max_hold_bars"):
+                    build_signal_record(
+                        candidate(max_hold_bars=value), NOW, 30
+                    )
+        with self.assertRaisesRegex(ValueError, "timeframe is unsupported"):
+            build_signal_record(candidate(timeframe="5m"), NOW, 30)
 
     def test_build_signal_requires_exactly_one_expiry_policy(self):
         with self.assertRaises(ValueError):
@@ -191,6 +234,57 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(again["status"], "EXPIRED")
         self.assertIsNone(second_event)
 
+    def test_invalidation_persists_entry_window_close_timestamp(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        invalidated_at = NOW + timedelta(minutes=5)
+        updated, event = advance_signal(
+            signal,
+            invalidated_at,
+            conditions_valid=False,
+        )
+        self.assertEqual(event, "SIGNAL_INVALIDATED")
+        self.assertEqual(updated["status"], "INVALIDATED")
+        self.assertEqual(
+            updated["entry_window_closed_at"],
+            invalidated_at.isoformat(),
+        )
+
+    def test_stop_level_invalidation_persists_entry_window_close_timestamp(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        stopped_at = NOW + timedelta(minutes=5)
+        updated, event = advance_signal(
+            signal,
+            stopped_at,
+            latest_price=179.0,
+            latest_high=179.8,
+            latest_low=178.0,
+        )
+        self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
+        self.assertEqual(
+            updated["entry_window_closed_at"],
+            stopped_at.isoformat(),
+        )
+
+    def test_later_monitoring_events_do_not_overwrite_entry_window_close_timestamp(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        invalidated_at = NOW + timedelta(minutes=5)
+        updated, _ = advance_signal(
+            signal,
+            invalidated_at,
+            conditions_valid=False,
+        )
+        later, _ = advance_signal(
+            updated,
+            NOW + timedelta(minutes=10),
+            latest_price=179.5,
+            latest_high=180.0,
+            latest_low=179.0,
+        )
+        self.assertEqual(
+            later["entry_window_closed_at"],
+            invalidated_at.isoformat(),
+        )
+
     def test_expired_signal_continues_monitoring_until_a_price_level_is_touched(self):
         signal = build_signal_record(candidate(), NOW, 30)
         expired, event = advance_signal(signal, NOW + timedelta(minutes=30))
@@ -233,6 +327,74 @@ class SignalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
         self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
+
+    def test_replay_skips_bars_at_or_behind_persisted_cursor(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        signal["expires_at"] = (NOW + timedelta(hours=1)).isoformat()
+        signal["last_market_data_timestamp"] = "2026-11-21T12:15:00+00:00"
+        bars = [
+            {
+                "timestamp": "2026-11-21T12:00:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 177.0, "close": 179.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:30:00+00:00",
+                "open": 180.0, "high": 180.5, "low": 179.5, "close": 180.0,
+            },
+        ]
+
+        updated, event = advance_signal(
+            signal,
+            NOW + timedelta(minutes=45),
+            latest_price=180.0,
+            latest_high=180.5,
+            latest_low=179.5,
+            latest_data_timestamp=bars[-1]["timestamp"],
+            completed_bars=bars,
+        )
+
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ACTIVE")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            "2026-11-21T12:30:00+00:00",
+        )
+
+
+    def test_replays_intermediate_completed_bars_after_provider_delay(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        bars = [
+            {
+                "timestamp": "2026-11-21T12:00:00+00:00",
+                "open": 180.0, "high": 181.0, "low": 179.0, "close": 180.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:15:00+00:00",
+                "open": 180.0, "high": 180.5, "low": 177.5, "close": 179.0,
+            },
+            {
+                "timestamp": "2026-11-21T12:30:00+00:00",
+                "open": 179.0, "high": 180.0, "low": 179.0, "close": 179.5,
+            },
+        ]
+
+        updated, event = advance_signal(
+            signal,
+            NOW + timedelta(minutes=45),
+            latest_price=179.5,
+            latest_high=180.0,
+            latest_low=179.0,
+            latest_data_timestamp=bars[-1]["timestamp"],
+            completed_bars=bars,
+        )
+
+        self.assertEqual(event, "SIGNAL_INVALIDATED_STOP_LEVEL")
+        self.assertEqual(updated["status"], "INVALIDATED")
+        self.assertEqual(updated["monitor_status"], "STOP_TOUCHED")
+        self.assertEqual(
+            updated["last_market_data_timestamp"],
+            "2026-11-21T12:15:00+00:00",
+        )
 
     def test_out_of_order_candle_cannot_invalidate_signal(self):
         signal = build_signal_record(candidate(), NOW, 30)
@@ -415,6 +577,65 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertEqual(updated["status"], "EXPIRED")
         self.assertEqual(updated["monitor_status"], "ENDED")
 
+    def test_market_bar_after_monitoring_expiry_cannot_claim_target_touch(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        end = datetime.fromisoformat(signal["monitoring_expires_at"])
+        signal_expiry = datetime.fromisoformat(signal["expires_at"])
+        expired, event = advance_signal(signal, signal_expiry)
+        self.assertEqual(event, "SIGNAL_EXPIRED")
+        self.assertEqual(expired["monitor_status"], "ACTIVE")
+
+        after_end = end + timedelta(minutes=15)
+        updated, event = advance_signal(
+            expired,
+            after_end + timedelta(minutes=1),
+            latest_price=184.0,
+            latest_high=184.2,
+            latest_low=183.8,
+            latest_data_timestamp=after_end,
+        )
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ENDED")
+        self.assertEqual(updated["status"], "EXPIRED")
+
+    def test_delayed_market_bar_before_monitoring_expiry_is_still_processed(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        end = datetime.fromisoformat(signal["monitoring_expires_at"])
+        signal_expiry = datetime.fromisoformat(signal["expires_at"])
+        expired, event = advance_signal(signal, signal_expiry)
+        self.assertEqual(event, "SIGNAL_EXPIRED")
+        self.assertEqual(expired["monitor_status"], "ACTIVE")
+
+        final_valid_bar = end - timedelta(minutes=15)
+        updated, event = advance_signal(
+            expired,
+            end + timedelta(minutes=20),
+            latest_price=184.0,
+            latest_high=184.2,
+            latest_low=183.8,
+            latest_data_timestamp=final_valid_bar,
+        )
+        self.assertEqual(event, "TARGET_LEVEL_REACHED")
+        self.assertEqual(updated["monitor_status"], "TARGET_TOUCHED")
+        self.assertEqual(updated["status"], "EXPIRED")
+
+    def test_untimestamped_price_after_monitoring_expiry_cannot_claim_target(self):
+        signal = build_signal_record(candidate(), NOW, 30)
+        end = datetime.fromisoformat(signal["monitoring_expires_at"])
+        signal_expiry = datetime.fromisoformat(signal["expires_at"])
+        expired, event = advance_signal(signal, signal_expiry)
+        self.assertEqual(event, "SIGNAL_EXPIRED")
+        self.assertEqual(expired["monitor_status"], "ACTIVE")
+
+        updated, event = advance_signal(
+            expired,
+            end + timedelta(minutes=20),
+            latest_price=184.0,
+        )
+        self.assertIsNone(event)
+        self.assertEqual(updated["monitor_status"], "ENDED")
+        self.assertEqual(updated["status"], "EXPIRED")
+
     def test_stop_level_invalidates_without_claiming_position_closed(self):
         signal = build_signal_record(candidate(), NOW, 30)
         updated, event = advance_signal(signal, NOW + timedelta(minutes=5), 178.0)
@@ -467,9 +688,7 @@ class SignalLifecycleTests(unittest.TestCase):
         def fake_get(url, **kwargs):
             return FakeResponse({"result": remote.get("state")})
 
-        def fake_post(url, data=None, **kwargs):
-            remote["state"] = data.decode("utf-8")
-            return FakeResponse({"result": "OK"})
+        fake_post = fake_upstash_eval(remote)
 
         with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
             "signal_lifecycle.requests.post", side_effect=fake_post
@@ -526,6 +745,30 @@ class SignalLifecycleTests(unittest.TestCase):
                         "status": "PENDING",
                         "generated_at": "2026-01-01T00:00:00Z",
                     },
+                    "open_trade": {
+                        "signal_id": "open_trade",
+                        "status": "EXPIRED",
+                        "generated_at": "2026-01-01T00:00:00Z",
+                        "last_checked_at": "2026-01-02T00:00:00Z",
+                    },
+                    "waiting_trade": {
+                        "signal_id": "waiting_trade",
+                        "status": "INVALIDATED",
+                        "generated_at": "2026-01-01T00:00:00Z",
+                        "last_checked_at": "2026-01-02T00:00:00Z",
+                    },
+                },
+                "paper_forward": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {
+                        "open_trade": {"status": "OPEN"},
+                    },
+                },
+                "paper_forward_verified": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {
+                        "waiting_trade": {"status": "WAITING"},
+                    },
                 },
             })
         }
@@ -533,9 +776,7 @@ class SignalLifecycleTests(unittest.TestCase):
         def fake_get(url, **kwargs):
             return FakeResponse({"result": remote["state"]})
 
-        def fake_post(url, data=None, **kwargs):
-            remote["state"] = data.decode("utf-8")
-            return FakeResponse({"result": "OK"})
+        fake_post = fake_upstash_eval(remote)
 
         with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
             "signal_lifecycle.requests.post", side_effect=fake_post
@@ -552,10 +793,336 @@ class SignalLifecycleTests(unittest.TestCase):
         self.assertIn("pending", loaded["signals"])
         self.assertIn("pending_notification", loaded["signals"])
         self.assertIn("pending_notification_queue", loaded["signals"])
+        self.assertIn("open_trade", loaded["signals"])
+        self.assertIn("waiting_trade", loaded["signals"])
+
+
+    def test_upstash_prune_preserves_signals_with_active_isolated_paper_trades(self):
+        old = (NOW - timedelta(days=120)).isoformat()
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {
+                    "active-daily": {
+                        "signal_id": "active-daily",
+                        "status": "EXPIRED",
+                        "generated_at": old,
+                        "last_checked_at": old,
+                    },
+                    "active-lab": {
+                        "signal_id": "active-lab",
+                        "status": "INVALIDATED",
+                        "generated_at": old,
+                        "last_checked_at": old,
+                    },
+                    "unreferenced": {
+                        "signal_id": "unreferenced",
+                        "status": "EXPIRED",
+                        "generated_at": old,
+                        "last_checked_at": old,
+                    },
+                },
+                "paper_forward_1d": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {"active-daily": {"status": "OPEN"}},
+                },
+                "paper_forward_15m_verified": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {"active-lab": {"status": "WAITING"}},
+                },
+            })
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote),
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            removed = store.prune(now=NOW, retention_days=90)
+            loaded = store.load()
+
+        self.assertEqual(removed, 1)
+        self.assertIn("active-daily", loaded["signals"])
+        self.assertIn("active-lab", loaded["signals"])
+        self.assertNotIn("unreferenced", loaded["signals"])
+
+    def test_upstash_state_write_rejects_oversized_request_before_post(self):
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": None})
+
+        store = UpstashSignalStateStore(
+            "https://example.upstash.io",
+            "test-token",
+            max_request_bytes=100,
+        )
+        signal = build_signal_record(candidate(), NOW, 30)
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post"
+        ) as post_mock:
+            with self.assertRaisesRegex(ValueError, "request byte limit"):
+                store.upsert(signal)
+        post_mock.assert_not_called()
+
+    def test_upstash_state_request_limit_rejects_invalid_values(self):
+        for invalid in (True, 0, -1, 10_000_001, 1.5):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "between 1 and 10 MB"):
+                    UpstashSignalStateStore(
+                        "https://example.upstash.io",
+                        "test-token",
+                        max_request_bytes=invalid,
+                    )
+
+
+    def test_upstash_signal_store_rejects_unsafe_connection_settings(self):
+        invalid_configs = [
+            {"url": "http://example.upstash.io"},
+            {"url": "https://"},
+            {"token": 123},
+            {"key": ""},
+            {"timeout": float("nan")},
+            {"timeout": float("inf")},
+            {"timeout": True},
+        ]
+        for overrides in invalid_configs:
+            with self.subTest(overrides=overrides):
+                kwargs = {
+                    "url": "https://example.upstash.io",
+                    "token": "test-token",
+                }
+                kwargs.update(overrides)
+                with self.assertRaises(ValueError):
+                    UpstashSignalStateStore(**kwargs)
 
     def test_upstash_store_requires_credentials(self):
         with self.assertRaises(ValueError):
             UpstashSignalStateStore("", "")
+
+
+
+    def test_upstash_updates_both_paper_ledgers_with_one_atomic_write(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {"keep": {"signal_id": "keep", "status": "PENDING"}},
+            })
+        }
+        writes = []
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        fake_post = fake_upstash_eval(remote, writes=writes)
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post", side_effect=fake_post
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            diagnostic = {
+                "execution_mode": "PAPER_ONLY",
+                "trades": {"a": {"status": "OPEN"}},
+            }
+            verified = {
+                "execution_mode": "PAPER_ONLY",
+                "trades": {"b": {"status": "CLOSED"}},
+            }
+            store.update_paper_states(diagnostic, verified)
+
+        self.assertEqual(len(writes), 1)
+        loaded = json.loads(remote["state"])
+        self.assertIn("keep", loaded["signals"])
+        self.assertEqual(loaded["paper_forward"]["trades"]["a"]["status"], "OPEN")
+        self.assertEqual(
+            loaded["paper_forward_verified"]["trades"]["b"]["status"], "CLOSED"
+        )
+
+
+
+    def test_upstash_updates_daily_ledgers_without_overwriting_intraday_or_legacy(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {"keep": {"signal_id": "keep"}},
+                "paper_forward": {"execution_mode": "PAPER_ONLY", "trades": {"legacy": {"status": "CLOSED"}}},
+                "paper_forward_verified": {"execution_mode": "PAPER_ONLY", "trades": {}},
+                "paper_forward_15m": {"execution_mode": "PAPER_ONLY", "trades": {"lab": {"status": "OPEN"}}},
+                "paper_forward_15m_verified": {"execution_mode": "PAPER_ONLY", "trades": {}},
+            })
+        }
+        writes = []
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote, writes=writes),
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            daily = {"execution_mode": "PAPER_ONLY", "trades": {"daily-new": {"status": "OPEN"}}}
+            daily_verified = {"execution_mode": "PAPER_ONLY", "trades": {"daily-verified": {"status": "CLOSED"}}}
+            store.update_paper_states(daily, daily_verified, timeframe="1d")
+
+        loaded = json.loads(remote["state"])
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(loaded["paper_forward_1d"], daily)
+        self.assertEqual(loaded["paper_forward_1d_verified"], daily_verified)
+        self.assertEqual(loaded["paper_forward_15m"]["trades"]["lab"]["status"], "OPEN")
+        self.assertIn("legacy", loaded["paper_forward"]["trades"])
+        self.assertIn("keep", loaded["signals"])
+
+    def test_upstash_updates_intraday_ledgers_without_overwriting_daily(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {},
+                "paper_forward_1d": {"execution_mode": "PAPER_ONLY", "trades": {"daily": {"status": "OPEN"}}},
+                "paper_forward_1d_verified": {"execution_mode": "PAPER_ONLY", "trades": {}},
+            })
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote),
+        ):
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            lab = {"execution_mode": "PAPER_ONLY", "trades": {"lab-new": {"status": "WAITING"}}}
+            lab_verified = {"execution_mode": "PAPER_ONLY", "trades": {}}
+            store.update_paper_states(lab, lab_verified, timeframe="15m")
+
+        loaded = json.loads(remote["state"])
+        self.assertEqual(loaded["paper_forward_15m"], lab)
+        self.assertEqual(loaded["paper_forward_15m_verified"], lab_verified)
+        self.assertEqual(loaded["paper_forward_1d"]["trades"]["daily"]["status"], "OPEN")
+
+    def test_upstash_rejects_unsupported_paper_timeframe_before_write(self):
+        remote = {
+            "state": json.dumps({"schema_version": 1, "signals": {}})
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post"
+        ) as post:
+            store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+            ledger = {"execution_mode": "PAPER_ONLY", "trades": {}}
+            with self.assertRaisesRegex(ValueError, "timeframe"):
+                store.update_paper_states(ledger, ledger, timeframe="5m")
+
+        post.assert_not_called()
+
+    def test_upstash_cas_retries_and_preserves_a_concurrent_writer(self):
+        remote = {}
+        race = {"injected": False}
+
+        def inject_concurrent_update():
+            if race["injected"]:
+                return
+            payload = {
+                "schema_version": 1,
+                "signals": {},
+                "external_writer_marker": "preserved",
+            }
+            remote["state"] = json.dumps(payload, sort_keys=True)
+            race["injected"] = True
+
+        fake_post = fake_upstash_eval(
+            remote, before_compare=inject_concurrent_update
+        )
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote.get("state")})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post", side_effect=fake_post
+        ):
+            store = UpstashSignalStateStore(
+                "https://example.upstash.io", "test-token"
+            )
+            signal = build_signal_record(candidate(), NOW, 30)
+            self.assertTrue(store.upsert(signal))
+            loaded = store.load()
+
+        self.assertTrue(race["injected"])
+        self.assertEqual(loaded["external_writer_marker"], "preserved")
+        self.assertIn(signal["signal_id"], loaded["signals"])
+
+
+
+    def test_upstash_cas_fails_closed_after_bounded_conflicts(self):
+        remote = {
+            "state": json.dumps({"schema_version": 1, "signals": {}})
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote["state"]})
+
+        def always_conflict(url, data=None, **kwargs):
+            return FakeResponse({"result": 0})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post", side_effect=always_conflict
+        ) as post_mock:
+            store = UpstashSignalStateStore(
+                "https://example.upstash.io", "test-token"
+            )
+            signal = build_signal_record(candidate(), NOW, 30)
+            with self.assertRaisesRegex(RuntimeError, "changed repeatedly"):
+                store.upsert(signal)
+
+        self.assertEqual(post_mock.call_count, 5)
+        self.assertNotIn(signal["signal_id"], json.loads(remote["state"])["signals"])
+
+    def test_upstash_single_paper_ledger_cas_preserves_other_ledger(self):
+        remote = {
+            "state": json.dumps({
+                "schema_version": 1,
+                "signals": {},
+                "paper_forward_verified": {
+                    "execution_mode": "PAPER_ONLY",
+                    "trades": {"keep": {"status": "OPEN"}},
+                },
+            })
+        }
+
+        def fake_get(url, **kwargs):
+            return FakeResponse({"result": remote["state"]})
+
+        with patch("signal_lifecycle.requests.get", side_effect=fake_get), patch(
+            "signal_lifecycle.requests.post",
+            side_effect=fake_upstash_eval(remote),
+        ):
+            store = UpstashSignalStateStore(
+                "https://example.upstash.io", "test-token"
+            )
+            store.update_paper_state({
+                "execution_mode": "PAPER_ONLY",
+                "trades": {"new": {"status": "CLOSED"}},
+            })
+
+        loaded = json.loads(remote["state"])
+        self.assertEqual(
+            loaded["paper_forward_verified"]["trades"]["keep"]["status"], "OPEN"
+        )
+        self.assertEqual(
+            loaded["paper_forward"]["trades"]["new"]["status"], "CLOSED"
+        )
+
+    def test_upstash_atomic_paper_update_rejects_live_ledger(self):
+        store = UpstashSignalStateStore("https://example.upstash.io", "test-token")
+        with self.assertRaisesRegex(ValueError, "PAPER_ONLY"):
+            store.update_paper_states(
+                {"execution_mode": "LIVE"},
+                {"execution_mode": "PAPER_ONLY"},
+            )
 
 
 if __name__ == "__main__":

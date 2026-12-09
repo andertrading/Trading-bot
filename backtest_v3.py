@@ -16,6 +16,10 @@ from config import (
     INITIAL_CAPITAL_USD,
     ETORO_EXECUTION_TYPES,
     ETORO_MARKET_SPREAD_BPS,
+    EXECUTION_RR_TOLERANCE,
+    MAX_HOLD_BARS_BY_TIMEFRAME,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
 )
 from data_engine import (
     _is_trading_day,
@@ -39,8 +43,8 @@ from transaction_costs import (
 VERSION = "3.19"
 
 PERIODS = {
-    "15m": {"period": "60d", "max_bars": 32},
-    "1d": {"period": "2y", "max_bars": 60},
+    "15m": {"period": "60d", "max_bars": MAX_HOLD_BARS_BY_TIMEFRAME["15m"]},
+    "1d": {"period": "2y", "max_bars": MAX_HOLD_BARS_BY_TIMEFRAME["1d"]},
 }
 
 MIN_BARS = 220
@@ -64,12 +68,7 @@ def _parse_daily_lookback_days():
 
 BACKTEST_DAILY_LOOKBACK_DAYS = _parse_daily_lookback_days()
 
-MIN_EXECUTION_RR = 2.0
-RR_TOLERANCE = 1e-6
-
-# Evita ejecutar una entrada cuyo gap haya consumido más de la mitad
-# de la distancia de riesgo prevista entre la referencia y el stop.
-MIN_REMAINING_RISK_FRACTION = 0.5
+RR_TOLERANCE = EXECUTION_RR_TOLERANCE
 
 # ---------------------------------------------------------
 # REPRODUCIBILIDAD
@@ -235,7 +234,35 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 
+def _price_adjustment_policy_for_asset(asset, interval):
+    """Return the persisted OHLC adjustment policy for the selected market."""
+    if interval == "15m":
+        return "raw_unadjusted_intraday"
+    if asset in CRYPTO_ASSETS:
+        return "raw_unadjusted_crypto_spot"
+    return "split_adjusted_ohlc_no_dividend_adjustment"
+
+
 def _provider_for_asset(asset, interval):
+    if (
+        interval == "1d"
+        and asset in CRYPTO_ASSETS
+        and asset in {
+            item.strip().upper()
+            for item in os.getenv("BACKTEST_CRYPTO_YAHOO_ASSETS", "").split(",")
+            if item.strip()
+        }
+    ):
+        return "yahoo"
+    if (
+        interval == "1d"
+        and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
+        and os.getenv(
+            "BACKTEST_DAILY_YAHOO_FALLBACK", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
+        return "yahoo"
     if asset in LONDON_ASSETS and interval == "1d":
         if os.getenv(
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
@@ -488,7 +515,11 @@ def _load_snapshot(asset, ticker, interval):
         "adjustment_policy": (
             "raw_unadjusted_intraday"
             if interval == "15m"
-            else "split_adjusted_ohlc_no_dividend_adjustment"
+            else (
+                "raw_unadjusted_crypto_spot"
+                if asset in CRYPTO_ASSETS
+                else "split_adjusted_ohlc_no_dividend_adjustment"
+            )
         ),
         "price_adjustment_verified": True,
     }
@@ -501,7 +532,11 @@ def _load_snapshot(asset, ticker, interval):
                 f"recibido={metadata.get(key)}"
             )
 
-    if interval == "1d" and metadata.get("provider") == "twelvedata":
+    if (
+        interval == "1d"
+        and asset not in CRYPTO_ASSETS
+        and metadata.get("provider") == "twelvedata"
+    ):
         if (
             metadata.get("price_adjustment_verification_status")
             != "INDEPENDENTLY_VERIFIED"
@@ -685,6 +720,10 @@ def _load_snapshot(asset, ticker, interval):
         "volume_invalid_count_before_normalization": metadata.get(
             "volume_invalid_count_before_normalization"
         ),
+        # Counts above describe the complete persisted source. Research may
+        # truncate the frame to protect the locked holdout, so retain the
+        # original row count separately from the current frame length.
+        "volume_source_row_count": metadata.get("row_count"),
     })
 
     SNAPSHOT_MANIFEST.append(metadata)
@@ -1201,7 +1240,11 @@ def download_history(ticker, interval, asset=None):
         expected_adjustment = (
             "raw_unadjusted_intraday"
             if interval == "15m"
-            else "split_adjusted_ohlc_no_dividend_adjustment"
+            else (
+                "raw_unadjusted_crypto_spot"
+                if asset in CRYPTO_ASSETS
+                else "split_adjusted_ohlc_no_dividend_adjustment"
+            )
         )
         if data.attrs.get("data_provider") != expected_provider:
             raise ValueError("El motor no confirma el proveedor del histórico")
@@ -1211,6 +1254,7 @@ def download_history(ticker, interval, asset=None):
             raise ValueError("El ajuste de precios no está verificado")
         if (
             interval == "1d"
+            and asset not in CRYPTO_ASSETS
             and expected_provider == "twelvedata"
             and (
                 data.attrs.get("price_adjustment_verification_status")
@@ -1998,10 +2042,8 @@ def _simulate_candidate(
         "pnl_per_unit": round(pnl_per_unit, 6),
         "result_R": round(result_r, 4),
         "data_source": _provider_for_asset(asset, interval),
-        "price_adjustment_policy": (
-            "raw_unadjusted_intraday"
-            if interval == "15m"
-            else "split_adjusted_ohlc_no_dividend_adjustment"
+        "price_adjustment_policy": _price_adjustment_policy_for_asset(
+            asset, interval
         ),
         "costs_included": False,
         "known_fee_cost_model_applied": True,
@@ -2264,6 +2306,7 @@ def calculate_metrics(trades):
             return _empty_metrics()
 
     valid_trades = []
+    valid_trade_records = []
 
     for trade in records:
         if not isinstance(trade, dict):
@@ -2287,6 +2330,7 @@ def calculate_metrics(trades):
             continue
 
         valid_trades.append((result, duration))
+        valid_trade_records.append(trade)
 
     if not valid_trades:
         return _empty_metrics()
@@ -2315,7 +2359,7 @@ def calculate_metrics(trades):
 
     verified_results = [
         float(trade["verified_result_R"])
-        for trade in records
+        for trade in valid_trade_records
         if (
             isinstance(trade, dict)
             and trade.get("costs_complete") is True
@@ -2349,7 +2393,7 @@ def calculate_metrics(trades):
         "known_fee_adjusted_total_R": round(
             sum(
                 float(trade["result_R_after_known_fees"])
-                for trade in records
+                for trade in valid_trade_records
                 if isinstance(trade, dict)
                 and _is_finite_metric(trade.get("result_R_after_known_fees"))
             ),
@@ -2368,7 +2412,7 @@ def calculate_metrics(trades):
             round(
                 np.mean([
                     float(trade["result_R_after_known_fees"])
-                    for trade in records
+                    for trade in valid_trade_records
                     if isinstance(trade, dict)
                     and _is_finite_metric(trade.get("result_R_after_known_fees"))
                 ]),
@@ -2377,16 +2421,16 @@ def calculate_metrics(trades):
             if any(
                 isinstance(trade, dict)
                 and _is_finite_metric(trade.get("result_R_after_known_fees"))
-                for trade in records
+                for trade in valid_trade_records
             )
             else 0
         ),
         "trades_with_complete_costs": sum(
-            1 for trade in records
+            1 for trade in valid_trade_records
             if isinstance(trade, dict) and trade.get("costs_complete") is True
         ),
         "trades_with_unpriced_costs": sum(
-            1 for trade in records
+            1 for trade in valid_trade_records
             if isinstance(trade, dict) and trade.get("costs_complete") is False
         ),
     }

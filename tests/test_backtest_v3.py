@@ -21,6 +21,56 @@ class TestBacktestV3(unittest.TestCase):
         with patch.dict("os.environ", {}, clear=True):
             self.assertEqual(backtest_v3._provider_for_asset("CSPX", "1d"), "eodhd")
 
+    def test_opt_in_daily_yahoo_fallback_is_backtest_only(self):
+        with patch.dict(
+            os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"}
+        ):
+            for asset in ("TSLA", "NVDA", "AAPL", "MSFT", "TTWO"):
+                self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "yahoo")
+            for asset in ("CSPX", "CNDX"):
+                self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "eodhd")
+            for asset in ("BTC", "ETH", "SOL", "XLM", "XRP"):
+                self.assertEqual(backtest_v3._provider_for_asset(asset, "1d"), "twelvedata")
+            self.assertEqual(backtest_v3._provider_for_asset("AAPL", "15m"), "twelvedata")
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(backtest_v3._provider_for_asset("AAPL", "1d"), "twelvedata")
+
+    def test_trade_price_adjustment_policy_matches_asset_and_timeframe(self):
+        for asset, timeframe, expected in (
+            ("BTC", "1d", "raw_unadjusted_crypto_spot"),
+            ("ETH", "1d", "raw_unadjusted_crypto_spot"),
+            ("AAPL", "1d", "split_adjusted_ohlc_no_dividend_adjustment"),
+            ("BTC", "15m", "raw_unadjusted_intraday"),
+        ):
+            with self.subTest(asset=asset, timeframe=timeframe):
+                self.assertEqual(
+                    backtest_v3._price_adjustment_policy_for_asset(
+                        asset, timeframe
+                    ),
+                    expected,
+                )
+
+    def test_crypto_daily_twelvedata_history_uses_raw_policy_without_split_evidence(self):
+        data = self.make_data()
+        data.attrs.update({
+            "data_provider": "twelvedata",
+            "price_adjustment_policy": "raw_unadjusted_crypto_spot",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        })
+        with (
+            patch.object(backtest_v3, "BACKTEST_DATA_MODE", "download"),
+            patch.object(backtest_v3, "download_data", return_value=data),
+            patch.object(backtest_v3, "_save_snapshot", return_value=None),
+        ):
+            result = backtest_v3.download_history("BTC", "1d", asset="BTC")
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+
     def test_daily_lookback_reads_environment_value(self):
         with patch.dict(os.environ, {"BACKTEST_DAILY_LOOKBACK_DAYS": "1825"}):
             self.assertEqual(backtest_v3._parse_daily_lookback_days(), 1825)
@@ -734,6 +784,44 @@ class TestBacktestV3(unittest.TestCase):
         self.assertEqual(metrics["trades_with_unpriced_costs"], 2)
         self.assertIsNone(metrics["verified_cost_adjusted_total_R"])
         self.assertEqual(metrics["trades_with_verified_costs"], 0)
+
+    def test_metrics_exclude_invalid_trades_from_all_cost_adjusted_totals(self):
+        trades = [
+            {
+                "result_R": 1.0,
+                "duration_bars": 2,
+                "result_R_after_known_fees": 0.8,
+                "costs_complete": True,
+                "verified_result_R": 0.7,
+            },
+            {
+                # This row must not leak into fee metrics because its gross
+                # result is invalid, even though its cost fields look valid.
+                "result_R": float("nan"),
+                "duration_bars": 2,
+                "result_R_after_known_fees": 99.0,
+                "costs_complete": True,
+                "verified_result_R": 88.0,
+            },
+            {
+                "result_R": -1.0,
+                "duration_bars": 0,
+                "result_R_after_known_fees": -77.0,
+                "costs_complete": False,
+            },
+        ]
+
+        metrics = backtest_v3.calculate_metrics(trades)
+
+        self.assertEqual(metrics["trades"], 1)
+        self.assertAlmostEqual(metrics["total_R"], 1.0)
+        self.assertAlmostEqual(metrics["known_fee_adjusted_total_R"], 0.8)
+        self.assertAlmostEqual(metrics["known_fee_adjusted_average_R"], 0.8)
+        self.assertAlmostEqual(metrics["verified_cost_adjusted_total_R"], 0.7)
+        self.assertAlmostEqual(metrics["verified_cost_adjusted_average_R"], 0.7)
+        self.assertEqual(metrics["trades_with_verified_costs"], 1)
+        self.assertEqual(metrics["trades_with_complete_costs"], 1)
+        self.assertEqual(metrics["trades_with_unpriced_costs"], 0)
 
     def test_run_backtest_rejects_invalid_history_before_indicators(self):
         data = self.make_execution_data()

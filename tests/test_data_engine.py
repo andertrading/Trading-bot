@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import requests
 
 import data_engine as engine
 
@@ -648,9 +649,84 @@ class TestIncompleteCandles(unittest.TestCase):
 # FRESCURA DE DATOS DIARIOS
 # ---------------------------------------------------------------------
 
+class TestNextExpectedCompletedBars(unittest.TestCase):
+
+    def test_next_expected_completed_crypto_bar_timestamp(self):
+        expected = engine.next_expected_completed_bar_timestamp(
+            "BTC", "15m", "2026-12-08T10:00:00+00:00"
+        )
+        self.assertEqual(expected.isoformat(), "2026-12-08T10:15:00+00:00")
+
+        daily = engine.next_expected_completed_bar_timestamp(
+            "BTC", "1d", "2026-12-07T00:00:00+00:00"
+        )
+        self.assertEqual(daily.isoformat(), "2026-12-08T00:00:00+00:00")
+
+    def test_next_expected_completed_equity_bar_respects_exchange_sessions(self):
+        intraday = engine.next_expected_completed_bar_timestamp(
+            "AAPL", "15m", "2026-12-04T20:45:00+00:00"
+        )
+        self.assertEqual(intraday.isoformat(), "2026-12-07T14:30:00+00:00")
+
+        daily = engine.next_expected_completed_bar_timestamp(
+            "AAPL", "1d", "2026-12-04T00:00:00+00:00"
+        )
+        self.assertEqual(daily.isoformat(), "2026-12-07T00:00:00+00:00")
+
+        london_early_close = engine.next_expected_completed_bar_timestamp(
+            "CNDX", "15m", "2026-07-03T15:15:00+00:00"
+        )
+        self.assertEqual(
+            london_early_close.isoformat(), "2026-07-06T07:00:00+00:00"
+        )
+
+        ny_early_close = engine.next_expected_completed_bar_timestamp(
+            "AAPL", "15m", "2026-11-27T17:45:00+00:00"
+        )
+        self.assertEqual(
+            ny_early_close.isoformat(), "2026-11-30T14:30:00+00:00"
+        )
+
+    def test_last_intraday_session_bar_uses_exchange_close_and_excludes_crypto(self):
+        self.assertTrue(
+            engine.is_last_intraday_session_bar(
+                "AAPL", "2026-12-04T20:45:00+00:00"
+            )
+        )
+        self.assertFalse(
+            engine.is_last_intraday_session_bar(
+                "AAPL", "2026-12-04T20:30:00+00:00"
+            )
+        )
+        self.assertTrue(
+            engine.is_last_intraday_session_bar(
+                "CNDX", "2026-07-03T15:15:00+00:00"
+            )
+        )
+        self.assertFalse(
+            engine.is_last_intraday_session_bar(
+                "BTC", "2026-12-08T23:45:00+00:00"
+            )
+        )
+        self.assertFalse(
+            engine.is_last_intraday_session_bar(
+                "AAPL", "2026-11-22T10:15:00+00:00"
+            )
+        )
+
+    def test_next_expected_completed_bar_rejects_naive_cursor(self):
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            engine.next_expected_completed_bar_timestamp(
+                "BTC", "15m", "2026-12-08T10:00:00"
+            )
+
+
 class TestDailyDataFreshness(unittest.TestCase):
 
     def setUp(self):
+        self._asset_config_patch = patch.dict(engine.ASSETS, {symbol: {**engine.ASSETS[symbol], "enabled": True} for symbol in ("CSPX", "CNDX")})
+        self._asset_config_patch.start()
+        self.addCleanup(self._asset_config_patch.stop)
         self.df = make_ohlcv(
             pd.to_datetime(
                 [
@@ -1204,6 +1280,23 @@ class TestPriceAdjustmentMetadata(unittest.TestCase):
             "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
         )
 
+    def test_crypto_daily_twelvedata_uses_raw_spot_policy_without_split_evidence(self):
+        frame = make_ohlcv(
+            pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="D")
+        )
+        result = engine._attach_market_data_metadata(frame, "BTC", "1d")
+        self.assertEqual(result.attrs["data_provider"], "twelvedata")
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "NOT_APPLICABLE_CRYPTO_SPOT",
+        )
+        self.assertIsNone(result.attrs["price_adjustment_verification_source"])
+
     def test_twelvedata_intraday_raw_mode_remains_documented(self):
         frame = make_ohlcv(
             pd.date_range("2026-11-18T14:30:00Z", periods=5, freq="15min")
@@ -1465,7 +1558,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
         self.assertEqual(request.call_args.args[0]["exchange"], "NASDAQ")
         self.assertEqual(request.call_args.args[0]["mic_code"], "XNAS")
 
-    def test_daily_requests_explicit_split_adjustment_and_intraday_raw(self):
+    def test_crypto_requests_raw_adjustment_for_daily_and_intraday(self):
         class Response:
             def __init__(self, payload):
                 self.payload = payload
@@ -1476,7 +1569,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
             def json(self):
                 return self.payload
 
-        for interval, expected_adjust in (("1d", "splits"), ("15m", "none")):
+        for interval, expected_adjust in (("1d", "none"), ("15m", "none")):
             with self.subTest(interval=interval):
                 if interval == "1d":
                     index = pd.date_range(
@@ -1539,6 +1632,210 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                     expected_adjust,
                 )
 
+    def test_stock_symbol_404_retries_without_listing_filters_and_revalidates_metadata(self):
+        class ErrorResponse:
+            status_code = 404
+            reason = "Not Found"
+
+            @staticmethod
+            def json():
+                return {
+                    "code": 404,
+                    "message": "symbol or figi parameter is missing or invalid",
+                }
+
+        class SuccessResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        error = requests.HTTPError("404 Client Error")
+        error.response = ErrorResponse()
+        index = pd.date_range(
+            "2026-01-01T00:00:00Z",
+            periods=220,
+            freq="D",
+        )
+        values = [
+            {
+                "datetime": timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+                "open": "100",
+                "high": "102",
+                "low": "99",
+                "close": "101",
+                "volume": "1000",
+            }
+            for timestamp in index
+        ]
+        payload = {
+            "meta": {
+                "symbol": "TSLA",
+                "currency": "USD",
+                "exchange": "NASDAQ",
+                "mic_code": "XNAS",
+                "type": "Common Stock",
+                "exchange_timezone": "America/New_York",
+            },
+            "values": values,
+        }
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "test"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=[error, SuccessResponse(payload)],
+            ) as request,
+            patch.object(
+                engine,
+                "_remove_incomplete_candle",
+                side_effect=lambda frame, timeframe, asset: frame,
+            ),
+            patch.object(engine, "_has_daily_gaps", return_value=False),
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args[0]["exchange"], "NASDAQ")
+        self.assertEqual(request.call_args_list[0].args[0]["mic_code"], "XNAS")
+        self.assertNotIn("exchange", request.call_args_list[1].args[0])
+        self.assertNotIn("mic_code", request.call_args_list[1].args[0])
+
+    def test_http_failure_logs_status_without_exposing_api_key(self):
+        class Response:
+            status_code = 401
+            reason = "Unauthorized"
+
+        error = requests.HTTPError("401 Client Error")
+        error.response = Response()
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret-test-key"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        output = "\n".join(captured.output)
+        self.assertIn("exception=HTTPError", output)
+        self.assertIn("status=401", output)
+        self.assertIn("reason=Unauthorized", output)
+        self.assertNotIn("secret-test-key", output)
+
+    def test_transport_failure_logs_exception_class_without_request_url(self):
+        error = requests.ConnectionError(
+            "connection failed for https://api.twelvedata.com/time_series?apikey=secret"
+        )
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        output = "\\n".join(captured.output)
+        self.assertIn("exception=ConnectionError", output)
+        self.assertIn("status=sin respuesta HTTP", output)
+        self.assertNotIn("secret", output)
+
+    def test_http_404_logs_sanitized_provider_error_message(self):
+        class Response:
+            status_code = 404
+            reason = "Not Found"
+
+            @staticmethod
+            def json():
+                return {
+                    "code": 404,
+                    "message": "Symbol not found; credential secret-test-key",
+                }
+
+        error = requests.HTTPError("404 Client Error")
+        error.response = Response()
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret-test-key"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        output = "\\n".join(captured.output)
+        self.assertIn("status=404", output)
+        self.assertIn("api_code=404", output)
+        self.assertIn("Symbol not found", output)
+        self.assertIn("[REDACTED]", output)
+        self.assertNotIn("secret-test-key", output)
+
+
+    def test_rate_limit_logs_http_429_without_retrying_or_leaking_key(self):
+        class Response:
+            status_code = 429
+            reason = "Too Many Requests"
+
+        error = requests.HTTPError("429 Client Error")
+        error.response = Response()
+
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret"}),
+            patch.object(
+                engine,
+                "_twelvedata_request",
+                side_effect=error,
+            ) as request,
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA",
+                engine.ASSETS["TSLA"],
+                "1d",
+            )
+
+        self.assertIsNone(result)
+        request.assert_called_once()
+        output = "\\n".join(captured.output)
+        self.assertIn("status=429", output)
+        self.assertIn("reason=Too Many Requests", output)
+        self.assertNotIn("secret", output)
+
 
 # ---------------------------------------------------------------------
 # HUECOS EN HISTÓRICOS DIARIOS
@@ -1580,6 +1877,31 @@ class TestDailyGaps(unittest.TestCase):
         ])
         self.assertFalse(engine._has_daily_gaps(df, "ETH"))
 
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
+    def test_extended_history_still_ignores_crypto_gap_outside_retained_lookback(self):
+        df = self.make_daily([
+            "2020-11-12",
+            "2020-11-15",
+            "2026-11-19",
+            "2026-11-20",
+        ])
+        self.assertFalse(engine._has_daily_gaps(df, "ETH"))
+
+    @patch.dict(os.environ, {
+        "BACKTEST_EXTENDED_DAILY_HISTORY": "true",
+        "BACKTEST_DAILY_LOOKBACK_DAYS": "730",
+    })
+    def test_extended_history_still_rejects_crypto_gap_inside_retained_lookback(self):
+        df = self.make_daily([
+            "2026-11-16",
+            "2026-11-18",
+            "2026-11-19",
+            "2026-11-20",
+        ])
+        with self.assertLogs("data_engine", level="ERROR") as captured:
+            self.assertTrue(engine._has_daily_gaps(df, "ETH"))
+        self.assertIn("anterior=2026-11-16T00:00:00+00:00", "\\n".join(captured.output))
+
 
     def test_accepts_us_weekend_gap(self):
         df = self.make_daily([
@@ -1587,6 +1909,17 @@ class TestDailyGaps(unittest.TestCase):
             "2026-11-23",
         ])
         self.assertFalse(engine._has_daily_gaps(df, "TSLA"))
+
+    def test_rejects_daily_candle_on_us_market_holiday(self):
+        df = self.make_daily([
+            "2025-12-24",
+            "2025-12-25",
+            "2025-12-26",
+        ])
+        with self.assertLogs("data_engine", level="ERROR") as captured:
+            self.assertTrue(engine._has_daily_gaps(df, "TTWO"))
+        self.assertIn("DÍA NO OPERATIVO", "\\n".join(captured.output))
+        self.assertIn("2025-12-25", "\\n".join(captured.output))
 
     def test_rejects_missing_us_trading_session(self):
         df = self.make_daily([
@@ -2204,11 +2537,19 @@ class TestYahooDownload(unittest.TestCase):
         self.assertGreater(second_period, first_period)
 
     def test_discards_incomplete_daily_candle_before_ohlc_validation(self):
-        index = pd.bdate_range(
+        # Build actual London exchange sessions, not weekdays: weekday-only
+        # fixtures include holidays that the daily validator now correctly rejects.
+        candidates = pd.bdate_range(
             end="2026-11-19",
-            periods=221,
+            periods=400,
             tz="UTC",
         )
+        index = pd.DatetimeIndex([
+            timestamp
+            for timestamp in candidates
+            if engine._is_trading_day(timestamp.date(), "CSPX")
+        ][-221:])
+        self.assertEqual(len(index), 221)
         values = {
             "open": [100.0] * len(index),
             "high": [102.0] * len(index),
@@ -2502,6 +2843,11 @@ class TestDataTimestamp(unittest.TestCase):
 
 class TestAutomatedScanSchedulingHelpers(unittest.TestCase):
 
+    def setUp(self):
+        self._asset_config_patch = patch.dict(engine.ASSETS, {symbol: {**engine.ASSETS[symbol], "enabled": True} for symbol in ("CSPX", "CNDX")})
+        self._asset_config_patch.start()
+        self.addCleanup(self._asset_config_patch.stop)
+
     def test_market_sessions_use_configured_exchange_calendar_holidays(self):
         self.assertFalse(engine._is_trading_day(date(2026, 11, 26), "AAPL"))
         self.assertFalse(engine._is_trading_day(date(2026, 12, 25), "CSPX"))
@@ -2754,6 +3100,9 @@ class TestExtendedDailyYahooCleaning(unittest.TestCase):
 
 class TestExtendedDailyHistoryIsBacktestOnly(unittest.TestCase):
     def setUp(self):
+        self._asset_config_patch = patch.dict(engine.ASSETS, {symbol: {**engine.ASSETS[symbol], "enabled": True} for symbol in ("CSPX", "CNDX")})
+        self._asset_config_patch.start()
+        self.addCleanup(self._asset_config_patch.stop)
         engine._data_cache.clear()
 
     @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
@@ -2776,12 +3125,12 @@ class TestExtendedDailyHistoryIsBacktestOnly(unittest.TestCase):
         self.assertEqual(result.attrs["data_provider"], "yahoo")
         self.assertTrue(result.attrs["price_adjustment_verified"])
 
-    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "false"})
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "false", "BACKTEST_DAILY_YAHOO_FALLBACK": "true"})
     @patch.object(engine, "_get_cached_data", return_value=None)
     @patch.object(engine, "_download_yahoo")
     @patch.object(engine, "download_eodhd_daily")
     @patch.object(engine, "_save_cached_data")
-    def test_live_london_daily_keeps_eodhd(
+    def test_london_daily_keeps_eodhd_when_yahoo_fallback_is_enabled(
         self, save_cache, eodhd, yahoo, get_cache
     ):
         frame = make_ohlcv(pd.bdate_range("2025-01-01", periods=260, tz="UTC"))
@@ -2962,6 +3311,97 @@ class TestTwelveDataDateRangeFormatting(unittest.TestCase):
 
 
 
+
+    @patch.dict(os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"})
+    @patch.object(engine, "_get_cached_data", return_value=None)
+    @patch.object(engine, "_save_cached_data")
+    @patch.object(engine, "_download_yahoo")
+    def test_opt_in_daily_backtest_uses_yahoo_for_equities_without_changing_live_provider(
+        self, download_yahoo, save_cache, get_cache
+    ):
+        index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
+        frame = pd.DataFrame(
+            {
+                "Open": np.full(len(index), 100.0),
+                "High": np.full(len(index), 102.0),
+                "Low": np.full(len(index), 99.0),
+                "Close": np.full(len(index), 101.0),
+                "Volume": np.full(len(index), 1000.0),
+            },
+            index=index,
+        )
+        download_yahoo.return_value = frame
+
+        with patch.object(engine, "_has_daily_gaps", return_value=False):
+            result = engine.download_data("AAPL", "1d")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "yahoo")
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        download_yahoo.assert_called_once_with("AAPL", engine._asset_config("AAPL"), "1d")
+        save_cache.assert_called_once()
+
+    @patch.dict(os.environ, {"BACKTEST_DAILY_YAHOO_FALLBACK": "true"})
+    @patch.object(engine, "_get_cached_data", return_value=None)
+    @patch.object(engine, "_save_cached_data")
+    @patch.object(engine, "_download_twelvedata")
+    @patch.object(engine, "_download_yahoo")
+    def test_opt_in_yahoo_fallback_does_not_override_crypto_daily_provider(
+        self, download_yahoo, download_twelvedata, save_cache, get_cache
+    ):
+        index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
+        frame = make_ohlcv(index)
+        download_twelvedata.return_value = frame
+
+        result = engine.download_data("BTC", "1d")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "twelvedata")
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+        download_twelvedata.assert_called_once_with(
+            "BTC", engine._asset_config("BTC"), "1d"
+        )
+        download_yahoo.assert_not_called()
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(engine, "_get_cached_data", return_value=None)
+    @patch.object(engine, "_save_cached_data")
+    @patch.object(engine, "_download_twelvedata")
+    def test_daily_live_provider_remains_twelvedata_when_backtest_fallback_is_off(
+        self, download_twelvedata, save_cache, get_cache
+    ):
+        index = pd.date_range("2025-01-01", periods=230, freq="D", tz="UTC")
+        frame = pd.DataFrame(
+            {
+                "Open": np.full(len(index), 100.0),
+                "High": np.full(len(index), 102.0),
+                "Low": np.full(len(index), 99.0),
+                "Close": np.full(len(index), 101.0),
+                "Volume": np.full(len(index), 1000.0),
+            },
+            index=index,
+        )
+        download_twelvedata.return_value = frame
+
+        result = engine.download_data("BTC", "1d")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "twelvedata")
+        self.assertTrue(result.attrs["price_adjustment_verified"])
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+        self.assertEqual(
+            result.attrs["price_adjustment_verification_status"],
+            "NOT_APPLICABLE_CRYPTO_SPOT",
+        )
+        download_twelvedata.assert_called_once_with("BTC", engine._asset_config("BTC"), "1d")
+        save_cache.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -2997,9 +3437,35 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(metadata["ohlc_repair_source_ticker"], "CSSPX.SW")
         self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
 
-    def test_rejects_repair_when_same_date_close_deviation_exceeds_limit(self):
+    def test_uses_open_anchor_when_close_deviation_exceeds_limit(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
-        self.alternate.loc[self.bad_date, "Close"] = 102.0
+        self.alternate.loc[self.bad_date, "Close"] = 102.5
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            self.primary, self.alternate, "CSPX", "CSSPX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(metadata["ohlc_repair_count"], 1)
+        self.assertIn("Open fallback", metadata["ohlc_repair_comparison_policy"])
+
+    def test_uses_open_anchor_when_alternate_close_is_missing(self):
+        self.primary.loc[self.bad_date, "Low"] = 101.5
+        self.alternate.loc[self.bad_date, "Close"] = np.nan
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            self.primary, self.alternate, "CSPX", "CSSPX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertIsNone(metadata["ohlc_repair_max_close_deviation_pct"])
+
+    def test_rejects_repair_when_no_common_close_or_open_anchor_matches(self):
+        self.primary.loc[self.bad_date, "Low"] = 101.5
+        self.alternate.loc[self.bad_date, "Open"] = 103.0
+        self.alternate.loc[self.bad_date, "Close"] = 103.0
 
         repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
             self.primary, self.alternate, "CSPX", "CSSPX.SW"
@@ -3008,7 +3474,7 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertIsNone(repaired)
         self.assertIsNone(metadata)
 
-    def test_rejects_repair_when_trusted_high_deviates_even_if_close_matches(self):
+    def test_ignores_cross_venue_high_difference_and_retains_trusted_lse_field(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
         self.alternate.loc[self.bad_date, "High"] = 104.0
 
@@ -3016,8 +3482,43 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
             self.primary, self.alternate, "CSPX", "CSSPX.SW"
         )
 
-        self.assertIsNone(repaired)
-        self.assertIsNone(metadata)
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(repaired.loc[self.bad_date, "High"], 102.0)
+        self.assertEqual(metadata["ohlc_repair_count"], 1)
+        self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
+
+    def test_repairs_eight_percent_of_rows_when_each_close_is_corroborated(self):
+        index = pd.bdate_range("2016-01-01", periods=2511, tz="UTC")
+        primary = make_ohlcv(index)
+        alternate = make_ohlcv(index)
+        bad_rows = index[:210]
+        primary.loc[bad_rows, "Low"] = 101.5
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            primary, alternate, "CNDX", "CSNDX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(metadata["ohlc_repair_count"], 210)
+        self.assertEqual(metadata["ohlc_repair_source_ticker"], "CSNDX.SW")
+        self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
+
+    def test_repairs_from_trusted_alternate_field_when_an_unrelated_field_is_bad(self):
+        self.primary.loc[self.bad_date, "Low"] = 101.5
+        # The alternate Open is outside its own High/Low range, but its Low
+        # and Close remain structurally trustworthy for this targeted repair.
+        self.alternate.loc[self.bad_date, "Open"] = 103.0
+
+        repaired, metadata = engine._patch_incoherent_daily_ohlc_from_alternate(
+            self.primary, self.alternate, "CSPX", "CSSPX.SW"
+        )
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(repaired.loc[self.bad_date, "Open"], 100.0)
+        self.assertEqual(metadata["ohlc_repair_count"], 1)
+        self.assertFalse(engine._invalid_ohlc_mask(repaired).any())
 
     def test_rejects_repair_when_alternate_bar_is_structurally_invalid(self):
         self.primary.loc[self.bad_date, "Low"] = 101.5
@@ -3029,6 +3530,34 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
 
         self.assertIsNone(repaired)
         self.assertIsNone(metadata)
+
+    def test_chart_daily_builder_normalizes_exchange_local_dates(self):
+        timestamps = [
+            int(pd.Timestamp("2026-03-02T14:30:00Z").timestamp()),
+            int(pd.Timestamp("2026-03-03T14:30:00Z").timestamp()),
+        ]
+        quote = {
+            "open": [100.0, 101.0],
+            "high": [102.0, 103.0],
+            "low": [99.0, 100.0],
+            "close": [101.0, 102.0],
+            "volume": [1000, 1100],
+        }
+
+        result = engine._yahoo_chart_daily_history(
+            timestamps, quote, "Europe/London"
+        )
+
+        self.assertIsNotNone(result)
+        self.assertTrue(
+            result.index.equals(
+                pd.DatetimeIndex([
+                    "2026-03-02T00:00:00Z",
+                    "2026-03-03T00:00:00Z",
+                ])
+            )
+        )
+        self.assertEqual(list(result.columns), engine.COLUMNS)
 
     @patch.object(engine, "_download_yahoo_daily_history")
     @patch.object(engine.requests, "get")
@@ -3125,6 +3654,240 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertFalse(engine._invalid_ohlc_mask(result).any())
         self.assertEqual(result.loc[self.bad_date, "Low"], 99.0)
         self.assertEqual(result.attrs["ohlc_repair_count"], 1)
-        self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSSPX.SW")
+        self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "CSPX.L")
+        self.assertIn(
+            "same-ticker Yahoo chart endpoint",
+            result.attrs["price_source_detail"],
+        )
         self.assertEqual(download_history.call_count, 1)
+        download_alternate.assert_not_called()
+
+    @patch.dict(os.environ, {
+        "BACKTEST_EXTENDED_DAILY_HISTORY": "true",
+        "BACKTEST_DAILY_LOOKBACK_DAYS": "1825",
+    })
+    @patch.object(engine, "_has_daily_gaps", return_value=False)
+    @patch.object(engine, "_remove_incomplete_candle", side_effect=lambda frame, interval, asset: frame)
+    @patch.object(engine, "_download_twelvedata")
+    @patch.object(engine, "_download_yahoo_alternate_daily", return_value=None)
+    @patch.object(engine, "_download_yahoo_daily_history")
+    @patch.object(engine.requests, "get")
+    @patch.object(engine, "datetime", FrozenDateTime)
+    def test_extended_yahoo_uses_verified_twelvedata_listing_as_last_repair_source(
+        self,
+        request_get,
+        download_history,
+        download_alternate,
+        download_twelvedata,
+        remove_incomplete,
+        has_gaps,
+    ):
+        primary = make_ohlcv(self.index)
+        primary.loc[self.bad_date, "Low"] = 101.5
+        twelve_data = make_ohlcv(self.index)
+        download_history.return_value = primary
+        download_twelvedata.return_value = twelve_data
+
+        timestamps = [int(value.timestamp()) for value in self.index]
+        lows = [99.0] * len(timestamps)
+        lows[self.index.get_loc(self.bad_date)] = 101.5
+        payload = {
+            "chart": {
+                "error": None,
+                "result": [{
+                    "meta": {
+                        "currency": "USD",
+                        "fullExchangeName": "London Stock Exchange",
+                        "exchangeTimezoneName": "Europe/London",
+                    },
+                    "timestamp": timestamps,
+                    "indicators": {
+                        "quote": [{
+                            "open": [100.0] * len(timestamps),
+                            "high": [102.0] * len(timestamps),
+                            "low": lows,
+                            "close": [101.0] * len(timestamps),
+                            "volume": [1000] * len(timestamps),
+                        }],
+                    },
+                }],
+            },
+        }
+        response = type("Response", (), {
+            "status_code": 200,
+            "raise_for_status": lambda self: None,
+            "json": lambda self: payload,
+        })()
+        request_get.return_value = response
+
+        config = {
+            "yahoo": "CSPX.L",
+            "currency": "USD",
+            "type": "ETF",
+            "twelvedata_exchange": "London Stock Exchange",
+            "twelvedata_mic_code": "XLON",
+        }
+        result = engine._download_yahoo("CSPX", config, "1d")
+
+        self.assertIsNotNone(result)
+        self.assertFalse(engine._invalid_ohlc_mask(result).any())
+        self.assertEqual(result.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "Twelve Data:CSPX")
+        self.assertIn(
+            "same-listing Twelve Data",
+            result.attrs["price_source_detail"],
+        )
+        download_twelvedata.assert_called_once_with("CSPX", config, "1d", repair_only=True)
         download_alternate.assert_called_once()
+
+class TestYahooExtendedRepairScope(unittest.TestCase):
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
+    def test_same_isin_six_repair_is_limited_to_london_etfs(self):
+        self.assertTrue(engine._yahoo_repair_enabled("1d", "CSPX"))
+        self.assertTrue(engine._yahoo_repair_enabled("1d", "CNDX"))
+        for asset in ("BTC", "ETH", "SOL", "XLM", "XRP", "TSLA", "AAPL"):
+            with self.subTest(asset=asset):
+                self.assertFalse(engine._yahoo_repair_enabled("1d", asset))
+
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
+    def test_same_isin_repair_is_not_used_for_intraday(self):
+        self.assertFalse(engine._yahoo_repair_enabled("15m", "CSPX"))
+        self.assertFalse(engine._yahoo_repair_enabled("15m", "BTC"))
+
+    @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "false"})
+    def test_same_isin_repair_remains_disabled_without_backtest_opt_in(self):
+        self.assertFalse(engine._yahoo_repair_enabled("1d", "CSPX"))
+
+
+
+class TestCryptoDailyResearchSourceOverride(unittest.TestCase):
+
+    @patch.dict(os.environ, {
+        "BACKTEST_EXTENDED_DAILY_HISTORY": "true",
+        "BACKTEST_CRYPTO_YAHOO_ASSETS": "ETH",
+    })
+    def test_eth_daily_uses_explicit_yahoo_source_only_in_research(self):
+        index = pd.date_range(
+            "2025-01-01T00:00:00Z",
+            periods=220,
+            freq="D",
+        )
+        expected = make_ohlcv(index)
+
+        with (
+            patch.object(
+                engine,
+                "ASSETS",
+                {"ETH": {"enabled": True, "currency": "USD", "yahoo": "ETH-USD"}},
+            ),
+            patch.object(engine, "CRYPTO_ASSETS", {"ETH"}),
+            patch.object(engine, "PROVIDER_MAP", {"ETH": "twelvedata"}),
+            patch.object(engine, "_get_cached_data", return_value=None),
+            patch.object(engine, "_download_yahoo", return_value=expected) as yahoo,
+            patch.object(engine, "_save_cached_data"),
+        ):
+            result = engine.download_data("ETH", "1d")
+
+        yahoo.assert_called_once_with(
+            "ETH",
+            {"enabled": True, "currency": "USD", "yahoo": "ETH-USD"},
+            "1d",
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.attrs["data_provider"], "yahoo")
+        self.assertEqual(
+            result.attrs["price_adjustment_policy"],
+            "raw_unadjusted_crypto_spot",
+        )
+
+
+
+class TestTwelveDataSparseRepairQuotes(unittest.TestCase):
+    def test_sparse_valid_quotes_are_accepted_without_full_history_or_continuity(self):
+        index = pd.to_datetime([
+            "2026-01-05T00:00:00Z",
+            "2026-01-07T00:00:00Z",
+            "2026-01-08T00:00:00Z",
+        ])
+        frame = make_ohlcv(index)
+        frame.loc[index[1], "Low"] = 103.0  # Invalid quote is excluded, not repaired.
+        result = engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(list(result.index), [index[0], index[2]])
+        self.assertFalse(engine._invalid_ohlc_mask(result).any())
+
+    def test_sparse_repair_quotes_reject_conflicting_duplicate_dates(self):
+        index = pd.to_datetime([
+            "2026-01-05T00:00:00Z",
+            "2026-01-05T12:00:00Z",
+        ])
+        frame = make_ohlcv(index)
+        frame.iloc[1, frame.columns.get_loc("High")] = 111.0
+        frame.iloc[1, frame.columns.get_loc("Close")] = 110.0
+
+        result = engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
+
+        self.assertIsNone(result)
+
+    def test_sparse_repair_quotes_reject_when_no_valid_bar_exists(self):
+        index = pd.date_range("2026-01-05", periods=2, freq="D", tz="UTC")
+        frame = make_ohlcv(index)
+        frame["High"] = 98.0
+
+        self.assertIsNone(
+            engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
+        )
+
+
+    def test_repair_only_adapter_accepts_sparse_verified_listing_quotes(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        values = [
+            {"datetime": "2026-01-05", "open": "100", "high": "102", "low": "99", "close": "101", "volume": "1000"},
+            {"datetime": "2026-01-07", "open": "100", "high": "98", "low": "99", "close": "101", "volume": "1000"},
+            {"datetime": "2026-01-08", "open": "100", "high": "103", "low": "99", "close": "102", "volume": "1000"},
+        ]
+        payload = {
+            "meta": {
+                "symbol": "CSPX",
+                "currency": "USD",
+                "exchange": "London Stock Exchange",
+                "mic_code": "XLON",
+                "type": "ETF",
+                "exchange_timezone": "Europe/London",
+            },
+            "values": values,
+        }
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "test"}),
+            patch.object(engine, "_twelvedata_request", return_value=Response(payload)) as request,
+            patch.object(
+                engine,
+                "_remove_incomplete_candle",
+                side_effect=lambda frame, interval, asset: frame,
+            ),
+            patch.object(engine, "_has_daily_gaps", side_effect=AssertionError("repair-only must not require continuity")),
+        ):
+            result = engine._download_twelvedata(
+                "CSPX",
+                engine.ASSETS["CSPX"],
+                "1d",
+                repair_only=True,
+            )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result), 2)
+        self.assertFalse(engine._invalid_ohlc_mask(result).any())
+        self.assertEqual(request.call_args.args[0]["adjust"], "splits")
+        self.assertEqual(request.call_args.args[0]["exchange"], "London Stock Exchange")
+        self.assertEqual(request.call_args.args[0]["mic_code"], "XLON")

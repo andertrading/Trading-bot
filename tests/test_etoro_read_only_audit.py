@@ -190,7 +190,7 @@ class ReadOnlyAuditTests(unittest.TestCase):
             for item in report["instrument_resolution"]
         }
         self.assertEqual(actual, expected)
-        self.assertEqual(actual["CSPX"], "ETF")
+        self.assertNotIn("CSPX", actual)
         self.assertEqual(actual["TSLA"], "STOCK")
         self.assertEqual(actual["BTC"], "CRYPTO")
 

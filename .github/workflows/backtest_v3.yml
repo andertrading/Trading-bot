@@ -1,10 +1,16 @@
-
 name: Trading Bot 3.0 - Backtest
 
 on:
   # Manual para no agotar los límites diarios de los proveedores gratuitos.
-  # La suite de tests sigue ejecutándose automáticamente en cada PR y push.
+  # Permite ejecutar un universo explícito cuando un proveedor bloquea
+  # temporalmente uno o varios activos; vacío conserva el universo completo.
   workflow_dispatch:
+    inputs:
+      assets:
+        description: "Activos separados por comas (vacío = todos los activos habilitados)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -12,11 +18,17 @@ permissions:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     env:
       BACKTEST_DATA_MODE: download
       BACKTEST_SNAPSHOT_DIR: historicos_backtest_v3
+      BACKTEST_DAILY_YAHOO_FALLBACK: "true"
+      BACKTEST_CRYPTO_YAHOO_ASSETS: "ETH"
+      BACKTEST_EXTENDED_DAILY_HISTORY: "true"
+      # Historical research only: use the maximum supported 10-year daily window.
+      BACKTEST_DAILY_LOOKBACK_DAYS: "3650"
+      BACKTEST_ASSETS: ${{ inputs.assets || '' }}
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
 
@@ -40,7 +52,9 @@ jobs:
           python -c "import pandas, numpy, yfinance; print('Pandas:', pandas.__version__); print('NumPy:', numpy.__version__); print('yfinance:', yfinance.__version__)"
 
       - name: Ejecutar backtest
-        run: python backtest_v3.py
+        run: |
+          echo "Universo solicitado: ${BACKTEST_ASSETS:-todos los activos habilitados}"
+          python backtest_v3.py
 
       - name: Comprobar resultados
         run: |
@@ -108,42 +122,104 @@ jobs:
           print(f"Snapshots verificados: {len(snapshots)}")
           PY
 
-      - name: Reproducir snapshots y validar metadatos
+      - name: Reproducir snapshots disponibles y reconciliar exclusiones
         env:
           BACKTEST_DATA_MODE: replay
         run: |
           python - <<'PY'
+          import csv
+          import json
           import backtest_v3
 
           assets = backtest_v3.get_assets()
           timeframes = backtest_v3.get_timeframes()
-          expected = len(assets) * len(timeframes)
-          verified = 0
+          expected = {
+              (asset, interval): ticker
+              for asset, ticker in assets
+              for interval in timeframes
+          }
 
-          for asset, ticker in assets:
-              for interval in timeframes:
-                  frame = backtest_v3.download_history(
-                      ticker, interval, asset=asset
-                  )
-                  if frame is None or frame.empty:
-                      reason = backtest_v3.DOWNLOAD_ERRORS.get(
-                          (ticker, interval), "snapshot no disponible"
-                      )
-                      raise SystemExit(
-                          f"Replay rechazado: {asset} {interval}: {reason}"
-                      )
-                  verified += 1
+          manifest_path = backtest_v3.SNAPSHOT_DIR / "manifest.json"
+          with open(manifest_path, encoding="utf-8") as file:
+              snapshots = json.load(file)
 
-          if verified != expected:
-              raise SystemExit(
-                  f"Snapshots reproducidos {verified}/{expected}"
+          available = {}
+          for item in snapshots:
+              key = (
+                  str(item.get("asset", "")).upper(),
+                  str(item.get("timeframe", "")).lower(),
               )
+              if key not in expected:
+                  raise SystemExit(f"Snapshot fuera del universo solicitado: {key}")
+              if key in available:
+                  raise SystemExit(f"Snapshot duplicado: {key}")
+              available[key] = expected[key]
+
+          errors_path = "errores_backtest_v3.csv"
+          with open(errors_path, newline="", encoding="utf-8") as file:
+              errors = list(csv.DictReader(file))
+          failed = {
+              (
+                  str(row.get("asset", "")).upper(),
+                  str(row.get("timeframe", "")).lower(),
+              )
+              for row in errors
+          }
+
+          missing = set(expected) - set(available)
+          undocumented = missing - failed
+          if undocumented:
+              raise SystemExit(
+                  f"Faltan snapshots sin error documentado: {sorted(undocumented)}"
+              )
+          if not available:
+              raise SystemExit("No hay snapshots reproducibles.")
+
+          # A pair may have a reproducible snapshot and still be rejected by
+          # the strategy layer (for example, insufficient evaluable bars).
+          # That is a research rejection, not a missing-snapshot inconsistency.
+          errors_after_snapshot = set(available) & failed
+
+          verified = 0
+          for (asset, interval), ticker in sorted(available.items()):
+              frame = backtest_v3.download_history(
+                  ticker, interval, asset=asset
+              )
+              if frame is None or frame.empty:
+                  reason = backtest_v3.DOWNLOAD_ERRORS.get(
+                      (ticker, interval), "snapshot no disponible"
+                  )
+                  raise SystemExit(
+                      f"Replay rechazado: {asset} {interval}: {reason}"
+                  )
+              verified += 1
 
           print(
-              f"Replay reproducible: {verified}/{expected} históricos "
-              f"({', '.join(timeframes)})"
+              f"Replay reproducible: {verified}/{len(expected)} históricos; "
+              f"exclusiones sin snapshot={len(missing)}; "
+              f"errores posteriores al snapshot={len(errors_after_snapshot)}; "
+              f"temporalidades={', '.join(timeframes)}"
           )
           PY
+
+      - name: Ejecutar investigación walk-forward y escenarios netos
+        env:
+          BACKTEST_DATA_MODE: replay
+        run: python strategy_research.py
+
+      - name: Comprobar resultados de investigación
+        run: |
+          set -e
+          test -f strategy_research_summary.csv
+          test -f strategy_research_walkforward.csv
+          test -f strategy_research_status.json
+          test -f strategy_research_broker_cost_scenarios.csv
+          test -f strategy_research_net_aware_portfolio.csv
+          test -f strategy_research_net_rr_by_trade.csv
+          test -f strategy_research_net_sizing_sweep.csv
+          test -f strategy_research_core_net_aware_portfolio.csv
+          test -f strategy_research_mtf_asset_class_net_portfolio.csv
+          echo "Investigación walk-forward y escenarios netos generados."
 
       - name: Generar informe técnico ampliado
         if: always()
@@ -167,6 +243,24 @@ jobs:
               "operaciones_cartera_backtest_v3.csv",
               "rechazos_cartera_backtest_v3.csv",
               "resultados_cartera_backtest_v3.csv",
+              "strategy_research_summary.csv",
+              "strategy_research_walkforward.csv",
+              "strategy_research_trades.csv",
+              "strategy_research_errors.csv",
+              "strategy_research_portfolio.csv",
+              "strategy_research_oos_portfolio.csv",
+              "strategy_research_net_aware_portfolio.csv",
+              "strategy_research_net_rr_by_trade.csv",
+              "strategy_research_net_sizing_sweep.csv",
+              "strategy_research_core_net_aware_portfolio.csv",
+              "strategy_research_mtf_asset_class_net_portfolio.csv",
+              "strategy_research_synchronized_calendar.csv",
+              "strategy_research_core_synchronized_calendar.csv",
+              "strategy_research_coverage.csv",
+              "strategy_research_broker_cost_scenarios.csv",
+              "strategy_research_history_calendar_coverage.csv",
+              "strategy_research_core_history_calendar_coverage.csv",
+              "strategy_research_synchronized_broker_cost_scenarios.csv",
           ]
 
           summary_path = os.environ["GITHUB_STEP_SUMMARY"]
@@ -225,7 +319,7 @@ jobs:
               "- Proveedores históricos: según el enrutamiento del motor live (Twelve Data, Yahoo Finance o EODHD).",
               "- Ajuste de precios: política nativa de cada proveedor; equivalencia entre fuentes no verificada.",
               "- Costes: modelo eToro parcial con tarifas públicas base; spread bid-ask real, conversión y financiación variable quedan sin precio cuando faltan datos.",
-              "- Sizing: la simulación de cartera asigna riesgo y efectivo compartidos; el modelo de costes por operación sigue siendo un escenario independiente y no se resta del P&L de cartera.",
+              "- Sizing: el backtest base conserva una cartera bruta; strategy_research genera además escenarios hipotéticos netos con costes descontados y sizing sobre equity neta. Esos escenarios no son costes verificados ni resultados operativos validados.",
               "",
           ]
 
@@ -461,11 +555,45 @@ jobs:
               "Tampoco modela correlaciones ni concentración por activo.\n"
           )
 
+          sizing_sweep = data.get("strategy_research_net_sizing_sweep.csv")
+          if sizing_sweep is not None:
+              report.append("\n## Sensibilidad neta del riesgo por operación (validación; costes hipotéticos)\n")
+              report.append(
+                  "Cada fila vuelve a simular la cartera con el mismo conjunto de señales de entrada, "
+                  "la asignación bruta se calcula por separado como referencia y no filtra las señales que recibe el motor neto. "
+                  "net_candidates_validated debe coincidir entre escenarios del mismo periodo y estrategia. gross_trades_accepted/rejected describen la referencia bruta; "
+                  "trades_accepted/rejected describen la asignación neta.\n"
+              )
+              report.append(markdown_table(sizing_sweep, 100))
+
+          net_research = data.get("strategy_research_net_aware_portfolio.csv")
+          if net_research is not None:
+              report.append("\n## 13. Investigación de cartera neta (escenarios hipotéticos)\n")
+              report.append(
+                  "Estas filas descuentan las comisiones y el spread del escenario y "
+                  "recalculan la asignación con equity neta. Las tarifas siguen siendo "
+                  "hipótesis no verificadas; net_performance_validated permanece false.\n"
+              )
+              report.append(markdown_table(net_research, 80))
+
+          core_net_research = data.get("strategy_research_core_net_aware_portfolio.csv")
+          if core_net_research is not None:
+              report.append("\n### Universo core: acciones y cripto\n")
+              report.append(markdown_table(core_net_research, 80))
+
+          net_rr = data.get("strategy_research_net_rr_by_trade.csv")
+          if net_rr is not None:
+              report.append(section("RR neto hipotético por operación (diagnóstico de entrada)", net_rr, 100))
+
+          walkforward = data.get("strategy_research_walkforward.csv")
+          if walkforward is not None:
+              report.append(section("Walk-forward y holdout bloqueado", walkforward, 80))
+
           errors = data.get("errores_backtest_v3.csv")
 
           if errors is not None:
               report.append(
-                  section("10. Errores del backtest", errors, 30)
+                  section("14. Errores del backtest", errors, 30)
               )
 
           excluded = data.get("velas_ohlc_excluidas_v3.csv")
@@ -473,7 +601,7 @@ jobs:
           if excluded is not None:
               report.append(
                   section(
-                      "11. Velas OHLC excluidas",
+                      "15. Velas OHLC excluidas",
                       excluded,
                       30,
                   )
@@ -482,7 +610,7 @@ jobs:
           snapshot_dir = Path("historicos_backtest_v3")
           manifest_path = snapshot_dir / "manifest.json"
 
-          report.append("\n## 12. Históricos reproducibles")
+          report.append("\n## 16. Históricos reproducibles")
 
           if manifest_path.is_file():
               try:
@@ -544,6 +672,25 @@ jobs:
             operaciones_cartera_backtest_v3.csv
             rechazos_cartera_backtest_v3.csv
             resultados_cartera_backtest_v3.csv
+            strategy_research_summary.csv
+            strategy_research_walkforward.csv
+            strategy_research_trades.csv
+            strategy_research_errors.csv
+            strategy_research_portfolio.csv
+            strategy_research_oos_portfolio.csv
+            strategy_research_net_aware_portfolio.csv
+            strategy_research_net_rr_by_trade.csv
+            strategy_research_net_sizing_sweep.csv
+            strategy_research_core_net_aware_portfolio.csv
+            strategy_research_mtf_asset_class_net_portfolio.csv
+            strategy_research_synchronized_calendar.csv
+            strategy_research_core_synchronized_calendar.csv
+            strategy_research_coverage.csv
+            strategy_research_broker_cost_scenarios.csv
+            strategy_research_status.json
+            strategy_research_history_calendar_coverage.csv
+            strategy_research_core_history_calendar_coverage.csv
+            strategy_research_synchronized_broker_cost_scenarios.csv
             historicos_backtest_v3/
           if-no-files-found: warn
           retention-days: 90

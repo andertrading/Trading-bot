@@ -3,6 +3,8 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+import pandas as pd
+
 import Bot
 from paper_forward import new_paper_state, process_signal_bar
 
@@ -35,6 +37,28 @@ class TestBotValidation(unittest.TestCase):
         self.assertFalse(result["validated"])
         self.assertFalse(result["tradable"])
         self.assertTrue(result["validation_reasons"])
+
+    def test_active_asset_universe_is_usd_only(self):
+        self.assertTrue(Bot.ASSETS)
+        self.assertEqual(
+            {str(config.get("currency", "")).upper() for config in Bot.ASSETS.values()},
+            {"USD"},
+        )
+
+    def test_strategy_validation_label_comes_only_from_global_gate(self):
+        candidate = {**self.candidate, "strategy_validated": True}
+        with patch.object(Bot, "STRATEGY_VALIDATED", False):
+            unvalidated = Bot.apply_validation_gate(
+                candidate, {"status": "UNKNOWN"}
+            )
+        self.assertFalse(unvalidated["strategy_validated"])
+
+        candidate["strategy_validated"] = False
+        with patch.object(Bot, "STRATEGY_VALIDATED", True):
+            validated = Bot.apply_validation_gate(
+                candidate, {"status": "UNKNOWN"}
+            )
+        self.assertTrue(validated["strategy_validated"])
 
     def test_candidate_is_blocked_with_invalid_portfolio(self):
         result = Bot.apply_validation_gate(
@@ -509,6 +533,103 @@ class TestBotValidation(unittest.TestCase):
         )
         self.assertFalse(result["tradable"])
 
+    def test_daily_crypto_scan_reaches_data_provider_without_stock_split_audit(self):
+        now = pd.Timestamp.now(tz="UTC")
+        frame = pd.DataFrame(
+            {
+                "Open": [100.0],
+                "High": [101.0],
+                "Low": [99.0],
+                "Close": [100.5],
+                "Volume": [1000.0],
+            },
+            index=pd.DatetimeIndex([now]),
+        )
+        frame.attrs.update({
+            "data_provider": "twelvedata",
+            "price_adjustment_policy": "raw_unadjusted_crypto_spot",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        })
+        with (
+            patch.object(Bot, "download_data", return_value=frame) as download,
+            patch.object(Bot, "is_data_fresh", return_value=True),
+            patch.object(Bot, "evaluate_signal", return_value={"action": "NO TRADE"}),
+            patch.object(Bot, "is_twelvedata_daily_adjustment_verified") as stock_split_check,
+        ):
+            result = Bot.analyze_asset("BTC", "1d")
+        download.assert_called_once_with("BTC", "1d")
+        stock_split_check.assert_not_called()
+        self.assertEqual(result["data_provider"], "twelvedata")
+        self.assertTrue(result["price_adjustment_verified"])
+        self.assertEqual(
+            result["price_adjustment_verification_status"],
+            "NOT_APPLICABLE_CRYPTO_SPOT",
+        )
+
+    def test_daily_stock_scan_stays_blocked_before_provider_without_split_evidence(self):
+        with (
+            patch.object(Bot, "is_twelvedata_daily_adjustment_verified", return_value=False),
+            patch.object(Bot, "download_data") as download,
+        ):
+            result = Bot.analyze_asset("AAPL", "1d")
+        download.assert_not_called()
+        self.assertEqual(result["action"], "NO TRADE")
+        self.assertIn("Escaneo diario omitido", result["reason"])
+
+    def test_twelvedata_daily_crypto_spot_accepts_not_applicable_adjustment_status(self):
+        candidate = {
+            **self.candidate,
+            "asset": "BTC",
+            "data_valid": True,
+            "data_timestamp": datetime.now(timezone.utc).isoformat(),
+            "data_age_minutes": 1.0,
+            "data_provider": "twelvedata",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        }
+        with patch.object(Bot, "is_twelvedata_daily_adjustment_verified") as stock_split_check:
+            result = Bot.apply_validation_gate(candidate, {"status": "UNKNOWN"})
+        self.assertNotIn(
+            "Ajuste diario por splits de Twelve Data solicitado, pero no verificado independientemente",
+            result["validation_reasons"],
+        )
+        stock_split_check.assert_not_called()
+
+    def test_stock_cannot_bypass_split_audit_with_crypto_not_applicable_status(self):
+        candidate = {
+            **self.candidate,
+            "asset": "AAPL",
+            "data_valid": True,
+            "data_timestamp": datetime.now(timezone.utc).isoformat(),
+            "data_age_minutes": 1.0,
+            "data_provider": "twelvedata",
+            "price_adjustment_verified": True,
+            "price_adjustment_verification_status": "NOT_APPLICABLE_CRYPTO_SPOT",
+        }
+        result = Bot.apply_validation_gate(candidate, {"status": "UNKNOWN"})
+        self.assertIn(
+            "Ajuste diario por splits de Twelve Data solicitado, pero no verificado independientemente",
+            result["validation_reasons"],
+        )
+
+    def test_twelvedata_daily_crypto_spot_requires_explicit_not_applicable_status(self):
+        candidate = {
+            **self.candidate,
+            "asset": "BTC",
+            "data_valid": True,
+            "data_timestamp": datetime.now(timezone.utc).isoformat(),
+            "data_age_minutes": 1.0,
+            "data_provider": "twelvedata",
+            "price_adjustment_verified": False,
+            "price_adjustment_verification_status": "REQUESTED_NOT_INDEPENDENTLY_VERIFIED",
+        }
+        result = Bot.apply_validation_gate(candidate, {"status": "UNKNOWN"})
+        self.assertIn(
+            "La serie cripto diaria no acredita el estado NOT_APPLICABLE_CRYPTO_SPOT",
+            result["validation_reasons"],
+        )
+
     def test_twelvedata_daily_claim_without_config_evidence_is_blocked(self):
         candidate = {
             **self.candidate,
@@ -715,12 +836,13 @@ class TestBotValidation(unittest.TestCase):
                 "complete": False,
                 "unpriced_costs": ["live_market_bid_ask_spread_missing"],
             },
-        ):
+        ), patch.object(Bot, "STRATEGY_VALIDATED", True):
             messages = Bot.build_telegram_messages(scan)
 
         self.assertEqual(len(messages), 2)
         self.assertIn("SEÑAL TÉCNICA", messages[1])
         self.assertIn("CONFIRMA COSTES", messages[1])
+        self.assertIn("Probabilidad histórica: <b>NO VALIDADA</b>", messages[1])
 
 
 

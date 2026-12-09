@@ -1,0 +1,154 @@
+"""Read-only spread-distribution report for the forward eToro quote tape."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import json
+import os
+
+from etoro_quote_tape import (
+    DEFAULT_MAX_RECORDS,
+    UpstashEtoroQuoteTapeStore,
+    _validate_snapshot_payload,
+)
+
+
+def _decimal(value: object, field: str) -> Decimal:
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{field} is not a valid decimal") from None
+    if not number.is_finite() or number < 0:
+        raise ValueError(f"{field} must be finite and non-negative")
+    return number
+
+
+def _validated_fresh_spread(record: dict, symbol: str) -> Decimal:
+    try:
+        age = Decimal(str(record.get("quote_age_seconds")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{symbol}.quote_age_seconds is invalid") from None
+    if not age.is_finite() or age < Decimal("-5") or age > Decimal("30"):
+        raise ValueError(f"{symbol}.quote_age_seconds is outside the accepted freshness window")
+    bid = _decimal(record.get("bid"), f"{symbol}.bid")
+    ask = _decimal(record.get("ask"), f"{symbol}.ask")
+    if bid <= 0 or ask <= 0 or ask < bid:
+        raise ValueError(f"{symbol} has an invalid bid/ask pair")
+    midpoint = (bid + ask) / Decimal("2")
+    expected = (ask - bid) / midpoint * Decimal("10000")
+    observed = _decimal(record.get("spread_bps"), f"{symbol}.spread_bps")
+    if abs(expected - observed) > Decimal("0.000001"):
+        raise ValueError(f"{symbol}.spread_bps does not reconcile to bid/ask")
+    return observed
+
+
+def _median(values: list[Decimal]) -> Decimal:
+    ordered = sorted(values)
+    count = len(ordered)
+    middle = count // 2
+    if count % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / Decimal("2")
+
+
+def _nearest_rank(values: list[Decimal], percentile: Decimal) -> Decimal:
+    ordered = sorted(values)
+    index = max(0, int((percentile * len(ordered)).to_integral_value(rounding="ROUND_CEILING")) - 1)
+    return ordered[index]
+
+
+def summarize_quote_snapshots(
+    snapshots: list[dict],
+    *,
+    min_samples: int = 100,
+) -> dict:
+    """Summarize only fresh realtime quote spreads; stale quotes never enter stats."""
+    if not isinstance(snapshots, list):
+        raise ValueError("snapshots must be a list")
+    if isinstance(min_samples, bool) or not isinstance(min_samples, int) or min_samples < 1:
+        raise ValueError("min_samples must be a positive integer")
+
+    seen_ids = set()
+    grouped: dict[str, dict[str, object]] = {}
+    captured_times = []
+    for snapshot in snapshots:
+        captured_at = _validate_snapshot_payload(snapshot)
+        snapshot_id = snapshot["snapshot_id"]
+        if snapshot_id in seen_ids:
+            continue
+        seen_ids.add(snapshot_id)
+        captured_times.append(captured_at)
+        assets = snapshot.get("assets")
+        if not isinstance(assets, dict):
+            raise ValueError("quote snapshot assets field is invalid")
+        for symbol, record in assets.items():
+            if not isinstance(symbol, str) or not isinstance(record, dict):
+                raise ValueError("quote snapshot asset record is invalid")
+            item = grouped.setdefault(symbol, {
+                "fresh_spreads_bps": [],
+                "last_session_count": 0,
+                "missing_or_rejected_count": 0,
+                "capture_count": 0,
+            })
+            item["capture_count"] += 1
+            if record.get("status") == "FRESH_REALTIME" and record.get("actionable_quote") is True:
+                spread = _validated_fresh_spread(record, symbol)
+                item["fresh_spreads_bps"].append(spread)
+            elif record.get("status") == "LAST_SESSION_NOT_EXECUTABLE":
+                item["last_session_count"] += 1
+            else:
+                item["missing_or_rejected_count"] += 1
+
+    assets_report = {}
+    for symbol, item in sorted(grouped.items()):
+        spreads = item["fresh_spreads_bps"]
+        count = len(spreads)
+        assets_report[symbol] = {
+            "status": "READY_FOR_SPREAD_REVIEW" if count >= min_samples else "INSUFFICIENT_SAMPLE",
+            "fresh_realtime_samples": count,
+            "capture_count": item["capture_count"],
+            "last_session_not_executable": item["last_session_count"],
+            "missing_or_rejected": item["missing_or_rejected_count"],
+            "median_spread_bps": format(_median(spreads), "f") if spreads else None,
+            "p90_spread_bps": format(_nearest_rank(spreads, Decimal("0.90")), "f") if spreads else None,
+            "max_spread_bps": format(max(spreads), "f") if spreads else None,
+        }
+
+    ordered_times = sorted(captured_times)
+    return {
+        "schema_version": 1,
+        "mode": "FORWARD_QUOTE_SPREAD_DISTRIBUTION",
+        "evidence_scope": "SAMPLED_REALTIME_QUOTES_NOT_EXECUTION_FILL_HISTORY",
+        "account_data_accessed": False,
+        "orders_submitted": False,
+        "historical_replay": False,
+        "snapshot_count": len(seen_ids),
+        "from_utc": ordered_times[0].isoformat() if ordered_times else None,
+        "to_utc": ordered_times[-1].isoformat() if ordered_times else None,
+        "minimum_samples_for_review": min_samples,
+        "assets": assets_report,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, default=30)
+    parser.add_argument("--min-samples", type=int, default=100)
+    args = parser.parse_args()
+    if not 1 <= args.days <= 100:
+        parser.error("--days must be between 1 and 100")
+    now = datetime.now(timezone.utc)
+    store = UpstashEtoroQuoteTapeStore(
+        os.getenv("UPSTASH_REDIS_REST_URL", ""),
+        os.getenv("UPSTASH_REDIS_REST_TOKEN", ""),
+        max_records=DEFAULT_MAX_RECORDS,
+    )
+    snapshots = store.read_window(now - timedelta(days=args.days), now)
+    report = summarize_quote_snapshots(snapshots, min_samples=args.min_samples)
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

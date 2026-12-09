@@ -1040,6 +1040,79 @@ def _remove_incomplete_candle(df, interval, asset=None):
     return df
 
 
+def next_expected_completed_bar_timestamp(asset, interval, cursor):
+    """Return the next valid candle start after a persisted completed-bar cursor.
+
+    Exchange sessions are used for stocks/ETFs so weekends, holidays, early
+    closes and DST do not look like missing data. Unknown or invalid cursors
+    fail closed with ValueError.
+    """
+    if interval not in {"15m", "1d"}:
+        raise ValueError("unsupported candle interval")
+    timestamp = pd.Timestamp(cursor)
+    if pd.isna(timestamp) or timestamp.tzinfo is None:
+        raise ValueError("bar cursor must include a valid timezone")
+    timestamp = timestamp.tz_convert("UTC")
+
+    if _market_calendar_name(asset) == "24/7":
+        if interval == "15m":
+            return timestamp + pd.Timedelta(minutes=15)
+        return timestamp.normalize() + pd.Timedelta(days=1)
+
+    calendar = _exchange_calendar_for_asset(asset)
+    if calendar is None:
+        raise ValueError(f"exchange calendar unavailable for {asset}")
+
+    if interval == "1d":
+        session = pd.Timestamp(timestamp.date())
+        if not calendar.is_session(session):
+            raise ValueError("daily cursor does not identify an exchange session")
+        return calendar.next_session(session).tz_localize("UTC")
+
+    market_tz, _, _ = _session_for_asset(asset)
+    session = pd.Timestamp(timestamp.tz_convert(market_tz).date())
+    if not calendar.is_session(session):
+        raise ValueError("intraday cursor does not identify an exchange session")
+
+    session_open = calendar.session_open(session)
+    session_close = calendar.session_close(session)
+    if timestamp < session_open or timestamp >= session_close:
+        raise ValueError("intraday cursor is outside the exchange session")
+
+    next_bar = timestamp + pd.Timedelta(minutes=15)
+    if next_bar < session_close:
+        return next_bar
+    return calendar.session_open(calendar.next_session(session))
+
+
+def is_last_intraday_session_bar(asset, timestamp):
+    """Return True when a completed 15m equity/ETF bar is the session's last."""
+    if _market_calendar_name(asset) == "24/7":
+        return False
+    current = pd.Timestamp(timestamp)
+    if pd.isna(current) or current.tzinfo is None:
+        raise ValueError("intraday bar timestamp must include a valid timezone")
+    current = current.tz_convert("UTC")
+    calendar = _exchange_calendar_for_asset(asset)
+    if calendar is None:
+        raise ValueError(f"exchange calendar unavailable for {asset}")
+    market_tz, _, _ = _session_for_asset(asset)
+    session = pd.Timestamp(current.tz_convert(market_tz).date())
+    # Synthetic/legacy data can contain off-session timestamps. They are not
+    # session-end bars; the live data-quality gate rejects such candles.
+    if not calendar.is_session(session):
+        return False
+    session_open = calendar.session_open(session)
+    session_close = calendar.session_close(session)
+    if current < session_open or current >= session_close:
+        return False
+    next_bar = next_expected_completed_bar_timestamp(asset, "15m", current)
+    return (
+        current.tz_convert(market_tz).date()
+        != next_bar.tz_convert(market_tz).date()
+    )
+
+
 # ---------------------------------------------------------------------
 # DETECCION DE HUECOS INTRADIA
 # ---------------------------------------------------------------------
@@ -1290,18 +1363,20 @@ def _has_daily_gaps(df, asset):
         )
         return True
 
-    # El motor utiliza como máximo dos años para los indicadores
-    # operativos. Comprobar huecos solo dentro de esa ventana evita
-    # rechazar históricos por discontinuidades anteriores al periodo
-    # que realmente puede utilizar el sistema.
-    extended_daily_backtest = os.getenv(
-        "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
-    ).strip().lower() in {"1", "true", "yes", "on"}
-    recent_cutoff = (
-        session_dates[0]
-        if extended_daily_backtest
-        else session_dates[-1] - timedelta(days=730)
-    )
+    # Validate only the date range that the backtest will actually retain.
+    # BACKTEST_EXTENDED_DAILY_HISTORY may download older context for research
+    # or ETF repair, but backtest_v3 trims daily data to
+    # BACKTEST_DAILY_LOOKBACK_DAYS before indicators and trades are computed.
+    # Gaps before that cutoff must not invalidate an otherwise complete sample.
+    try:
+        lookback_days = int(os.getenv("BACKTEST_DAILY_LOOKBACK_DAYS", "730"))
+    except (TypeError, ValueError):
+        logger.error("BACKTEST_DAILY_LOOKBACK_DAYS inválido | %s", asset)
+        return True
+    if lookback_days < 1 or lookback_days > 3650:
+        logger.error("BACKTEST_DAILY_LOOKBACK_DAYS fuera de rango | %s", asset)
+        return True
+    recent_cutoff = session_dates[-1] - timedelta(days=lookback_days)
 
     if asset in CRYPTO_ASSETS:
         recent_timestamps = timestamps[
@@ -1332,6 +1407,18 @@ def _has_daily_gaps(df, asset):
         for session_date in session_dates
         if session_date >= recent_cutoff
     ]
+
+    # A provider must not invent a daily candle on a market holiday. Checking
+    # only missing sessions would otherwise allow phantom holiday bars into
+    # indicators and backtests (for example, a US equity bar on Christmas).
+    for session_date in recent_dates:
+        if not _is_trading_day(session_date, asset):
+            logger.error(
+                "VELA DIARIA EN DÍA NO OPERATIVO | %s | fecha=%s",
+                asset,
+                session_date,
+            )
+            return True
 
     for previous_date, current_date in zip(
         recent_dates,
@@ -1517,8 +1604,79 @@ def _twelvedata_request(params):
         )
 
 
+def _normalise_twelvedata_repair_quotes(dataframe, asset):
+    """Keep only valid, dated bars for corroboration; continuity is not required.
+
+    This path is restricted to repairing already-existing Yahoo sessions.
+    Instrument identity and currency are validated by the Twelve Data adapter
+    before this helper is called. It never creates or fills missing dates.
+    """
+    if dataframe is None or not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
+        return None
+
+    frame = dataframe.copy()
+    frame.columns = [str(column).strip().title() for column in frame.columns]
+    if any(column not in frame.columns for column in ("Open", "High", "Low", "Close")):
+        logger.error("Twelve Data repair quotes missing OHLC columns | %s", asset)
+        return None
+
+    try:
+        index = pd.to_datetime(frame.index, utc=True, errors="coerce")
+    except Exception:
+        logger.exception("Invalid Twelve Data repair timestamps | %s", asset)
+        return None
+    if index.isna().any():
+        logger.error("Invalid Twelve Data repair timestamps | %s", asset)
+        return None
+    frame.index = pd.DatetimeIndex(index).normalize()
+    frame.index.name = "Datetime"
+
+    if "Volume" not in frame.columns:
+        frame["Volume"] = 0.0
+    for column in ("Open", "High", "Low", "Close", "Volume"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+
+    required = frame[["Open", "High", "Low", "Close"]]
+    values = required.to_numpy(dtype=float)
+    finite_positive = np.isfinite(values).all(axis=1) & (values > 0).all(axis=1)
+    coherent = (
+        (required["High"] >= required["Low"])
+        & (required["High"] >= required["Open"])
+        & (required["High"] >= required["Close"])
+        & (required["Low"] <= required["Open"])
+        & (required["Low"] <= required["Close"])
+    ).to_numpy()
+    valid = finite_positive & coherent
+    rejected = int((~valid).sum())
+    if rejected:
+        logger.warning(
+            "Twelve Data repair quotes: invalid bars excluded | %s | excluded=%s",
+            asset,
+            rejected,
+        )
+    frame = frame.loc[valid, COLUMNS].copy()
+    if frame.empty:
+        logger.error("No valid Twelve Data repair quotes | %s", asset)
+        return None
+
+    if frame.index.has_duplicates:
+        duplicated = frame.index.duplicated(keep=False)
+        for timestamp, group in frame.loc[duplicated].groupby(level=0):
+            if len(group.drop_duplicates()) > 1:
+                logger.error(
+                    "Conflicting duplicate Twelve Data repair date | %s | %s",
+                    asset,
+                    timestamp,
+                )
+                return None
+        frame = frame.loc[~frame.index.duplicated(keep="last")]
+    frame["Volume"] = frame["Volume"].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    frame.loc[frame["Volume"] < 0, "Volume"] = 0.0
+    return frame.sort_index()
+
+
 def _download_twelvedata(
-    asset, config, interval, start_date=None, end_date=None
+    asset, config, interval, start_date=None, end_date=None, repair_only=False
 ):
     api_key = os.getenv("TWELVE_DATA_API_KEY")
 
@@ -1535,9 +1693,13 @@ def _download_twelvedata(
         "symbol": symbol,
         "interval": INTERVAL_MAP[interval],
         "timezone": "UTC",
-        # Explicitly pin the documented corporate-action policy:
-        # daily bars are split-adjusted; intraday bars remain raw.
-        "adjust": "splits" if interval == "1d" else "none",
+        # Crypto spot series have no stock-split adjustment; request raw OHLC.
+        # Equities use split-adjusted daily bars; intraday bars remain raw.
+        "adjust": (
+            "none"
+            if interval != "1d" or asset in CRYPTO_ASSETS
+            else "splits"
+        ),
         "apikey": api_key,
     }
     # Ask Twelve Data for the configured listing rather than relying on
@@ -1556,8 +1718,31 @@ def _download_twelvedata(
         raise ValueError("start_date and end_date must be supplied together")
 
     try:
-        response = _twelvedata_request(params)
-        response.raise_for_status()
+        try:
+            response = _twelvedata_request(params)
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            # Some provider listings reject an otherwise valid ticker when
+            # exchange/MIC filters are supplied. Retry symbol-only once on
+            # HTTP 404, then rely on the strict response-metadata checks below
+            # before accepting any data. Never relax identity validation.
+            failed_response = getattr(exc, "response", None)
+            if (
+                getattr(failed_response, "status_code", None) != 404
+                or not (params.get("exchange") or params.get("mic_code"))
+            ):
+                raise
+
+            fallback_params = dict(params)
+            fallback_params.pop("exchange", None)
+            fallback_params.pop("mic_code", None)
+            logger.warning(
+                "Twelve Data 404 con filtros de listing; reintentando "
+                "solo por símbolo y validando metadata estricta | %s",
+                asset,
+            )
+            response = _twelvedata_request(fallback_params)
+            response.raise_for_status()
 
         payload = response.json()
 
@@ -1699,6 +1884,24 @@ def _download_twelvedata(
 
         df = df.set_index("datetime")
 
+        if repair_only:
+            # Sparse corroboration is sufficient here: the repair routine
+            # consumes only exact matching dates and never creates sessions.
+            # Identity, exchange, MIC, timezone and currency remain validated.
+            df = _normalise_twelvedata_repair_quotes(df, asset)
+            if df is None:
+                return None
+            df = _remove_incomplete_candle(df, interval, asset)
+            if df is None or df.empty:
+                logger.warning("No completed Twelve Data repair quotes | %s", asset)
+                return None
+            logger.info(
+                "Twelve Data repair-only quotes OK | %s | %s valid bars",
+                asset,
+                len(df),
+            )
+            return df
+
         df = _normalise_dataframe(df)
 
         if df is None:
@@ -1762,10 +1965,48 @@ def _download_twelvedata(
 
         return df
 
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        # Keep credentials and full request URLs out of logs: Twelve Data
+        # places the API key in the query string. HTTP status/reason and the
+        # exception class are sufficient to distinguish auth, quota, server,
+        # timeout, DNS and transport failures without leaking the key.
+        response = getattr(exc, "response", None)
+        status_code = (
+            getattr(response, "status_code", None)
+            if response is not None
+            else None
+        )
+        reason = (
+            getattr(response, "reason", None)
+            if response is not None
+            else None
+        )
+        api_code = None
+        api_message = None
+        if response is not None:
+            try:
+                error_payload = response.json()
+            except (ValueError, AttributeError):
+                error_payload = None
+            if isinstance(error_payload, dict):
+                api_code = error_payload.get("code")
+                api_message = error_payload.get("message")
+        if isinstance(api_message, str):
+            # Error bodies are provider-controlled. Redact the credential and
+            # bound the text before logging; never log the response or URL.
+            api_message = api_message.replace(api_key, "[REDACTED]")[:240]
+            api_message = " ".join(api_message.split())
+        else:
+            api_message = "no disponible"
         logger.error(
-            "Error de conexión Twelve Data para %s",
+            "Error de solicitud Twelve Data | %s | exception=%s | "
+            "status=%s | reason=%s | api_code=%s | api_message=%s",
             asset,
+            type(exc).__name__,
+            status_code if status_code is not None else "sin respuesta HTTP",
+            reason or "no disponible",
+            api_code if api_code is not None else "no disponible",
+            api_message,
         )
         return None
 
@@ -1895,9 +2136,11 @@ def _download_twelvedata_extended(asset, config, interval):
 # YAHOO FINANCE
 # ---------------------------------------------------------------------
 
-def _yahoo_repair_enabled(interval):
+def _yahoo_repair_enabled(interval, asset=None):
+    """Enable same-ISIN SIX listing repairs only for the London ETFs they cover."""
     return (
         interval == "1d"
+        and asset in LONDON_ASSETS
         and os.getenv(
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
@@ -1905,13 +2148,14 @@ def _yahoo_repair_enabled(interval):
 
 
 YAHOO_EXTENDED_DAILY_REPAIR_TICKERS = {
-    # Same USD accumulating share classes / ISINs, alternate SIX listings.
+    # Issuer listing tables confirm the same USD share classes / ISINs:
+    # CSPX.L <-> CSSPX.SW and CNDX.L <-> CSNDX.SW (BlackRock/iShares).
     "CSPX": "CSSPX.SW",
     "CNDX": "CSNDX.SW",
 }
-MAX_ALTERNATE_OHLC_REPAIRS_FRACTION = 0.01
+MAX_ALTERNATE_OHLC_REPAIRS_FRACTION = 0.10
 MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM = 10
-MAX_ALTERNATE_CLOSE_DEVIATION_PCT = 0.5
+MAX_ALTERNATE_ANCHOR_DEVIATION_PCT = 1.0
 
 
 def _invalid_ohlc_mask(dataframe):
@@ -2089,9 +2333,22 @@ def _trusted_primary_ohlc_columns(primary_row):
 
 
 def _patch_incoherent_daily_ohlc_from_alternate(
-    dataframe, alternate_dataframe, asset, alternate_ticker
+    dataframe,
+    alternate_dataframe,
+    asset,
+    alternate_ticker,
+    source_description="same-date, same-ISIN USD SIX listing",
 ):
-    """Patch only defective LSE bars from the same-date, same-ISIN USD SIX listing."""
+    """Repair only invalid primary fields using a corroborated same-date quote.
+
+    The candidate may be the same-ticker Yahoo chart quote or the verified
+    same-ISIN SIX listing. The latter can have a different session range, so
+    only a common trusted Close or Open is used as the cross-source anchor.
+    Retain every trustworthy primary field and copy only structurally invalid
+    fields from a coherent same-date candidate.
+    High/Low are widened only when needed to keep the repaired OHLC envelope
+    internally coherent. No dates or candles are synthesized.
+    """
     if dataframe is None or dataframe.empty:
         return None, None
 
@@ -2103,8 +2360,13 @@ def _patch_incoherent_daily_ohlc_from_alternate(
             "ohlc_repair_count": 0,
             "ohlc_repair_source_ticker": None,
             "ohlc_repair_max_close_deviation_pct": None,
+            "ohlc_repair_max_trusted_field_deviation_pct": None,
+            "ohlc_repair_comparison_policy": "no repairs required",
         }
 
+    # Allow a limited number of individually corroborated bad bars. The
+    # previous 1% cap rejected CNDX's 8.4% malformed rows before examining
+    # whether the same-ISIN alternate could safely repair each one.
     maximum_repairs = max(
         MAX_ALTERNATE_OHLC_REPAIRS_MINIMUM,
         int(np.ceil(len(dataframe) * MAX_ALTERNATE_OHLC_REPAIRS_FRACTION)),
@@ -2127,8 +2389,11 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         return None, None
 
     patched = dataframe.copy()
-    maximum_deviation = 0.0
-    maximum_ohlc_deviation = 0.0
+    maximum_close_deviation = None
+    maximum_anchor_deviation = 0.0
+    repaired_fields = 0
+    corroboration_fields = set()
+
     for timestamp in invalid_index:
         if timestamp not in alternate_dataframe.index:
             logger.error(
@@ -2137,43 +2402,114 @@ def _patch_incoherent_daily_ohlc_from_alternate(
                 timestamp,
             )
             return None, None
+
         primary_row = patched.loc[timestamp]
         alternate_row = alternate_dataframe.loc[timestamp]
         if isinstance(alternate_row, pd.DataFrame):
             logger.error("Fecha alternativa duplicada al reparar %s", asset)
             return None, None
-        if _invalid_ohlc_mask(alternate_dataframe.loc[[timestamp]]).iloc[0]:
-            logger.error("Vela alternativa defectuosa | %s | %s", asset, timestamp)
-            return None, None
-
         trusted_columns = _trusted_primary_ohlc_columns(primary_row)
-        if not trusted_columns:
+        alternate_trusted_columns = _trusted_primary_ohlc_columns(alternate_row)
+        invalid_columns = (
+            {"Open", "High", "Low", "Close"} - trusted_columns
+        )
+        if not invalid_columns.issubset(alternate_trusted_columns):
             logger.error(
-                "No hay campos OHLC primarios fiables para contrastar la reparación | %s | %s",
+                "Campos alternativos necesarios no fiables | %s | %s | primary_invalid=%s | alternate_trusted=%s",
                 asset,
                 timestamp,
+                ",".join(sorted(invalid_columns)),
+                ",".join(sorted(alternate_trusted_columns)),
             )
             return None, None
 
-        for column in sorted(trusted_columns):
-            primary_value = float(primary_row[column])
-            alternate_value = float(alternate_row[column])
-            deviation = abs(primary_value / alternate_value - 1.0) * 100.0
-            if deviation > MAX_ALTERNATE_CLOSE_DEVIATION_PCT:
+        # Prefer the same-session close as the identity anchor. If that field
+        # is missing or differs because of venue-specific closing prints, use
+        # the same-date open only when both listings independently mark it
+        # structurally trustworthy. At least one common anchor must agree.
+        anchor_field = None
+        anchor_deviation = None
+        close_deviation = None
+        if "Close" in trusted_columns and "Close" in alternate_trusted_columns:
+            primary_close = float(primary_row["Close"])
+            alternate_close = float(alternate_row["Close"])
+            close_deviation = abs(
+                primary_close / alternate_close - 1.0
+            ) * 100.0
+            maximum_close_deviation = (
+                close_deviation
+                if maximum_close_deviation is None
+                else max(maximum_close_deviation, close_deviation)
+            )
+            if close_deviation <= MAX_ALTERNATE_ANCHOR_DEVIATION_PCT:
+                anchor_field = "Close"
+                anchor_deviation = close_deviation
+
+        if (
+            anchor_field is None
+            and "Open" in trusted_columns
+            and "Open" in alternate_trusted_columns
+        ):
+            primary_open = float(primary_row["Open"])
+            alternate_open = float(alternate_row["Open"])
+            open_deviation = abs(
+                primary_open / alternate_open - 1.0
+            ) * 100.0
+            if open_deviation <= MAX_ALTERNATE_ANCHOR_DEVIATION_PCT:
+                anchor_field = "Open"
+                anchor_deviation = open_deviation
+
+        if anchor_field is None:
+            logger.error(
+                "Sin ancla OHLC común fiable dentro del límite | %s | %s | close_deviation=%s",
+                asset,
+                timestamp,
+                (
+                    f"{close_deviation:.4f}%"
+                    if close_deviation is not None
+                    else "no disponible"
+                ),
+            )
+            return None, None
+
+        maximum_anchor_deviation = max(
+            maximum_anchor_deviation, anchor_deviation
+        )
+        corroboration_fields.add(anchor_field)
+
+        for column in sorted(invalid_columns):
+            value = pd.to_numeric(
+                pd.Series([alternate_row.get(column)]),
+                errors="coerce",
+            ).iloc[0]
+            if not np.isfinite(value) or float(value) <= 0:
                 logger.error(
-                    "Divergencia OHLC entre listings superior al límite | %s | %s | %s | %.4f%%",
+                    "Campo alternativo inválido al reparar %s | %s | %s",
                     asset,
                     timestamp,
                     column,
-                    deviation,
                 )
                 return None, None
-            maximum_ohlc_deviation = max(maximum_ohlc_deviation, deviation)
-            if column == "Close":
-                maximum_deviation = max(maximum_deviation, deviation)
+            patched.at[timestamp, column] = float(value)
+            repaired_fields += 1
 
-        for column in ("Open", "High", "Low", "Close"):
-            patched.at[timestamp, column] = float(alternate_row[column])
+        # The alternate venue's session can have a wider range. Preserve the
+        # primary valid prices and widen only the envelope if required.
+        row = patched.loc[timestamp]
+        high = max(
+            float(row["High"]),
+            float(row["Open"]),
+            float(row["Close"]),
+            float(row["Low"]),
+        )
+        low = min(
+            float(row["Low"]),
+            float(row["Open"]),
+            float(row["Close"]),
+            float(row["High"]),
+        )
+        patched.at[timestamp, "High"] = high
+        patched.at[timestamp, "Low"] = low
 
     if _invalid_ohlc_mask(patched).any():
         logger.error("Persisten velas OHLC defectuosas tras reparar %s", asset)
@@ -2181,23 +2517,99 @@ def _patch_incoherent_daily_ohlc_from_alternate(
 
     metadata = {
         "price_source_detail": (
-            "Yahoo LSE primary; defective OHLC bars patched from the same-date "
-            "SIX USD listing of the same ISIN"
+            "Yahoo primary; only invalid OHLC fields patched from the "
+            f"{source_description}; trusted primary fields retained; "
+            "Close anchor preferred with Open fallback"
         ),
         "ohlc_repair_count": len(invalid_index),
+        "ohlc_repair_fields_count": repaired_fields,
+        "ohlc_repair_corroboration_fields": sorted(corroboration_fields),
         "ohlc_repair_source_ticker": alternate_ticker,
-        "ohlc_repair_max_close_deviation_pct": round(maximum_deviation, 6),
-        "ohlc_repair_max_trusted_field_deviation_pct": round(maximum_ohlc_deviation, 6),
-        "ohlc_repair_comparison_policy": "all structurally trustworthy primary OHLC fields <= 0.5% deviation",
+        "ohlc_repair_max_close_deviation_pct": (
+            round(maximum_close_deviation, 6)
+            if maximum_close_deviation is not None
+            else None
+        ),
+        "ohlc_repair_max_trusted_field_deviation_pct": round(
+            maximum_anchor_deviation, 6
+        ),
+        "ohlc_repair_comparison_policy": (
+            "trusted primary Close preferred; trusted primary Open fallback; "
+            "at least one common anchor <= 1.0%; candidate High/Low are not "
+            "used as cross-source identity anchors"
+        ),
     }
     logger.warning(
-        "YAHOO ALTERNATE OHLC REPAIR | %s | repaired=%s | source=%s | max_close_deviation=%.4f%%",
+        "YAHOO ALTERNATE OHLC REPAIR | %s | repaired_rows=%s | fields=%s | "
+        "source=%s | max_anchor_deviation=%.4f%%",
         asset,
         len(invalid_index),
+        repaired_fields,
         alternate_ticker,
-        maximum_deviation,
+        maximum_anchor_deviation,
     )
     return patched, metadata
+
+def _yahoo_chart_daily_history(timestamps, quote, timezone_name):
+    """Build a daily OHLC frame from Yahoo's same-ticker chart quote payload.
+
+    Yahoo chart timestamps represent exchange-local sessions. Normalize their
+    local calendar date to UTC midnight, matching the daily history snapshot
+    convention. This is a same-provider fallback, not independent evidence;
+    the repair routine still requires a trusted primary-price anchor.
+    """
+    if (
+        not isinstance(timestamps, (list, tuple))
+        or not timestamps
+        or not isinstance(quote, dict)
+        or not isinstance(timezone_name, str)
+        or not timezone_name.strip()
+    ):
+        return None
+
+    try:
+        index = pd.DatetimeIndex(
+            pd.to_datetime(
+                timestamps,
+                unit="s",
+                utc=True,
+                errors="coerce",
+            )
+        )
+        if index.isna().any():
+            return None
+
+        index = (
+            index.tz_convert(timezone_name)
+            .tz_localize(None)
+            .normalize()
+            .tz_localize("UTC")
+        )
+        if index.has_duplicates:
+            return None
+
+        values = {}
+        for column, key in (
+            ("Open", "open"),
+            ("High", "high"),
+            ("Low", "low"),
+            ("Close", "close"),
+        ):
+            series = quote.get(key)
+            if not isinstance(series, list) or len(series) != len(index):
+                return None
+            values[column] = series
+
+        volume = quote.get("volume")
+        if isinstance(volume, list) and len(volume) == len(index):
+            values["Volume"] = volume
+        else:
+            values["Volume"] = np.zeros(len(index), dtype=float)
+
+        return pd.DataFrame(values, index=index)[COLUMNS]
+    except Exception:
+        logger.exception("No se pudo construir el histórico diario del chart Yahoo")
+        return None
 
 
 def _download_yahoo_daily_history(ticker, start, end):
@@ -2296,7 +2708,12 @@ def _download_yahoo(asset, config, interval):
 
     if interval == "15m":
         start = now - timedelta(days=60)
-    elif _yahoo_repair_enabled(interval):
+    elif (
+        interval == "1d"
+        and os.getenv(
+            "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+    ):
         try:
             start = _extended_daily_yahoo_start(now)
         except ValueError as error:
@@ -2440,7 +2857,7 @@ def _download_yahoo(asset, config, interval):
             return None
 
         repair_metadata = None
-        if _yahoo_repair_enabled(interval):
+        if _yahoo_repair_enabled(interval, asset):
             df = _download_yahoo_daily_history(
                 ticker,
                 start,
@@ -2449,22 +2866,86 @@ def _download_yahoo(asset, config, interval):
             if df is None:
                 return None
             if _invalid_ohlc_mask(df).any():
-                alternate = _download_yahoo_alternate_daily(
-                    asset,
-                    start,
-                    now,
-                    configured_currency,
+                # yfinance and the chart endpoint can differ in how they
+                # expose an occasional malformed daily quote. Try the
+                # already-fetched same-ticker chart payload first; this keeps
+                # the venue and session identical and does not synthesize bars.
+                chart_dataframe = _yahoo_chart_daily_history(
+                    timestamps,
+                    quote,
+                    meta.get("exchangeTimezoneName"),
                 )
-                if alternate is None:
-                    return None
-                alternate_dataframe, alternate_ticker = alternate
-                df, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
-                    df,
-                    alternate_dataframe,
-                    asset,
-                    alternate_ticker,
-                )
-                if df is None:
+                if chart_dataframe is not None:
+                    repaired, chart_metadata = (
+                        _patch_incoherent_daily_ohlc_from_alternate(
+                            df,
+                            chart_dataframe,
+                            asset,
+                            ticker,
+                            source_description="same-ticker Yahoo chart endpoint",
+                        )
+                    )
+                    if repaired is not None:
+                        df = repaired
+                        repair_metadata = chart_metadata
+
+                # If the same-listing chart quote cannot safely repair every
+                # bad field, try the verified same-ISIN SIX listing.
+                if repair_metadata is None:
+                    primary_dataframe = df
+                    alternate = _download_yahoo_alternate_daily(
+                        asset,
+                        start,
+                        now,
+                        configured_currency,
+                    )
+                    if alternate is not None:
+                        alternate_dataframe, alternate_ticker = alternate
+                        repaired, alternate_metadata = (
+                            _patch_incoherent_daily_ohlc_from_alternate(
+                                primary_dataframe,
+                                alternate_dataframe,
+                                asset,
+                                alternate_ticker,
+                            )
+                        )
+                        if repaired is not None:
+                            df = repaired
+                            repair_metadata = alternate_metadata
+
+                # The ETF's configured Twelve Data listing is a final
+                # corroborating source. Its instrument type, exchange, MIC,
+                # timezone and USD currency are validated by the normal
+                # Twelve Data adapter; adjust=splits matches Yahoo's policy.
+                # The repair still requires a same-date Close/Open anchor
+                # within the strict deviation limit. Never use it to replace
+                # a complete bar or to fabricate a missing session.
+                if repair_metadata is None:
+                    twelve_data_dataframe = _download_twelvedata(
+                        asset,
+                        config,
+                        "1d",
+                        repair_only=True,
+                    )
+                    if twelve_data_dataframe is not None:
+                        repaired, twelve_data_metadata = (
+                            _patch_incoherent_daily_ohlc_from_alternate(
+                                primary_dataframe,
+                                twelve_data_dataframe,
+                                asset,
+                                f"Twelve Data:{asset}",
+                                source_description="same-listing Twelve Data",
+                            )
+                        )
+                        if repaired is not None:
+                            df = repaired
+                            repair_metadata = twelve_data_metadata
+
+                if repair_metadata is None:
+                    logger.error(
+                        "No se pudo reparar el OHLC con Yahoo chart, SIX ni Twelve Data | %s",
+                        asset,
+                    )
                     return None
             else:
                 _, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
@@ -2632,17 +3113,40 @@ def _attach_market_data_metadata(dataframe, asset, interval):
             "BACKTEST_EXTENDED_DAILY_HISTORY", "false"
         ).strip().lower() in {"1", "true", "yes", "on"}
     )
+    # Research-only Yahoo overrides are explicit per asset and are accepted
+    # only after strict currency, OHLC and daily-continuity checks.
+    backtest_daily_yahoo_fallback = (
+        interval == "1d"
+        and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
+        and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
+    backtest_crypto_yahoo_override = (
+        interval == "1d"
+        and asset in CRYPTO_ASSETS
+        and asset in {
+            item.strip().upper()
+            for item in os.getenv("BACKTEST_CRYPTO_YAHOO_ASSETS", "").split(",")
+            if item.strip()
+        }
+    )
     provider = (
         "yahoo"
-        if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
+        if backtest_daily_yahoo_fallback or backtest_crypto_yahoo_override
         else (
-            "eodhd"
-            if asset in LONDON_ASSETS and interval == "1d"
-            else PROVIDER_MAP.get(asset)
+            "yahoo"
+            if asset in LONDON_ASSETS and interval == "1d" and extended_daily_backtest
+            else (
+                "eodhd"
+                if asset in LONDON_ASSETS and interval == "1d"
+                else PROVIDER_MAP.get(asset)
+            )
         )
     )
     if interval == "15m":
         policy = "raw_unadjusted_intraday"
+    elif asset in CRYPTO_ASSETS:
+        policy = "raw_unadjusted_crypto_spot"
     else:
         policy = "split_adjusted_ohlc_no_dividend_adjustment"
 
@@ -2650,7 +3154,16 @@ def _attach_market_data_metadata(dataframe, asset, interval):
     dataframe.attrs["data_provider"] = provider
     dataframe.attrs["price_adjustment_policy"] = policy
 
-    if provider == "twelvedata" and interval == "1d":
+    if asset in CRYPTO_ASSETS and interval == "1d":
+        # Crypto spot has no stock split/dividend corporate-action adjustment.
+        # Twelve Data is explicitly queried with adjust=none for these series.
+        dataframe.attrs["price_adjustment_verified"] = True
+        dataframe.attrs["price_adjustment_verification_status"] = (
+            "NOT_APPLICABLE_CRYPTO_SPOT"
+        )
+        dataframe.attrs["price_adjustment_verification_source"] = None
+        dataframe.attrs["price_adjustment_verified_at"] = None
+    elif provider == "twelvedata" and interval == "1d":
         # This flag may only be enabled for an asset after independent
         # corporate-action reconciliation has been completed and recorded.
         independently_verified = is_twelvedata_daily_adjustment_verified(asset)
@@ -2747,7 +3260,22 @@ def download_data(asset, interval="15m"):
         with _cache_lock:
             _data_cache.pop((asset, interval), None)
 
-    if asset in LONDON_ASSETS and interval == "1d":
+    # Historical Yahoo fallback is equity-only by default. Crypto source
+    # overrides are separately pinned per asset for reproducible research.
+    backtest_daily_yahoo_fallback = (
+        interval == "1d"
+        and asset not in LONDON_ASSETS
+        and asset not in CRYPTO_ASSETS
+        and os.getenv("BACKTEST_DAILY_YAHOO_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
+    )
+
+    if backtest_daily_yahoo_fallback:
+        # Historical research only: use Yahoo's independently sourced daily
+        # series when Twelve Data's daily adjustment cannot be certified.
+        # The flag is opt-in and never enabled by the production scanner.
+        dataframe = _download_yahoo(asset, config, interval)
+
+    elif asset in LONDON_ASSETS and interval == "1d":
         if extended_daily_backtest:
             # Backtests only: Yahoo provides a longer daily history than
             # the EODHD free tier's one-year window. Live scans keep EODHD.
@@ -2763,6 +3291,20 @@ def download_data(asset, interval="15m"):
                 _remove_incomplete_candle,
                 _has_daily_gaps,
             )
+
+    elif (
+        interval == "1d"
+        and asset in CRYPTO_ASSETS
+        and asset in {
+            item.strip().upper()
+            for item in os.getenv("BACKTEST_CRYPTO_YAHOO_ASSETS", "").split(",")
+            if item.strip()
+        }
+    ):
+        # Explicit per-asset research source override. This avoids silently
+        # mixing providers inside a snapshot: Yahoo must independently pass
+        # USD metadata, OHLC and 24/7 daily continuity validation.
+        dataframe = _download_yahoo(asset, config, interval)
 
     elif provider == "twelvedata":
         if extended_backtest:

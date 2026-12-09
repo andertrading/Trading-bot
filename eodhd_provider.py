@@ -68,8 +68,16 @@ def _download_split_events(asset, symbol, start_date, end_date, api_key):
         )
         response.raise_for_status()
         payload = response.json()
+    except requests.HTTPError as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        logger.error(
+            "Error HTTP al descargar splits EODHD para %s | status=%s",
+            asset,
+            status if status is not None else "unknown",
+        )
+        return None
     except requests.RequestException:
-        logger.error("Error HTTP al descargar splits EODHD para %s", asset)
+        logger.error("Error de transporte al descargar splits EODHD para %s", asset)
         return None
     except (ValueError, TypeError):
         logger.error("Respuesta de splits EODHD inválida para %s", asset)
@@ -166,9 +174,18 @@ def download_eodhd_daily(asset, configured_currency, remove_incomplete, has_dail
         )
         response.raise_for_status()
         payload = response.json()
+    except requests.HTTPError as exc:
+        # Log only the numeric status; exception text may contain the API token.
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        logger.error(
+            "Error HTTP de EODHD para %s | status=%s",
+            asset,
+            status if status is not None else "unknown",
+        )
+        return None
     except requests.RequestException:
         # Do not log the exception: request URLs may contain the API token.
-        logger.error("Error HTTP de EODHD para %s", asset)
+        logger.error("Error de transporte de EODHD para %s", asset)
         return None
     except (ValueError, TypeError):
         logger.error("Respuesta JSON inválida de EODHD para %s", asset)

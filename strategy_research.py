@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 import backtest_v3 as bt
+import portfolio_backtest as pb
 import strategies
 
 
@@ -21,6 +22,87 @@ def _number(row, key):
         return value if math.isfinite(value) else None
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
+
+
+def _net_rr_trade_diagnostic_rows(
+    trades,
+    strategy,
+    timeframe,
+    broker_scenario,
+    spread_bps,
+    execution_costs,
+    capital_usd=None,
+):
+    """Build entry-time net-RR rows without consulting realized trade outcomes."""
+    scenario_costs = {**execution_costs, "spread_bps": spread_bps}
+    rows = []
+    crypto_rates = scenario_costs.get("crypto_rate_by_asset")
+    for trade_index, trade in enumerate(trades):
+        asset = str(trade.get("asset", "")).upper()
+        asset_type = str(bt.ASSETS.get(asset, {}).get("type", "")).upper()
+        if (
+            isinstance(crypto_rates, dict)
+            and asset_type == "CRYPTO"
+            and asset not in crypto_rates
+        ):
+            rows.append({
+                "strategy": strategy,
+                "timeframe": timeframe,
+                "asset": asset,
+                "entry_time": trade.get("entry_time"),
+                "trade_index": trade_index,
+                "broker_scenario": broker_scenario,
+                "spread_bps_scenario": spread_bps,
+                "diagnostic_status": "ASSET_NOT_IN_SCENARIO",
+                "diagnostic_error": "asset_not_in_scenario_crypto_fee_schedule",
+                "costs_verified": False,
+                "evaluation_period": "VALIDATION_ONLY",
+            })
+            continue
+        try:
+            diagnostic = pb.estimate_candidate_net_rr(
+                asset=trade["asset"],
+                entry=trade["entry"],
+                stop=trade["stop"],
+                target=trade["target"],
+                score=trade.get("score", 85),
+                execution_costs=scenario_costs,
+                capital_usd=(
+                    bt.INITIAL_CAPITAL_USD if capital_usd is None else capital_usd
+                ),
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            rows.append({
+                "strategy": strategy,
+                "timeframe": timeframe,
+                "asset": trade.get("asset"),
+                "entry_time": trade.get("entry_time"),
+                "trade_index": trade_index,
+                "broker_scenario": broker_scenario,
+                "spread_bps_scenario": spread_bps,
+                "diagnostic_status": "INVALID_ENTRY_INPUT",
+                "diagnostic_error": str(exc),
+                "costs_verified": False,
+                "evaluation_period": "VALIDATION_ONLY",
+            })
+            continue
+        rows.append({
+            "strategy": strategy,
+            "timeframe": timeframe,
+            "asset": trade["asset"],
+            "entry_time": trade.get("entry_time"),
+            "trade_index": trade_index,
+            "broker_scenario": broker_scenario,
+            "spread_bps_scenario": spread_bps,
+            "diagnostic_status": "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
+            "evaluation_period": "VALIDATION_ONLY",
+            "entry": trade["entry"],
+            "stop": trade["stop"],
+            "target": trade["target"],
+            "score": trade.get("score", 85),
+            **diagnostic,
+        })
+    return rows
 
 
 def _candidate(data, asset, timeframe, index, reasons):
@@ -339,11 +421,17 @@ def _has_trusted_volume_provenance(data):
     if quality not in {"available", "contains_zero_bars"} or column_present is not True:
         return False
     counts = (zero_count, positive_count, invalid_count)
+    source_row_count = metadata.get("volume_source_row_count", len(data))
     if any(type(value) is not int or value < 0 for value in counts):
         return False
-    if invalid_count != 0 or positive_count <= 0:
+    if type(source_row_count) is not int or source_row_count < len(data):
         return False
-    if zero_count + positive_count != len(data):
+    # Provenance counts refer to the full persisted source. Research can
+    # truncate rows before the locked holdout; compare source counts against
+    # the original row count, not the shorter research frame.
+    if zero_count + positive_count + invalid_count != source_row_count:
+        return False
+    if invalid_count != 0 or positive_count <= 0:
         return False
     if (quality == "available") != (zero_count == 0):
         return False
@@ -355,10 +443,9 @@ def _has_trusted_volume_provenance(data):
         return False
     actual_zero_count = int((volume == 0).sum())
     actual_positive_count = int((volume > 0).sum())
-    return (
-        actual_zero_count == zero_count
-        and actual_positive_count == positive_count
-    )
+    # Independently validate the retained subset without comparing its
+    # counts to the full-source provenance totals.
+    return actual_zero_count + actual_positive_count == len(data)
 
 
 def daily_swing_volume_confirmed_breakout(data, asset, timeframe, index=-1):
@@ -480,7 +567,12 @@ STRATEGIES = {
 
 
 def _net_portfolio_cost_scenarios():
-    """Commission-only sensitivities; spreads remain a separate axis."""
+    """Commission-only sensitivities; Bitvavo rate is a single unverified proxy.
+
+    No maker/taker distinction is claimed: the available inputs assign the
+    same 0.05% per-side rate to both, so they are represented once only.
+    Spreads remain a separate sensitivity axis.
+    """
     common = {
         "venue": "ETORO_REAL",
         "stock_fee_per_side_usd": 1.0,
@@ -493,8 +585,18 @@ def _net_portfolio_cost_scenarios():
         "SOL": 0.0005,
         "XRP": 0.0005,
     }
-    maker_rates = {**bitvavo_usdc_rates, "XLM": 0.0015}
-    taker_rates = {**bitvavo_usdc_rates, "XLM": 0.0025}
+    # Single hypothetical Bitvavo-USDC fee proxy; XLM excluded because its
+    # USD/USDC quote and applicable fee tier have not been verified.
+    hybrid = {
+        **common,
+        "venue": "HYBRID_ETORO_BITVAVO_USDC",
+        "crypto_rate_by_asset": dict(bitvavo_usdc_rates),
+    }
+    hybrid_high_stock = {
+        **high_stock_fee,
+        "venue": "HYBRID_ETORO_BITVAVO_USDC",
+        "crypto_rate_by_asset": dict(bitvavo_usdc_rates),
+    }
     return [
         (
             "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
@@ -515,59 +617,30 @@ def _net_portfolio_cost_scenarios():
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER",
-            {
-                **common,
-                "crypto_rate_by_asset": maker_rates,
-            },
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+            hybrid,
             (
-                "Hybrid commission proxy: eToro real stocks/ETFs at $1 per "
-                "stock side; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% per side "
-                "and XLM/EUR maker at 0.15% per side. FX, market spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
+                "Hypothetical hybrid commission proxy: eToro real stocks at "
+                "$1 per side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at "
+                "0.05% per side. This is not a maker/taker comparison; the "
+                "applicable Bitvavo account tier is unverified. USDC/USD is "
+                "assumed 1:1; depeg, spread, slippage, deposit/withdrawal and "
+                "network costs excluded."
             ),
         ),
         (
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER_STOCK_2USD",
-            {
-                **high_stock_fee,
-                "crypto_rate_by_asset": maker_rates,
-            },
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_2USD",
+            hybrid_high_stock,
             (
-                "Hybrid upper stock-fee proxy: eToro real stocks at $2 per "
-                "side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% "
-                "per side and XLM/EUR maker at 0.15% per side. FX, spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
-            ),
-        ),
-        (
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER",
-            {
-                **common,
-                "crypto_rate_by_asset": taker_rates,
-            },
-            (
-                "Hybrid commission proxy: eToro real stocks/ETFs at $1 per "
-                "stock side; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% per side "
-                "and XLM/EUR taker at 0.25% per side. FX, market spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
-            ),
-        ),
-        (
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER_STOCK_2USD",
-            {
-                **high_stock_fee,
-                "crypto_rate_by_asset": taker_rates,
-            },
-            (
-                "Hybrid upper stock-fee proxy: eToro real stocks at $2 per "
-                "side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC at 0.05% "
-                "per side and XLM/EUR taker at 0.25% per side. FX, spread, "
-                "slippage, deposit/withdrawal and network costs excluded."
+                "Hypothetical hybrid upper stock-fee proxy: eToro real stocks "
+                "at $2 per side and ETFs at $0; Bitvavo BTC/ETH/SOL/XRP-USDC "
+                "at 0.05% per side. This is not a maker/taker comparison; "
+                "the applicable Bitvavo account tier is unverified. USDC/USD "
+                "is assumed 1:1; depeg, spread, slippage, deposit/withdrawal "
+                "and network costs excluded."
             ),
         ),
     ]
-
 
 def _asset_class_universes(asset_names, assets_config=None):
     """Return deterministic stock/crypto subsets for isolated portfolio tests."""
@@ -753,12 +826,35 @@ def _history_calendar_coverage(history_bounds, assets, timeframes):
 
 
 
-def _synchronized_oos_trades(trades, timeframe, history_start, history_end):
-    """Select only trades in the second half of one shared timeframe window."""
+def _synchronized_validation_entry_candidates(
+    trades, timeframe, history_start, history_end
+):
+    """Select validation entries using entry time only, never realized exits."""
     bounds = _chronological_period_bounds(history_start, history_end)
     if bounds is None:
         return []
-    _, oos_start, window_end, _ = bounds
+    _, development_end, _, folds = bounds
+    validation_end = folds[-1][1]
+    selected = []
+    for trade in trades or []:
+        if str(trade.get("timeframe", "")).lower() != str(timeframe).lower():
+            continue
+        try:
+            entry_time = _utc_timestamp(trade["entry_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if development_end < entry_time < validation_end:
+            selected.append(dict(trade))
+    return selected
+
+
+def _synchronized_oos_trades(trades, timeframe, history_start, history_end):
+    """Select validation-only trades, excluding the locked final 15% holdout."""
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return []
+    _, development_end, _, folds = bounds
+    validation_end = folds[-1][1]
     selected = []
     for trade in trades or []:
         if str(trade.get("timeframe", "")).lower() != str(timeframe).lower():
@@ -768,8 +864,12 @@ def _synchronized_oos_trades(trades, timeframe, history_start, history_end):
             exit_time = _utc_timestamp(trade["exit_time"])
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        # Do not include outcomes that resolve after the shared calendar window.
-        if oos_start < entry_time and entry_time <= exit_time <= window_end:
+        # Validation is half-open at its end: no outcome may borrow a bar
+        # from the locked final holdout, even if it exits exactly on the boundary.
+        if (
+            development_end < entry_time < validation_end
+            and entry_time <= exit_time < validation_end
+        ):
             selected.append(dict(trade))
     return selected
 
@@ -842,7 +942,7 @@ def _utc_timestamp(value):
 
 
 def _chronological_period_bounds(history_start, history_end):
-    """Return common calendar-based early/OOS boundaries for one data series."""
+    """Return 50% development, 35% validation folds, and a locked final 15%."""
     if history_start is None or history_end is None:
         return None
     try:
@@ -853,29 +953,91 @@ def _chronological_period_bounds(history_start, history_end):
     if end_time <= start_time:
         return None
 
-    early_end = start_time + (end_time - start_time) * 0.5
-    oos_duration = (end_time - early_end) / 3
+    total_duration = end_time - start_time
+    development_end = start_time + total_duration * 0.50
+    validation_end = start_time + total_duration * 0.85
+    validation_duration = (validation_end - development_end) / 3
     folds = []
     for fold in range(1, 4):
-        fold_start = early_end + oos_duration * (fold - 1)
-        fold_end = end_time if fold == 3 else early_end + oos_duration * fold
+        fold_start = development_end + validation_duration * (fold - 1)
+        fold_end = (
+            validation_end
+            if fold == 3
+            else development_end + validation_duration * fold
+        )
         folds.append((fold_start, fold_end))
-    return start_time, early_end, end_time, folds
+    return start_time, development_end, end_time, folds
 
 
 def _out_of_sample_trades(trades, history_start, history_end):
-    """Select trades after the shared first-half calendar cutoff."""
+    """Select validation trades only; the final 15% remains locked and unscored."""
     bounds = _chronological_period_bounds(history_start, history_end)
     if bounds is None:
         return []
-    _, early_end, _, _ = bounds
+    _, development_end, _, folds = bounds
+    validation_end = folds[-1][1]
     selected = []
     for trade in trades or []:
         try:
             entry_time = _utc_timestamp(trade["entry_time"])
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-        if entry_time > early_end:
+        try:
+            exit_time = _utc_timestamp(trade["exit_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        # The validation interval is half-open at the locked holdout boundary.
+        if (
+            development_end < entry_time < validation_end
+            and entry_time <= exit_time < validation_end
+        ):
+            selected.append(dict(trade))
+    return selected
+
+
+def _minimum_research_bars(timeframe):
+    """Require indicator warmup plus a complete forward-exit window."""
+    if timeframe not in bt.PERIODS:
+        raise ValueError(f"Unsupported research timeframe: {timeframe}")
+    return int(bt.MIN_BARS) + int(bt.PERIODS[timeframe]["max_bars"])
+
+
+def _truncate_history_to_validation(data):
+    """Return a frame ending before the locked holdout plus full source bounds."""
+    if data is None or not isinstance(data, pd.DataFrame) or data.empty:
+        return data, None, None
+    valid_index = pd.to_datetime(data.index, utc=True, errors="coerce")
+    valid_index = pd.DatetimeIndex(valid_index)
+    valid_index = valid_index[~valid_index.isna()]
+    if valid_index.empty:
+        return data.iloc[0:0].copy(), None, None
+    history_start = valid_index.min()
+    history_end = valid_index.max()
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return data.iloc[0:0].copy(), (history_start, history_end), None
+    validation_end = bounds[3][-1][1]
+    full_index = pd.to_datetime(data.index, utc=True, errors="coerce")
+    mask = (~pd.isna(full_index)) & (full_index < validation_end)
+    truncated = data.iloc[mask].copy()
+    return truncated, (history_start, history_end), validation_end
+
+
+def _research_window_trades(trades, history_start, history_end):
+    """Keep only development/validation outcomes; discard the locked final 15%."""
+    bounds = _chronological_period_bounds(history_start, history_end)
+    if bounds is None:
+        return []
+    _, _, _, folds = bounds
+    validation_end = folds[-1][1]
+    selected = []
+    for trade in trades or []:
+        try:
+            entry_time = _utc_timestamp(trade["entry_time"])
+            exit_time = _utc_timestamp(trade["exit_time"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if entry_time <= exit_time < validation_end:
             selected.append(dict(trade))
     return selected
 
@@ -883,11 +1045,12 @@ def _out_of_sample_trades(trades, history_start, history_end):
 def _walk_forward_rows(
     strategy_name, trades, asset, timeframe, history_start, history_end
 ):
-    """Early diagnostic plus three fixed calendar-based chronological OOS windows.
+    """Development diagnostic, three validation folds, and an unscored holdout marker.
 
-    Boundaries come from the complete price history, not the first/last trade.
-    This keeps the same asset/timeframe split identical across all strategies,
-    including strategies that generate very few trades.
+    The first 50% is diagnostic development history. The next 35% is divided
+    into three chronological validation folds. The final 15% is deliberately
+    not evaluated for any candidate strategy; it is reserved for a later,
+    separately locked single-strategy test.
     """
     bounds = _chronological_period_bounds(history_start, history_end)
     if bounds is None:
@@ -896,11 +1059,18 @@ def _walk_forward_rows(
             "OUT_OF_SAMPLE_FOLD_1",
             "OUT_OF_SAMPLE_FOLD_2",
             "OUT_OF_SAMPLE_FOLD_3",
+            "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED",
         ]
         rows = [
             _metrics_row(strategy_name, asset, timeframe, period, [])
-            for period in periods
+            for period in periods[:-1]
         ]
+        rows.append({
+            "strategy": strategy_name,
+            "asset": asset,
+            "timeframe": timeframe,
+            "period": periods[-1],
+        })
         for row in rows:
             row.update({
                 "fold_start_utc": None,
@@ -908,22 +1078,36 @@ def _walk_forward_rows(
                 "sample_size_sufficient": False,
                 "probability_calibrated": False,
                 "history_bounds_valid": False,
+                "evaluation_status": "INVALID_HISTORY_BOUNDS",
+                "holdout_locked": row["period"] == periods[-1],
             })
         return rows
 
-    start_time, early_end, end_time, folds = bounds
+    start_time, development_end, end_time, folds = bounds
+    validation_end = folds[-1][1]
     frame = pd.DataFrame(trades or [])
     if not frame.empty and "entry_time" in frame:
         frame["_entry_time"] = pd.to_datetime(
             frame["entry_time"], utc=True, errors="coerce"
         )
-        frame = frame.dropna(subset=["_entry_time"]).sort_values("_entry_time")
+        if "exit_time" in frame:
+            frame["_exit_time"] = pd.to_datetime(
+                frame["exit_time"], utc=True, errors="coerce"
+            )
+        else:
+            frame["_exit_time"] = pd.NaT
+        frame = frame.dropna(
+            subset=["_entry_time", "_exit_time"]
+        ).sort_values("_entry_time")
     else:
-        frame = pd.DataFrame(columns=["_entry_time"])
+        frame = pd.DataFrame(columns=["_entry_time", "_exit_time"])
 
     early = (
-        frame.loc[frame["_entry_time"] <= early_end]
-        .drop(columns=["_entry_time"], errors="ignore")
+        frame.loc[
+            (frame["_entry_time"] <= development_end)
+            & (frame["_exit_time"] <= development_end)
+        ]
+        .drop(columns=["_entry_time", "_exit_time"], errors="ignore")
         .to_dict("records")
     )
     rows = [_metrics_row(
@@ -931,10 +1115,12 @@ def _walk_forward_rows(
     )]
     rows[0].update({
         "fold_start_utc": start_time.isoformat(),
-        "fold_end_utc": early_end.isoformat(),
+        "fold_end_utc": development_end.isoformat(),
         "sample_size_sufficient": len(early) >= 100,
         "probability_calibrated": False,
         "history_bounds_valid": True,
+        "evaluation_status": "DEVELOPMENT_DIAGNOSTIC",
+        "holdout_locked": False,
     })
 
     for fold_number, (fold_start, fold_end) in enumerate(folds, start=1):
@@ -942,16 +1128,16 @@ def _walk_forward_rows(
             fold_trades = []
         else:
             mask = (
-                (frame["_entry_time"] > early_end)
+                (frame["_entry_time"] > development_end)
                 & (frame["_entry_time"] >= fold_start)
-                & (
-                    (frame["_entry_time"] <= fold_end)
-                    if fold_number == 3
-                    else (frame["_entry_time"] < fold_end)
-                )
+                & (frame["_entry_time"] < fold_end)
+                # A fold cannot borrow an outcome from a later fold or the
+                # reserved final holdout; boundary timestamps are excluded.
+                & (frame["_exit_time"] >= frame["_entry_time"])
+                & (frame["_exit_time"] < fold_end)
             )
             fold_trades = frame.loc[mask].drop(
-                columns=["_entry_time"], errors="ignore"
+                columns=["_entry_time", "_exit_time"], errors="ignore"
             ).to_dict("records")
         row = _metrics_row(
             strategy_name, asset, timeframe,
@@ -963,10 +1149,27 @@ def _walk_forward_rows(
             "sample_size_sufficient": len(fold_trades) >= 100,
             "probability_calibrated": False,
             "history_bounds_valid": True,
+            "evaluation_status": "VALIDATION_FOLD",
+            "holdout_locked": False,
         })
         rows.append(row)
-    return rows
 
+    # Do not calculate any metric on this period for the candidate strategies.
+    # A later final-holdout run must receive one already-selected locked strategy.
+    rows.append({
+        "strategy": strategy_name,
+        "asset": asset,
+        "timeframe": timeframe,
+        "period": "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED",
+        "fold_start_utc": validation_end.isoformat(),
+        "fold_end_utc": end_time.isoformat(),
+        "sample_size_sufficient": False,
+        "probability_calibrated": False,
+        "history_bounds_valid": True,
+        "evaluation_status": "LOCKED_NOT_EVALUATED",
+        "holdout_locked": True,
+    })
+    return rows
 
 def main():
     assets = bt.get_assets()
@@ -979,6 +1182,7 @@ def main():
     portfolio_rows = []
     oos_portfolio_rows = []
     history_bounds = {}
+    research_history_status = {}
 
     if bt.BACKTEST_DATA_MODE != "replay":
         raise SystemExit("Research requires BACKTEST_DATA_MODE=replay")
@@ -992,13 +1196,24 @@ def main():
         assets, timeframes, snapshot_manifest
     )
     coverage_summary.update({
-        "oos_calendar_policy": "PER_ASSET_TIMEFRAME_HISTORY_BOUNDS",
+        "research_split_policy": "CHRONOLOGICAL_50_35_15",
+        "development_fraction": 0.50,
+        "validation_fraction": 0.35,
+        "locked_final_holdout_fraction": 0.15,
+        "final_holdout_policy": "RESERVED_NOT_EVALUATED_DURING_RESEARCH",
+        "final_holdout_used_for_strategy_selection": False,
+        "research_history_minimum_bar_policy": (
+            "MIN_BARS + max_bars permits at least one fully evaluable entry; "
+            "statistical sufficiency is separately assessed at 100 trades per validation fold."
+        ),
+        "oos_calendar_policy": "VALIDATION_ONLY_PER_ASSET_TIMEFRAME_HISTORY_BOUNDS",
         "oos_portfolio_calendar_comparable": False,
         "oos_portfolio_note": (
-            "The aggregate OOS portfolio combines asset/timeframe series "
-            "whose history windows and calendar cutoffs differ. Its return "
-            "must not be interpreted as a single synchronized portfolio "
-            "backtest until a common calendar window is available."
+            "This portfolio contains validation-period trades only. The final "
+            "15% of each history window is locked and not evaluated for any "
+            "candidate strategy. Asset/timeframe history windows differ, so "
+            "the aggregate validation portfolio is not a synchronized "
+            "calendar backtest."
         ),
     })
     pd.DataFrame(coverage_rows).to_csv(
@@ -1028,13 +1243,17 @@ def main():
     def download_history_with_daily_trend(ticker, interval, asset=None):
         data = original_download_history(ticker, interval, asset=asset)
         if data is not None and not data.empty and asset is not None:
-            valid_index = pd.to_datetime(data.index, utc=True, errors="coerce")
-            valid_index = valid_index[~valid_index.isna()]
-            if len(valid_index):
-                history_bounds.setdefault(
-                    (asset, interval),
-                    (valid_index.min(), valid_index.max()),
-                )
+            data, source_bounds, validation_end = _truncate_history_to_validation(data)
+            if source_bounds is not None:
+                history_bounds.setdefault((asset, interval), source_bounds)
+                research_history_status[(asset, interval)] = {
+                    "available_bars": len(data),
+                    "required_bars": _minimum_research_bars(interval),
+                    "validation_end_utc": (
+                        validation_end.isoformat()
+                        if validation_end is not None else None
+                    ),
+                }
         if data is None or interval != "15m" or asset is None:
             return data
 
@@ -1101,6 +1320,18 @@ def main():
         for asset, ticker in assets:
             for timeframe in timeframes:
                 trades, error = bt.run_backtest(asset, ticker, timeframe)
+                window_status = research_history_status.get((asset, timeframe))
+                if (
+                    window_status is not None
+                    and window_status["available_bars"] < window_status["required_bars"]
+                ):
+                    trades = []
+                    error = (
+                        "Insufficient completed bars before locked final holdout: "
+                        f"available={window_status['available_bars']}, "
+                        f"required={window_status['required_bars']} "
+                        "(indicator warmup + maximum forward holding window)"
+                    )
                 if error:
                     all_errors.append({
                         "strategy": strategy_name,
@@ -1110,29 +1341,33 @@ def main():
                     })
                     continue
 
-                for trade in trades:
+                bounds = history_bounds.get((asset, timeframe))
+                history_start, history_end = bounds if bounds else (None, None)
+                research_trades = _research_window_trades(
+                    trades, history_start, history_end
+                )
+                for trade in research_trades:
                     item = dict(trade)
                     item["strategy"] = strategy_name
                     strategy_trades.append(item)
                     all_trades.append(item)
 
-                metrics = bt.calculate_metrics(trades)
+                metrics = bt.calculate_metrics(research_trades)
                 all_summary.append({
                     "strategy": strategy_name,
                     "asset": asset,
                     "timeframe": timeframe,
+                    "sample": "DEVELOPMENT_AND_VALIDATION_DIAGNOSTIC_NOT_FOR_SELECTION",
                     **metrics,
                 })
-                bounds = history_bounds.get((asset, timeframe))
-                history_start, history_end = bounds if bounds else (None, None)
                 all_walk_forward.extend(
                     _walk_forward_rows(
-                        strategy_name, trades, asset, timeframe,
+                        strategy_name, research_trades, asset, timeframe,
                         history_start, history_end,
                     )
                 )
                 pair_oos_trades = _out_of_sample_trades(
-                    trades, history_start, history_end
+                    research_trades, history_start, history_end
                 )
                 strategy_oos_trades.extend(pair_oos_trades)
                 for oos_trade in pair_oos_trades:
@@ -1151,6 +1386,7 @@ def main():
         )
         portfolio_rows.append({
             "strategy": strategy_name,
+            "sample": "DEVELOPMENT_AND_VALIDATION_DIAGNOSTIC_NOT_FOR_SELECTION",
             **portfolio["summary"],
         })
 
@@ -1160,7 +1396,8 @@ def main():
         )
         oos_portfolio_rows.append({
             "strategy": strategy_name,
-            "sample": "OUT_OF_SAMPLE_ONLY",
+            "sample": "VALIDATION_ONLY_FINAL_15PCT_LOCKED",
+            "evaluation_period": "VALIDATION_ONLY",
             "universe_coverage_status": coverage_summary["status"],
             "universe_expected_combinations": coverage_summary["expected_combinations"],
             "universe_available_combinations": coverage_summary["available_combinations"],
@@ -1170,6 +1407,8 @@ def main():
         })
 
     broker_scenario_rows = _broker_cost_sensitivity_rows(all_oos_trades)
+    for row in broker_scenario_rows:
+        row["evaluation_period"] = "VALIDATION_ONLY"
     pd.DataFrame(broker_scenario_rows).to_csv(
         "strategy_research_broker_cost_scenarios.csv", index=False
     )
@@ -1189,6 +1428,19 @@ def main():
     coverage_summary["research_error_combinations"] = [
         {"asset": asset, "timeframe": timeframe}
         for asset, timeframe in failed_pairs
+    ]
+    coverage_summary["research_history_window_bar_status"] = [
+        {
+            "asset": asset,
+            "timeframe": timeframe,
+            **status,
+            "status": (
+                "MINIMUM_EXECUTION_WINDOW_AVAILABLE"
+                if status["available_bars"] >= status["required_bars"]
+                else "INSUFFICIENT_AFTER_LOCKED_HOLDOUT"
+            ),
+        }
+        for (asset, timeframe), status in sorted(research_history_status.items())
     ]
     if failed_pairs:
         coverage_summary["status"] = "PARTIAL"
@@ -1218,6 +1470,9 @@ def main():
     synchronized_rows = []
     synchronized_cost_rows = []
     net_portfolio_rows = []
+    net_rr_trade_rows = []
+    net_sizing_sweep_rows = []
+    sizing_caps = (0.0025, 0.005, 0.0075)
     for timeframe in timeframes:
         timeframe_window = calendar_summary["by_timeframe"][str(timeframe).lower()]
         if not timeframe_window["common_window_exists"]:
@@ -1226,10 +1481,15 @@ def main():
                     "strategy": strategy_name,
                     "timeframe": timeframe,
                     "status": "NO_COMMON_CALENDAR_WINDOW",
+                    "evaluation_period": "VALIDATION_ONLY",
                     "common_start_utc": timeframe_window["common_start_utc"],
                     "common_end_utc": timeframe_window["common_end_utc"],
                     "oos_start_utc": None,
                     "oos_end_utc": None,
+                    "validation_start_utc": None,
+                    "validation_end_exclusive_utc": None,
+                    "locked_holdout_start_utc": None,
+                    "locked_holdout_end_utc": None,
                     "universe_available_series": timeframe_window["available_series"],
                     "universe_expected_series": timeframe_window["expected_series"],
                     "costs_included": False,
@@ -1239,7 +1499,9 @@ def main():
         common_start = timeframe_window["common_start_utc"]
         common_end = timeframe_window["common_end_utc"]
         split_bounds = _chronological_period_bounds(common_start, common_end)
-        _, oos_start, _, _ = split_bounds
+        _, _, _, validation_folds = split_bounds
+        validation_start = validation_folds[0][0]
+        validation_end = validation_folds[-1][1]
         timeframe_universe_status = timeframe_window["status"]
 
         for strategy_name in STRATEGIES:
@@ -1250,37 +1512,99 @@ def main():
             selected = _synchronized_oos_trades(
                 source_trades, timeframe, common_start, common_end
             )
+            # For entry-time diagnostics, select by entry timestamp only.
+            # Do not require a known exit inside validation.
+            entry_candidates = _synchronized_validation_entry_candidates(
+                source_trades, timeframe, common_start, common_end
+            )
             metrics = bt.calculate_metrics(selected)
             portfolio = bt.simulate_portfolio(
                 selected, capital_usd=bt.INITIAL_CAPITAL_USD
             )
             for broker_scenario, cost_model, fee_model_note in _net_portfolio_cost_scenarios():
                 for spread_bps in (0, 5, 10, 20):
+                    scenario_costs = {
+                        **cost_model,
+                        "spread_bps": spread_bps,
+                    }
                     net_portfolio = bt.simulate_portfolio(
                         selected,
                         capital_usd=bt.INITIAL_CAPITAL_USD,
-                        execution_costs={
-                            **cost_model,
-                            "spread_bps": spread_bps,
-                        },
+                        execution_costs=scenario_costs,
+                    )
+                    # Realized exit/result fields are never passed to this
+                    # entry-time opportunity diagnostic.
+                    net_rr_trade_rows.extend(
+                        _net_rr_trade_diagnostic_rows(
+                            entry_candidates,
+                            strategy_name,
+                            timeframe,
+                            broker_scenario,
+                            spread_bps,
+                            cost_model,
+                            capital_usd=bt.INITIAL_CAPITAL_USD,
+                        )
                     )
                     net_portfolio_rows.append({
                         "strategy": strategy_name,
                         "timeframe": timeframe,
                         "status": timeframe_universe_status,
+                        "evaluation_period": "VALIDATION_ONLY",
+                        "validation_start_utc": validation_start.isoformat(),
+                        "validation_end_exclusive_utc": validation_end.isoformat(),
+                        "locked_holdout_start_utc": validation_end.isoformat(),
+                        "locked_holdout_end_utc": common_end,
                         "broker_scenario": broker_scenario,
                         "fee_model_note": fee_model_note,
                         "spread_bps_scenario": spread_bps,
                         **net_portfolio["summary"],
                     })
+
+                    if (
+                        strategy_name == "daily_swing_donchian_breakout"
+                        and str(timeframe).lower() == "1d"
+                    ):
+                        for sizing_cap in sizing_caps:
+                            sized_portfolio = bt.simulate_portfolio(
+                                selected,
+                                capital_usd=bt.INITIAL_CAPITAL_USD,
+                                max_portfolio_risk_pct=0.03,
+                                max_risk_per_trade_pct=sizing_cap,
+                                execution_costs={
+                                    **cost_model,
+                                    "spread_bps": spread_bps,
+                                },
+                            )
+                            net_sizing_sweep_rows.append({
+                                "strategy": strategy_name,
+                                "timeframe": timeframe,
+                                "evaluation_period": "VALIDATION_ONLY",
+                                "validation_start_utc": validation_start.isoformat(),
+                                "validation_end_exclusive_utc": validation_end.isoformat(),
+                                "locked_holdout_start_utc": validation_end.isoformat(),
+                                "locked_holdout_end_utc": common_end,
+                                "candidate_trades_same_input": len(selected),
+                                "max_risk_per_trade_pct": sizing_cap,
+                                "max_portfolio_risk_pct": 0.03,
+                                "broker_scenario": broker_scenario,
+                                "fee_model_note": fee_model_note,
+                                "spread_bps_scenario": spread_bps,
+                                "net_scenario_status": "HYPOTHETICAL_NET_SCENARIO_NOT_VERIFIED",
+                                **sized_portfolio["summary"],
+                            })
             synchronized_rows.append({
                 "strategy": strategy_name,
                 "timeframe": timeframe,
                 "status": timeframe_universe_status,
+                "evaluation_period": "VALIDATION_ONLY",
                 "common_start_utc": common_start,
                 "common_end_utc": common_end,
-                "oos_start_utc": oos_start.isoformat(),
-                "oos_end_utc": common_end,
+                "oos_start_utc": validation_start.isoformat(),
+                "oos_end_utc": validation_end.isoformat(),
+                "validation_start_utc": validation_start.isoformat(),
+                "validation_end_exclusive_utc": validation_end.isoformat(),
+                "locked_holdout_start_utc": validation_end.isoformat(),
+                "locked_holdout_end_utc": common_end,
                 "universe_available_series": timeframe_window["available_series"],
                 "universe_expected_series": timeframe_window["expected_series"],
                 "trades": metrics["trades"],
@@ -1295,17 +1619,20 @@ def main():
                 **portfolio["summary"],
                 "costs_included": False,
                 "interpretation": (
-                    "Synchronized calendar OOS within this timeframe only; "
-                    "gross portfolio simulation. Broker costs are in the "
-                    "separate sensitivity report."
+                    "Synchronized validation-only portfolio within this "
+                    "timeframe; final 15% is locked and unscored. Broker costs "
+                    "are in the separate validation-only sensitivity report."
                 ),
             })
             allocated_cost_trades = _portfolio_allocated_cost_trades(
                 selected, portfolio.get("trades", [])
             )
-            synchronized_cost_rows.extend(
-                _broker_cost_sensitivity_rows(allocated_cost_trades)
+            allocated_cost_rows = _broker_cost_sensitivity_rows(
+                allocated_cost_trades
             )
+            for row in allocated_cost_rows:
+                row["evaluation_period"] = "VALIDATION_ONLY"
+            synchronized_cost_rows.extend(allocated_cost_rows)
 
     # The two ETFs have only ~59 days of shared 15m history. Run a second,
     # separately labelled OOS portfolio for the 10 stocks/crypto assets whose
@@ -1327,6 +1654,11 @@ def main():
                     "universe_available_series": core_window["available_series"],
                     "universe_expected_series": core_window["expected_series"],
                     "trades": 0,
+                    "evaluation_period": "VALIDATION_ONLY",
+                    "validation_start_utc": None,
+                    "validation_end_exclusive_utc": None,
+                    "locked_holdout_start_utc": None,
+                    "locked_holdout_end_utc": None,
                     "costs_included": False,
                 })
             continue
@@ -1334,7 +1666,9 @@ def main():
         core_start = core_window["common_start_utc"]
         core_end = core_window["common_end_utc"]
         core_split = _chronological_period_bounds(core_start, core_end)
-        _, core_oos_start, _, _ = core_split
+        _, _, _, core_validation_folds = core_split
+        core_validation_start = core_validation_folds[0][0]
+        core_validation_end = core_validation_folds[-1][1]
 
         for strategy_name in STRATEGIES:
             source_trades = [
@@ -1356,8 +1690,12 @@ def main():
                 "status": core_window["status"],
                 "common_start_utc": core_start,
                 "common_end_utc": core_end,
-                "oos_start_utc": core_oos_start.isoformat(),
-                "oos_end_utc": core_end,
+                "oos_start_utc": core_validation_start.isoformat(),
+                "oos_end_utc": core_validation_end.isoformat(),
+                "validation_start_utc": core_validation_start.isoformat(),
+                "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                "locked_holdout_start_utc": core_validation_end.isoformat(),
+                "locked_holdout_end_utc": core_end,
                 "universe_available_series": core_window["available_series"],
                 "universe_expected_series": core_window["expected_series"],
                 "trades": metrics["trades"],
@@ -1372,9 +1710,9 @@ def main():
                 **portfolio["summary"],
                 "costs_included": False,
                 "interpretation": (
-                    "Synchronized OOS for five US stocks and five crypto assets; "
-                    "ETFs excluded to avoid truncating the common M15 history. "
-                    "Bounds are comparable; source and internal-gap caveats remain."
+                    "Synchronized validation-only sample for five US stocks "
+                    "and five crypto assets; ETFs excluded to avoid truncating "
+                    "the common M15 history. Final 15% remains locked."
                 ),
             })
 
@@ -1393,15 +1731,21 @@ def main():
                         "strategy": strategy_name,
                         "timeframe": timeframe,
                         "status": core_window["status"],
+                        "evaluation_period": "VALIDATION_ONLY",
+                        "validation_start_utc": core_validation_start.isoformat(),
+                        "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                        "locked_holdout_start_utc": core_validation_end.isoformat(),
+                        "locked_holdout_end_utc": core_end,
                         "broker_scenario": broker_scenario,
                         "fee_model_note": fee_model_note,
                         "spread_bps_scenario": spread_bps,
                         **net_portfolio["summary"],
                     })
 
-            # Isolate stock and crypto economics for the single best-performing
+            # Isolate stock and crypto economics for one explicitly named
             # research hypothesis, without allowing one class to subsidize the
-            # other. Each class receives its own independent virtual $1,000.
+            # other. This exploratory breakdown is not a strategy ranking or
+            # approval. Each class receives its own independent virtual $1,000.
             if (
                 strategy_name == "mtf_daily_price_confirmed_pullback"
                 and str(timeframe).lower() == "15m"
@@ -1432,8 +1776,7 @@ def main():
                             item for item in all_cost_scenarios
                             if item[0] in {
                                 "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
-                                "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER",
-                                "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER",
+                                "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
                             }
                         ]
                     for broker_scenario, cost_model, fee_model_note in relevant_scenarios:
@@ -1450,6 +1793,11 @@ def main():
                                 "strategy": strategy_name,
                                 "timeframe": timeframe,
                                 "asset_class": asset_class,
+                                "evaluation_period": "VALIDATION_ONLY",
+                                "validation_start_utc": core_validation_start.isoformat(),
+                                "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                                "locked_holdout_start_utc": core_validation_end.isoformat(),
+                                "locked_holdout_end_utc": core_end,
                                 "assets_included": ",".join(class_assets),
                                 "trades_in_class": len(class_trades),
                                 "independent_reference_capital_usd": bt.INITIAL_CAPITAL_USD,
@@ -1484,6 +1832,14 @@ def main():
         "strategy_research_net_aware_portfolio.csv",
         index=False,
     )
+    pd.DataFrame(net_rr_trade_rows).to_csv(
+        "strategy_research_net_rr_by_trade.csv",
+        index=False,
+    )
+    pd.DataFrame(net_sizing_sweep_rows).to_csv(
+        "strategy_research_net_sizing_sweep.csv",
+        index=False,
+    )
     for portfolio_row in oos_portfolio_rows:
         portfolio_row["universe_coverage_status"] = coverage_summary["status"]
     pd.DataFrame(coverage_rows).to_csv(
@@ -1510,7 +1866,7 @@ def main():
             "accepted=", row.get("trades_accepted", 0),
         )
 
-    print("\\n=== OUT-OF-SAMPLE PORTFOLIO ONLY (GROSS, COSTS NOT INCLUDED) ===")
+    print("\\n=== VALIDATION PORTFOLIO ONLY (GROSS, FINAL 15% LOCKED) ===")
     for row in oos_portfolio_rows:
         print(
             row["strategy"],
@@ -1532,14 +1888,6 @@ XTB_OMI_SYMBOLS = {
     "CNDX": "CNDX.UK",
 }
 
-BITVAVO_EUR_PAIRS = {
-    "BTC": "BTC/EUR",
-    "ETH": "ETH/EUR",
-    "SOL": "SOL/EUR",
-    "XLM": "XLM/EUR",
-    "XRP": "XRP/EUR",
-}
-
 def _broker_cost_sensitivity_rows(
     oos_trades,
     assets_config=None,
@@ -1551,9 +1899,9 @@ def _broker_cost_sensitivity_rows(
     This is a per-trade expectancy sensitivity report, not a portfolio equity
     curve. XTB zero-commission rows are conditional on eligible real OMI
     instruments, a USD account for USD-quoted assets, monthly OMI turnover
-    below the EUR 100k threshold (approximated conservatively in USD), and no
-    additional turnover from activity outside this research strategy.
-    Bitvavo rows assume EUR spot markets and its standard Category A fees.
+    below the provider's published regulatory threshold (approximated
+    conservatively in USD), and no additional turnover from activity outside
+    this research strategy. Non-USD crypto quote pairs are excluded.
     """
     assets_config = assets_config or bt.ASSETS
     prepared = []
@@ -1669,12 +2017,6 @@ def _broker_cost_sensitivity_rows(
         if asset_type in {"STOCK", "ETF"}:
             venues.append(("XTB_OMI", "zero_commission_conditional"))
 
-        if asset_type == "CRYPTO" and asset in {"BTC", "ETH", "SOL", "XRP", "XLM"}:
-            venues.extend([
-                ("BITVAVO_SPOT", "maker"),
-                ("BITVAVO_SPOT", "taker"),
-            ])
-
         for venue, fee_mode in venues:
             if venue == "XTB_OMI" and not xtb_eligible.get(strategy, False):
                 eligibility_note = (
@@ -1685,11 +2027,6 @@ def _broker_cost_sensitivity_rows(
                 eligibility_note = (
                     "CONDITIONAL: XTB OMI symbol mapping verified, USD account, "
                     "external account turnover not included"
-                )
-            elif venue == "BITVAVO_SPOT":
-                eligibility_note = (
-                    "EUR spot market; maker fills may not execute; FX, deposit, "
-                    "withdrawal and network costs excluded"
                 )
             else:
                 eligibility_note = (
@@ -1723,10 +2060,6 @@ def _broker_cost_sensitivity_rows(
                                 commission = turnover * 0.01
                         elif venue == "XTB_OMI":
                             commission = 0.0
-                        elif fee_mode == "maker":
-                            commission = turnover * 0.0015
-                        else:
-                            commission = turnover * 0.0025
 
                         spread_cost = turnover * float(spread_bps) / 20000.0
                         total_cost = commission + spread_cost
@@ -1750,8 +2083,6 @@ def _broker_cost_sensitivity_rows(
                     "broker_symbol": (
                         XTB_OMI_SYMBOLS.get(asset)
                         if venue == "XTB_OMI"
-                        else BITVAVO_EUR_PAIRS.get(asset)
-                        if venue == "BITVAVO_SPOT"
                         else asset
                     ),
                     "venue": venue,

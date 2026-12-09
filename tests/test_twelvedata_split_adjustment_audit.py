@@ -1,10 +1,15 @@
 import unittest
+from pathlib import Path
 
+from config import ASSETS
 from research.twelvedata_split_adjustment_audit import (
+    AUDIT_ASSETS,
     _max_ohlc_deviation_pct,
     _parse_twelvedata_payload,
     _parse_yahoo_payload,
+    _validate_split_boundaries,
     _validate_yahoo_split_event,
+    _validate_yahoo_split_events,
 )
 
 
@@ -91,6 +96,94 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "split event mismatch"):
             _validate_yahoo_split_event(events, "2022-08-25", 10.0)
+
+    def test_audit_covers_every_enabled_us_stock(self):
+        enabled_us_stocks = {
+            symbol for symbol, config in ASSETS.items()
+            if config.get("enabled") is True
+            and config.get("type") == "STOCK"
+        }
+        self.assertEqual(set(AUDIT_ASSETS), enabled_us_stocks)
+
+    def test_full_lookback_split_events_match_expected_issuer_events(self):
+        observed_by_symbol = {
+            "AAPL": [{"date": "2020-08-31", "ratio": 4.0}],
+            "TSLA": [
+                {"date": "2020-08-31", "ratio": 5.0},
+                {"date": "2022-08-25", "ratio": 3.0},
+            ],
+            "NVDA": [{"date": "2024-06-10", "ratio": 10.0}],
+            "MSFT": [],
+            "TTWO": [],
+        }
+        for symbol, expected_observed in observed_by_symbol.items():
+            expected = AUDIT_ASSETS[symbol]["expected_splits"]
+            selected = _validate_yahoo_split_events(
+                expected_observed,
+                expected,
+                "2016-12-01",
+                "2026-12-08",
+            )
+            self.assertEqual(len(selected), len(expected))
+
+    def test_rejects_missing_or_unexpected_split_events(self):
+        with self.assertRaisesRegex(ValueError, "count mismatch"):
+            _validate_yahoo_split_events(
+                [], AUDIT_ASSETS["AAPL"]["expected_splits"],
+                "2016-12-01", "2026-12-08",
+            )
+        with self.assertRaisesRegex(ValueError, "count mismatch"):
+            _validate_yahoo_split_events(
+                [{"date": "2020-08-31", "ratio": 4.0}],
+                AUDIT_ASSETS["MSFT"]["expected_splits"],
+                "2016-12-01", "2026-12-08",
+            )
+
+    def test_split_event_outside_requested_lookback_is_not_required(self):
+        self.assertEqual(
+            _validate_yahoo_split_events(
+                [{"date": "2020-08-31", "ratio": 4.0}],
+                AUDIT_ASSETS["AAPL"]["expected_splits"],
+                "2021-01-01",
+                "2026-12-08",
+            ),
+            [],
+        )
+
+    def test_split_boundary_requires_continuous_adjusted_prices(self):
+        bars = {
+            "2020-08-28": {"open": 100.0, "high": 102.0, "low": 99.0, "close": 101.0},
+            "2020-08-31": {"open": 101.0, "high": 103.0, "low": 100.0, "close": 102.0},
+        }
+        result = _validate_split_boundaries(
+            bars, list(bars),
+            [{"date": "2020-08-31", "ratio": 4.0}],
+        )
+        self.assertEqual(len(result), 1)
+        unadjusted = dict(bars)
+        unadjusted["2020-08-31"] = {
+            "open": 25.0, "high": 26.0, "low": 24.0, "close": 25.5
+        }
+        with self.assertRaisesRegex(ValueError, "discontinuity"):
+            _validate_split_boundaries(
+                unadjusted, list(unadjusted),
+                [{"date": "2020-08-31", "ratio": 4.0}],
+            )
+
+    def test_manual_workflow_confirmation_is_a_valid_unescaped_expression(self):
+        workflow = (
+            Path(__file__).resolve().parents[1]
+            / ".github"
+            / "workflows"
+            / "twelvedata_split_adjustment_audit.yml"
+        ).read_text(encoding="utf-8")
+        expression_start = "$" + "{{"
+        self.assertIn("if: " + expression_start + " inputs.confirm_api_usage != true }}", workflow)
+        self.assertIn("if: " + expression_start + " inputs.confirm_api_usage == true }}", workflow)
+        self.assertNotIn(chr(92) + expression_start, workflow)
+        self.assertIn("five Twelve Data daily requests", workflow)
+        self.assertIn("--lookback-days 3650", workflow)
+        self.assertIn("default: false", workflow)
 
     def test_compares_all_ohlc_fields(self):
         td = {

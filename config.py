@@ -28,9 +28,13 @@ RISK_TIERS = {
     "D": 0.00125,
 }
 
-# Temporalidades.
+# Temporalidades y ejecución coherentes entre backtest y PAPER.
 INTRADAY_INTERVAL = "15m"
 SWING_INTERVAL = "1d"
+MAX_HOLD_BARS_BY_TIMEFRAME = {"15m": 32, "1d": 60}
+MIN_EXECUTION_RR = 2.0
+MIN_REMAINING_RISK_FRACTION = 0.5
+EXECUTION_RR_TOLERANCE = 1e-6
 
 # Activos candidatos. Las comisiones se centralizan en transaction_costs.py.
 # La moneda de cuenta es USD.
@@ -42,7 +46,7 @@ ASSETS = {
         "type": "ETF",
         "market_calendar": "XLON",
         "currency": "USD",
-        "enabled": True,
+        "enabled": False,
         "twelvedata_exchange": "London Stock Exchange",
         "twelvedata_mic_code": "XLON",
     },
@@ -53,7 +57,7 @@ ASSETS = {
         "type": "ETF",
         "market_calendar": "XLON",
         "currency": "USD",
-        "enabled": True,
+        "enabled": False,
         "twelvedata_exchange": "London Stock Exchange",
         "twelvedata_mic_code": "XLON",
     },
@@ -149,6 +153,9 @@ ASSETS = {
     },
 }
 
+# CSPX y CNDX se mantienen en el registro económico como referencia,
+# pero quedan fuera del universo activo: el histórico diario no supera
+# la validación de continuidad y la reparación fiable exige fuentes no disponibles.
 # Activos deshabilitados por restricciones de CFD.
 DISABLED_ASSETS = {
     "EURUSD": "EURUSD=X",

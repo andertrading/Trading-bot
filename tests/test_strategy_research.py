@@ -2,9 +2,15 @@ import unittest
 
 import pandas as pd
 
+import backtest_v3 as bt
+
 from strategy_research import (
     _chronological_period_bounds,
     _out_of_sample_trades,
+    _research_window_trades,
+    _truncate_history_to_validation,
+    _minimum_research_bars,
+    _walk_forward_rows,
     _snapshot_coverage,
     _broker_cost_sensitivity_rows,
     _history_calendar_coverage,
@@ -18,6 +24,8 @@ from strategy_research import (
     daily_swing_volume_confirmed_breakout,
     mtf_daily_volume_confirmed_breakout,
     _asset_class_universes,
+    _net_rr_trade_diagnostic_rows,
+    _synchronized_validation_entry_candidates,
 )
 
 
@@ -252,6 +260,17 @@ def _mtf_volume_candidate_frame():
 
 class TestVolumeConfirmedBreakouts(unittest.TestCase):
 
+    def test_daily_volume_breakout_accepts_valid_truncated_source_frame(self):
+        data = _daily_volume_candidate_frame()
+        # The persisted provenance describes the full 30-row source, while
+        # this research frame has been truncated to 21 rows before holdout.
+        data.attrs["volume_source_row_count"] = 30
+        data.attrs["volume_positive_count_before_normalization"] = 30
+        result = daily_swing_volume_confirmed_breakout(
+            data, "AAPL", "1d", index=20
+        )
+        self.assertEqual(result["action"], "BUY CANDIDATE")
+
     def test_daily_volume_breakout_requires_trend_breakout_and_volume(self):
         data = _daily_volume_candidate_frame()
         result = daily_swing_volume_confirmed_breakout(
@@ -483,6 +502,8 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
              "exit_time": "2025-01-06T00:00:00Z", "result_R": 1.0},
             {"timeframe": "15m", "entry_time": "2025-01-20T00:00:00Z",
              "exit_time": "2025-01-21T00:00:00Z", "result_R": 2.0},
+            {"timeframe": "15m", "entry_time": "2025-01-28T00:00:00Z",
+             "exit_time": "2025-01-29T00:00:00Z", "result_R": 99.0},
             {"timeframe": "1d", "entry_time": "2025-01-20T00:00:00Z",
              "exit_time": "2025-01-22T00:00:00Z", "result_R": 3.0},
             {"timeframe": "15m", "entry_time": "2025-02-01T00:00:00Z",
@@ -562,7 +583,7 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
                 ],
             )
 
-    def test_net_portfolio_hybrid_uses_verified_bitvavo_pair_fee_tiers(self):
+    def test_net_portfolio_hybrid_uses_single_usdc_fee_proxy(self):
         scenarios = {
             name: (model, note)
             for name, model, note in _net_portfolio_cost_scenarios()
@@ -573,49 +594,42 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             {
                 "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
                 "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT",
-                "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER",
-                "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER_STOCK_2USD",
-                "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER",
-                "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER_STOCK_2USD",
+                "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+                "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_2USD",
             },
         )
-        low_stock, low_note = scenarios[
-            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT"
+        low_stock, low_note = scenarios["ETORO_REAL_STOCK_1USD_CRYPTO_1PCT"]
+        high_stock, high_note = scenarios["ETORO_REAL_STOCK_2USD_CRYPTO_1PCT"]
+        hybrid, hybrid_note = scenarios[
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD"
         ]
-        high_stock, high_note = scenarios[
-            "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT"
+        hybrid_high, hybrid_high_note = scenarios[
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_2USD"
         ]
-        maker, maker_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER"
-        ]
-        maker_high, maker_high_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_MAKER_XLM_EUR_MAKER_STOCK_2USD"
-        ]
-        taker, taker_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER"
-        ]
-        taker_high, taker_high_note = scenarios[
-            "ETORO_STOCKS_BITVAVO_USDC_TAKER_XLM_EUR_TAKER_STOCK_2USD"
-        ]
+
         self.assertEqual(low_stock["stock_fee_per_side_usd"], 1.0)
         self.assertEqual(high_stock["stock_fee_per_side_usd"], 2.0)
+        self.assertEqual(hybrid["stock_fee_per_side_usd"], 1.0)
+        self.assertEqual(hybrid["venue"], "HYBRID_ETORO_BITVAVO_USDC")
+        self.assertEqual(hybrid_high["venue"], "HYBRID_ETORO_BITVAVO_USDC")
+        self.assertEqual(hybrid_high["stock_fee_per_side_usd"], 2.0)
         self.assertIn("lower-fee", low_note)
         self.assertIn("upper-fee", high_note)
-        self.assertEqual(maker_high["stock_fee_per_side_usd"], 2.0)
-        self.assertEqual(taker_high["stock_fee_per_side_usd"], 2.0)
+        self.assertEqual(
+            hybrid["crypto_rate_by_asset"],
+            {"BTC": 0.0005, "ETH": 0.0005, "SOL": 0.0005, "XRP": 0.0005},
+        )
+        self.assertEqual(
+            hybrid_high["crypto_rate_by_asset"],
+            hybrid["crypto_rate_by_asset"],
+        )
+        self.assertIn("not a maker/taker comparison", hybrid_note)
+        self.assertIn("not a maker/taker comparison", hybrid_high_note)
+        self.assertNotIn("XLM", hybrid["crypto_rate_by_asset"])
+        self.assertNotIn("EUR", " ".join(scenarios))
+        for _, note in scenarios.values():
+            self.assertNotIn("EUR", note)
 
-        self.assertEqual(maker["crypto_rate_by_asset"]["BTC"], 0.0005)
-        self.assertEqual(maker_high["crypto_rate_by_asset"]["BTC"], 0.0005)
-        self.assertEqual(taker_high["crypto_rate_by_asset"]["BTC"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["ETH"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["SOL"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["XRP"], 0.0005)
-        self.assertEqual(maker["crypto_rate_by_asset"]["XLM"], 0.0015)
-        self.assertEqual(taker["crypto_rate_by_asset"]["XLM"], 0.0025)
-        self.assertIn("FX", maker_note)
-        self.assertIn("FX", maker_high_note)
-        self.assertIn("FX", taker_note)
-        self.assertIn("FX", taker_high_note)
 
     def test_broker_cost_sensitivity_models_published_fee_scenarios(self):
         assets = {
@@ -648,10 +662,9 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         self.assertEqual(lookup[("AAPL", "ETORO_REAL", "published_fee_scenario_upper_bound")]["commission_scenario_usd"], 4.0)
         self.assertEqual(lookup[("AAPL", "XTB_OMI", "zero_commission_conditional")]["commission_scenario_usd"], 0.0)
         self.assertEqual(lookup[("AAPL", "XTB_OMI", "zero_commission_conditional")]["broker_symbol"], "AAPL.US")
-        self.assertEqual(lookup[("BTC", "BITVAVO_SPOT", "maker")]["broker_symbol"], "BTC/EUR")
         self.assertEqual(lookup[("BTC", "ETORO_REAL", "published_fee_scenario")]["commission_scenario_usd"], 2.1)
-        self.assertAlmostEqual(lookup[("BTC", "BITVAVO_SPOT", "maker")]["commission_scenario_usd"], 0.315)
-        self.assertAlmostEqual(lookup[("BTC", "BITVAVO_SPOT", "taker")]["commission_scenario_usd"], 0.525)
+        self.assertTrue(all(row["venue"] != "BITVAVO_SPOT" for row in rows))
+        self.assertTrue(all("/EUR" not in str(row["broker_symbol"]) for row in rows))
 
     def test_broker_cost_sensitivity_spread_is_separate_and_xtb_threshold_fails_closed(self):
         assets = {"AAPL": {"type": "STOCK", "currency": "USD"}}
@@ -691,28 +704,137 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
             "2026-01-01 00:00:00",
         )
         self.assertIsNotNone(bounds)
-        start, early_end, end, folds = bounds
+        start, development_end, end, folds = bounds
+        validation_end = folds[-1][1]
         self.assertEqual(str(start.tz), "UTC")
         self.assertEqual(str(end.tz), "UTC")
         self.assertEqual(len(folds), 3)
-        self.assertEqual(early_end, start + (end - start) * 0.5)
+        self.assertEqual(development_end, start + (end - start) * 0.5)
+        self.assertEqual(validation_end, start + (end - start) * 0.85)
+        self.assertLess(validation_end, end)
+
+    def test_research_window_requires_indicator_warmup_and_forward_bars(self):
+        self.assertEqual(_minimum_research_bars("15m"), 252)
+        self.assertEqual(_minimum_research_bars("1d"), 280)
+        with self.assertRaisesRegex(ValueError, "Unsupported research timeframe"):
+            _minimum_research_bars("5m")
+
+    def test_history_dataframe_is_truncated_before_locked_holdout(self):
+        index = pd.date_range(
+            "2025-01-01T00:00:00Z", periods=100, freq="D"
+        )
+        frame = pd.DataFrame({"Close": range(100)}, index=index)
+
+        truncated, source_bounds, validation_end = (
+            _truncate_history_to_validation(frame)
+        )
+
+        self.assertEqual(source_bounds, (index[0], index[-1]))
+        self.assertEqual(validation_end, index[0] + (index[-1] - index[0]) * 0.85)
+        self.assertGreater(len(truncated), 0)
+        self.assertLess(len(truncated), len(frame))
+        self.assertLess(truncated.index[-1], validation_end)
+        self.assertEqual(truncated.index[0], index[0])
 
     def test_oos_cutoff_uses_full_history_not_first_or_last_trade(self):
         bounds = _chronological_period_bounds(
             "2025-01-01T00:00:00Z",
             "2026-01-01T00:00:00Z",
         )
-        _, early_end, _, _ = bounds
+        _, development_end, _, folds = bounds
+        validation_end = folds[-1][1]
         trades = [
-            {"entry_time": "2025-01-02T00:00:00Z", "result_R": 1.0},
-            {"entry_time": "2025-12-30T00:00:00Z", "result_R": -1.0},
+            {"entry_time": "2025-01-02T00:00:00Z",
+             "exit_time": "2025-01-03T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-10-30T00:00:00Z",
+             "exit_time": "2025-10-31T00:00:00Z", "result_R": 2.0},
+            {"entry_time": "2025-12-30T00:00:00Z",
+             "exit_time": "2025-12-31T00:00:00Z", "result_R": -1.0},
         ]
         selected = _out_of_sample_trades(
             trades, "2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"
         )
         self.assertEqual(len(selected), 1)
-        self.assertEqual(selected[0]["entry_time"], "2025-12-30T00:00:00Z")
-        self.assertGreater(pd.Timestamp(selected[0]["entry_time"]), early_end)
+        self.assertEqual(selected[0]["entry_time"], "2025-10-30T00:00:00Z")
+        self.assertGreater(pd.Timestamp(selected[0]["entry_time"]), development_end)
+        self.assertLess(pd.Timestamp(selected[0]["exit_time"]), validation_end)
+
+
+    def test_oos_selector_excludes_trades_that_exit_after_validation_boundary(self):
+        trades = [
+            {"entry_time": "2025-08-01T00:00:00Z",
+             "exit_time": "2025-10-20T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-08-01T00:00:00Z",
+             "exit_time": "2025-12-20T00:00:00Z", "result_R": 2.0},
+            {"entry_time": "2025-08-01T00:00:00Z",
+             "exit_time": "2026-01-02T00:00:00Z", "result_R": 9.0},
+            {"entry_time": "2025-07-01T00:00:00Z",
+             "exit_time": "2025-08-01T00:00:00Z", "result_R": 8.0},
+        ]
+        selected = _out_of_sample_trades(
+            trades, "2025-01-01T00:00:00Z", "2025-12-31T00:00:00Z"
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["result_R"], 1.0)
+
+    def test_research_window_discards_locked_holdout_and_cross_boundary_trades(self):
+        trades = [
+            {"entry_time": "2025-01-02T00:00:00Z",
+             "exit_time": "2025-01-03T00:00:00Z", "result_R": 1.0},
+            {"entry_time": "2025-10-30T00:00:00Z",
+             "exit_time": "2025-10-31T00:00:00Z", "result_R": 2.0},
+            {"entry_time": "2025-10-30T00:00:00Z",
+             "exit_time": "2025-11-20T00:00:00Z", "result_R": 99.0},
+            {"entry_time": "2025-12-30T00:00:00Z",
+             "exit_time": "2025-12-31T00:00:00Z", "result_R": 100.0},
+        ]
+        selected = _research_window_trades(
+            trades, "2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"
+        )
+        self.assertEqual([trade["result_R"] for trade in selected], [1.0, 2.0])
+
+    def test_walk_forward_excludes_trades_resolving_after_each_fold(self):
+        start = "2025-01-01T00:00:00Z"
+        end = "2026-01-01T00:00:00Z"
+        bounds = _chronological_period_bounds(start, end)
+        _, development_end, _, folds = bounds
+        fold1_start, fold1_end = folds[0]
+        fold2_start, fold2_end = folds[1]
+        validation_end = folds[-1][1]
+        trades = [
+            {"entry_time": (development_end + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (fold1_end - pd.Timedelta(days=1)).isoformat(),
+             "result_R": 1.0, "duration_bars": 2},
+            {"entry_time": (fold1_end - pd.Timedelta(days=2)).isoformat(),
+             "exit_time": (fold2_start + pd.Timedelta(days=2)).isoformat(),
+             "result_R": 50.0, "duration_bars": 8},
+            {"entry_time": (fold2_start + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (fold2_end - pd.Timedelta(days=1)).isoformat(),
+             "result_R": -1.0, "duration_bars": 2},
+            {"entry_time": (validation_end + pd.Timedelta(days=1)).isoformat(),
+             "exit_time": (validation_end + pd.Timedelta(days=2)).isoformat(),
+             "result_R": 999.0, "duration_bars": 2},
+        ]
+        rows = _walk_forward_rows(
+            "test", trades, "AAPL", "1d", start, end
+        )
+        fold1 = next(row for row in rows if row["period"] == "OUT_OF_SAMPLE_FOLD_1")
+        fold2 = next(row for row in rows if row["period"] == "OUT_OF_SAMPLE_FOLD_2")
+        self.assertEqual(fold1["trades"], 1)
+        self.assertEqual(fold1["total_R"], 1.0)
+        self.assertEqual(fold2["trades"], 1)
+        self.assertEqual(fold2["total_R"], -1.0)
+        fold3 = next(
+            row for row in rows if row["period"] == "OUT_OF_SAMPLE_FOLD_3"
+        )
+        self.assertEqual(fold3["trades"], 0)
+        locked = next(
+            row for row in rows
+            if row["period"] == "FINAL_HOLDOUT_LOCKED_NOT_EVALUATED"
+        )
+        self.assertEqual(locked["evaluation_status"], "LOCKED_NOT_EVALUATED")
+        self.assertTrue(locked["holdout_locked"])
+        self.assertNotIn("trades", locked)
 
     def test_invalid_or_missing_history_bounds_fail_closed(self):
         self.assertIsNone(_chronological_period_bounds(None, None))
@@ -728,5 +850,197 @@ class TestCommonCalendarOutOfSampleSplit(unittest.TestCase):
         )
 
 
+class TestResearchNetPortfolioIntegration(unittest.TestCase):
+
+    def test_backtest_v3_export_executes_execution_costs_path(self):
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "15m",
+            "entry_time": "2026-01-01T10:00:00Z",
+            "exit_time": "2026-01-01T11:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "score": 80,
+            "result_R": 1.0,
+            "exit": 110.0,
+        }
+        result = bt.simulate_portfolio(
+            [trade],
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertAlmostEqual(result["summary"]["net_pnl_usd"], 3.0)
+        self.assertTrue(result["summary"]["costs_included"])
+        self.assertFalse(result["summary"]["net_performance_validated"])
+
+
+    def test_net_allocator_respects_requested_per_trade_sizing_cap(self):
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "1d",
+            "entry_time": "2026-01-01T00:00:00Z",
+            "exit_time": "2026-01-02T00:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "score": 85,
+            "result_R": 1.0,
+            "exit": 110.0,
+        }
+        costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 5,
+        }
+        low = bt.simulate_portfolio(
+            [trade], capital_usd=1000.0,
+            max_portfolio_risk_pct=0.03,
+            max_risk_per_trade_pct=0.0025,
+            execution_costs=costs,
+        )
+        high = bt.simulate_portfolio(
+            [trade], capital_usd=1000.0,
+            max_portfolio_risk_pct=0.03,
+            max_risk_per_trade_pct=0.005,
+            execution_costs=costs,
+        )
+        low_trade = low["trades"][0]
+        high_trade = high["trades"][0]
+        self.assertLessEqual(low_trade["allocated_risk_usd"], 2.5 + 1e-9)
+        self.assertLessEqual(high_trade["allocated_risk_usd"], 5.0 + 1e-9)
+        self.assertGreater(
+            high_trade["allocated_risk_usd"],
+            low_trade["allocated_risk_usd"],
+        )
+        self.assertTrue(low["summary"]["costs_included"])
+        self.assertTrue(high["summary"]["costs_included"])
+        self.assertFalse(low["summary"]["net_performance_validated"])
+        self.assertFalse(high["summary"]["net_performance_validated"])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TestEntryTimeNetRewardRiskDiagnostics(unittest.TestCase):
+
+    def test_net_rr_is_independent_of_realized_exit_outcome(self):
+        base_trade = {
+            "asset": "AAPL",
+            "timeframe": "1d",
+            "entry_time": "2026-01-05T00:00:00Z",
+            "entry": 100.0,
+            "stop": 90.0,
+            "target": 130.0,
+            "score": 85,
+        }
+        costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+        }
+        first = {
+            **base_trade,
+            "exit": 130.0,
+            "result_R": 3.0,
+        }
+        second = {
+            **base_trade,
+            "exit": 91.0,
+            "result_R": 0.1,
+        }
+        rows = _net_rr_trade_diagnostic_rows(
+            [first, second],
+            "daily_swing_donchian_breakout",
+            "1d",
+            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
+            5,
+            costs,
+            capital_usd=1000.0,
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["net_rr"], rows[1]["net_rr"])
+        self.assertEqual(rows[0]["net_reward_usd"], rows[1]["net_reward_usd"])
+        self.assertEqual(rows[0]["net_risk_usd"], rows[1]["net_risk_usd"])
+        self.assertNotIn("exit", rows[0])
+        self.assertNotIn("result_R", rows[0])
+        self.assertEqual(
+            rows[0]["diagnostic_status"],
+            "HYPOTHETICAL_ENTRY_TIME_DIAGNOSTIC",
+        )
+        self.assertFalse(rows[0]["costs_verified"])
+
+    def test_hybrid_net_rr_explicitly_excludes_crypto_without_fee_rate(self):
+        trade = {
+            "asset": "XLM",
+            "timeframe": "1d",
+            "entry_time": "2026-01-05T00:00:00Z",
+            "entry": 0.25,
+            "stop": 0.23,
+            "target": 0.31,
+            "score": 85,
+        }
+        costs = {
+            "venue": "HYBRID_ETORO_BITVAVO_USDC",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "crypto_rate_by_asset": {
+                "BTC": 0.0005,
+                "ETH": 0.0005,
+                "SOL": 0.0005,
+                "XRP": 0.0005,
+            },
+        }
+        rows = _net_rr_trade_diagnostic_rows(
+            [trade],
+            "daily_swing_donchian_breakout",
+            "1d",
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+            5,
+            costs,
+            capital_usd=1000.0,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["diagnostic_status"], "ASSET_NOT_IN_SCENARIO")
+        self.assertEqual(
+            rows[0]["diagnostic_error"],
+            "asset_not_in_scenario_crypto_fee_schedule",
+        )
+        self.assertNotIn("net_rr", rows[0])
+        self.assertFalse(rows[0]["costs_verified"])
+
+
+
+class TestValidationEntryCandidateSelection(unittest.TestCase):
+
+    def test_entry_candidates_do_not_require_known_exit_within_validation(self):
+        start = pd.Timestamp("2020-01-01T00:00:00Z")
+        end = pd.Timestamp("2021-01-01T00:00:00Z")
+        bounds = _chronological_period_bounds(start, end)
+        _, development_end, _, folds = bounds
+        validation_end = folds[-1][1]
+        entry_time = development_end + pd.Timedelta(days=1)
+        trade = {
+            "asset": "AAPL",
+            "timeframe": "1d",
+            "entry_time": entry_time.isoformat(),
+            # This outcome falls beyond the validation window and must not
+            # determine whether the entry-time diagnostic includes the trade.
+            "exit_time": (validation_end + pd.Timedelta(days=30)).isoformat(),
+            "entry": 100.0,
+            "stop": 90.0,
+            "target": 130.0,
+            "score": 85,
+        }
+        selected = _synchronized_validation_entry_candidates(
+            [trade], "1d", start, end
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["entry_time"], trade["entry_time"])
+

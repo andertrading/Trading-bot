@@ -19,7 +19,6 @@ from etoro_read_only import (
     normalize_supported_exchanges,
     resolve_unique_instrument_by_symbol,
 )
-from etoro_position_risk import calculate_account_stop_risk_from_client
 
 
 def _resolution_error_status(exc: Exception) -> str:

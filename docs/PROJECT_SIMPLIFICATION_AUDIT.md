@@ -424,9 +424,9 @@ CI #646 pasó en el head `62d098ac40f0607c1379038dc36b7c92c2ba1189`.
 La regresión también está cubierta: un test construye un snapshot legado con `price_adjustment_verified=True` pero sin estado de verificación independiente y confirma que el loader lo rechaza. CI #648 pasó con esta prueba incluida.
 
 
-### Supresión de llamadas diarias mientras falte evidencia
+### Supresión de llamadas diarias mientras falte evidencia (comportamiento inicial)
 
-El escáner diario omite los diez activos cuya fuente diaria es Twelve Data antes de llamar al proveedor, mientras no exista evidencia independiente de ajuste por splits. Así evita descargar históricos que el propio gate acabaría rechazando. La ruta manual M15 sigue disponible y continúa solicitando datos intradía en modo raw documentado.
+En la versión auditada originalmente, el escáner diario omitía los diez activos cuya fuente diaria era Twelve Data antes de llamar al proveedor. La corrección del 09/12/2026, documentada más abajo, exime correctamente las cinco series cripto spot; el gate previo a la descarga mantiene bloqueadas solo las cinco acciones hasta que exista evidencia independiente de ajuste por splits. La ruta manual M15 sigue disponible y continúa solicitando datos intradía en modo raw documentado.
 
 Para desbloquear un activo en el futuro no basta un booleano: `twelvedata_daily_adjustment_verification` debe contener estado `INDEPENDENTLY_VERIFIED`, una fuente HTTPS y un `verified_at` ISO-8601 con zona horaria que no esté en el futuro. La misma evidencia se adjunta a los metadatos del histórico y se valida al cargar snapshots. CI #653 pasó con estas comprobaciones.
 
@@ -467,3 +467,66 @@ La única excepción aparente en M15 fue AAPL dentro de esa estrategia MTF: 27 o
 
 
 La ventana OOS de esos folds va del **07/12/2025 al 20/11/2026**; los cinco años solicitados no equivalen a cinco años fuera de muestra. El histórico más largo amplía la base de entrenamiento/diagnóstico, pero la evidencia OOS disponible cubre aproximadamente once meses.
+
+
+### Ampliación de auditoría de splits a todo el universo activo (2026-12-09)
+
+La auditoría manual anterior cubría solo los eventos TSLA 3:1 y NVDA 10:1. Al revisar el lookback real del workflow de backtest, comprobé que usa 3.650 días (10 años), por lo que también debe cubrir el split AAPL 4:1 de 2020 y el split TSLA 5:1 de 2020. Además, hay que comprobar que no aparecen eventos inesperados en MSFT y TTWO durante la ventana.
+
+Se amplió \`research/twelvedata_split_adjustment_audit.py\` para auditar los cinco valores de renta variable activos (AAPL, MSFT, NVDA, TSLA y TTWO) en toda la ventana de diez años:
+- Cinco solicitudes \`time_series\` de Twelve Data, una por activo, con \`adjust=splits\`; cero solicitudes al endpoint \`/splits\`.
+- Yahoo Finance debe presentar exactamente los eventos esperados dentro de la ventana: AAPL 4:1 (31/08/2020), TSLA 5:1 (31/08/2020) y 3:1 (25/08/2022), NVDA 10:1 (10/06/2024); MSFT y TTWO no deben presentar splits dentro de la ventana.
+- Comparación de todos los campos OHLC en todas las sesiones comunes; desviación máxima 0,75%, al menos 500 sesiones comunes y cobertura mínima del 95%.
+- Se comprueba la continuidad de precios en cada fecha efectiva de split.
+- El informe solo propone evidencia para los cinco activos si pasan todos; no cambia automáticamente \`config.py\` ni abre el escáner diario.
+- El workflow manual exige una confirmación booleana que por defecto está desactivada.
+
+Fuentes corporativas utilizadas:
+- AAPL: https://www.sec.gov/Archives/edgar/data/320193/000032019320000060/a8-kexhibit991q3202062.htm
+- TSLA 5:1: https://ir.tesla.com/press-release/tesla-announces-five-one-stock-split
+- TSLA 3:1: https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split
+- NVDA: https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf
+- MSFT: https://www.microsoft.com/en-us/investor/faq
+- TTWO: https://www.sec.gov/Archives/edgar/data/946581/000112528206000471/b411065-10k.htm
+
+El cambio no equivale a una auditoría ejecutada: aún requiere que se ejecute el workflow y que se revisen los cinco resultados antes de registrar evidencia en la configuración.
+
+
+### Corrección del gate diario para cripto spot (2026-12-09)
+
+La revisión estática encontró que \`data_engine.py\` marcaba correctamente las
+series cripto diarias con \`NOT_APPLICABLE_CRYPTO_SPOT\`, pero
+\`Bot.apply_validation_gate()\` aplicaba después el gate de splits de acciones a
+cualquier serie Twelve Data diaria. Eso bloqueaba también BTC, ETH, SOL, XLM y
+XRP por un requisito que no les corresponde.
+
+Se corrigió el gate:
+- Los activos cuyo tipo configurado es \`CRYPTO\` solo pasan este control si
+  \`price_adjustment_verified=True\` y el estado exacto es
+  \`NOT_APPLICABLE_CRYPTO_SPOT\`.
+- Las acciones siguen exigiendo \`INDEPENDENTLY_VERIFIED\` y evidencia de
+  configuración; no pueden eludir el control usando el estado cripto.
+- No se cambia ningún límite de riesgo, tamaño, estrategia, coste ni permiso de
+  alertas. Superar este control no implica que la señal sea tradable: siguen
+  activos los demás bloqueos de costes, cartera y validación de estrategia.
+
+Pruebas de regresión añadidas para ambos lados del gate.
+
+
+### Corrección del gate previo a la descarga diaria cripto (2026-12-09)
+
+La revisión adicional de \`Bot.analyze_asset()\` encontró el mismo supuesto en el
+gate anterior a la descarga: también omitía el histórico diario de todos los
+activos Twelve Data sin evidencia de splits. Se añadió la misma distinción por
+tipo configurado:
+- Cripto spot llega al proveedor diario y conserva el estado explícito
+  \`NOT_APPLICABLE_CRYPTO_SPOT\`.
+- Acciones siguen sin solicitar el histórico diario hasta que la auditoría
+  independiente de splits pase.
+- La validación posterior mantiene el control cripto y los demás bloqueos de
+  costes/cartera/estrategia.
+
+Estado esperado tras esta corrección: los cinco activos cripto pueden analizarse
+en diario; las cinco acciones activas continúan bloqueadas antes de descargar
+hasta ejecutar y aprobar la auditoría de diez años. No se habilitan alertas ni
+se declara rentabilidad.

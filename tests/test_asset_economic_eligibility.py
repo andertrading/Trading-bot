@@ -146,24 +146,34 @@ class TestAssetEconomicEligibility(unittest.TestCase):
         self.assertEqual(result["status"], "INELIGIBLE")
         self.assertIn("mvp_requires_confirmed_REAL_execution", result["blockers"])
 
-    def test_current_config_fails_closed_for_all_12_assets(self):
+    def test_current_config_fails_closed_for_all_10_active_assets(self):
         report = eligibility.build_eligibility_report()
+        # The report deliberately retains all 12 configured registry entries;
+        # only the 10 enabled assets are eligible for active-universe analysis.
         self.assertEqual(len(report["assets"]), 12)
         self.assertEqual(report["summary"]["ELIGIBLE"], 0)
-        self.assertEqual(report["summary"]["COSTS_UNVERIFIED"], 12)
+        self.assertEqual(report["summary"]["COSTS_UNVERIFIED"], 10)
+        self.assertEqual(report["summary"]["INELIGIBLE"], 2)
+        self.assertEqual(
+            {item["asset"] for item in report["assets"] if item["status"] == "INELIGIBLE"},
+            {"CSPX", "CNDX"},
+        )
         self.assertFalse(report["account_portfolio_data_accessed"])
         self.assertFalse(report["orders_or_alerts_enabled"])
         self.assertFalse(report["sizing_enabled"])
 
-    def test_configured_asset_uses_per_instrument_registry_as_source_of_truth(self):
+    def test_disabled_etf_is_excluded_from_active_eligibility(self):
         result = eligibility.classify_asset("CSPX")
-        self.assertTrue(result["registry_source_of_truth"])
-        self.assertEqual(result["status"], "COSTS_UNVERIFIED")
-        self.assertNotIn("instrument_identity_not_confirmed_in_instrument_ticket", result["blockers"])
-        self.assertIn("round_trip_close_fee_not_confirmed", result["blockers"])
+        self.assertEqual(result["status"], "INELIGIBLE")
+        self.assertIn("asset_disabled_in_configuration", result["blockers"])
 
     def test_etoro_eligibility_confirms_real_unleveraged_long_capability(self):
-        result = eligibility.classify_asset("CSPX")
+        with patch.dict(
+            eligibility.ASSETS,
+            {"CSPX": {**eligibility.ASSETS["CSPX"], "enabled": True}},
+        ):
+            result = eligibility.classify_asset("CSPX")
+        self.assertTrue(result["registry_source_of_truth"])
         self.assertEqual(result["status"], "COSTS_UNVERIFIED")
         self.assertNotIn(
             "execution_type_not_confirmed_in_instrument_ticket",

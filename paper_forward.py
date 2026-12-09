@@ -13,11 +13,33 @@ from datetime import datetime, timezone
 import math
 from typing import Any
 
+from config import (
+    EXECUTION_RR_TOLERANCE,
+    MIN_EXECUTION_RR,
+    MIN_REMAINING_RISK_FRACTION,
+)
+from data_engine import is_last_intraday_session_bar
+
 PAPER_SCHEMA_VERSION = 1
 DEFAULT_INITIAL_CAPITAL_USD = 1000.0
 DEFAULT_RISK_PER_TRADE = 0.0025
 MAX_RISK_PER_TRADE = 0.01
 MAX_PORTFOLIO_RISK = 0.03
+TERMINAL_PAPER_TRADE_STATUSES = frozenset({
+    "CLOSED",
+    "NO_FILL_AMBIGUOUS_ENTRY_STOP",
+    "NO_FILL_AMBIGUOUS_ENTRY_TARGET",
+    "NO_FILL_STOP_TOUCHED",
+    "NO_FILL_GAP_PAST_TARGET",
+    "NOT_FILLED_EXPIRED_OR_INVALID",
+    "REJECTED_INVALID_RISK_POLICY",
+    "REJECTED_COSTS_UNVERIFIED",
+    "REJECTED_PORTFOLIO_RISK",
+    "REJECTED_NO_LEVERAGE_CASH",
+    "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+    "REJECTED_EXECUTION_RR",
+    "REJECTED_UNSUPPORTED_DIRECTION",
+})
 
 
 def _number(value: Any, name: str) -> float:
@@ -41,6 +63,18 @@ def _timestamp(value: Any, name: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _positive_integer(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive integer")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a positive integer") from exc
+    if not math.isfinite(number) or number < 1 or not number.is_integer():
+        raise ValueError(f"{name} must be a positive integer")
+    return int(number)
+
+
 def new_paper_state(initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD) -> dict:
     capital = _number(initial_capital_usd, "initial_capital_usd")
     return {
@@ -52,7 +86,6 @@ def new_paper_state(initial_capital_usd: float = DEFAULT_INITIAL_CAPITAL_USD) ->
         "realized_gross_pnl_usd": 0.0,
         "realized_costs_usd": 0.0,
         "realized_net_pnl_usd": 0.0,
-        "equity_history": [{"timestamp": None, "equity_usd": capital}],
         "open_risk_usd": 0.0,
         "trades": {},
         "processed_bars": {},
@@ -66,30 +99,181 @@ def _validate_state(state: dict) -> None:
         raise ValueError("unsupported paper state schema")
     if not isinstance(state.get("trades"), dict) or not isinstance(state.get("processed_bars"), dict):
         raise ValueError("paper state collections are invalid")
-    for field in ("initial_capital_usd", "equity_usd", "peak_equity_usd"):
-        _number(state.get(field), field)
+    _number(state.get("initial_capital_usd"), "initial_capital_usd")
+    # Stop gaps can legitimately exhaust the simulated account. Preserve the
+    # signed equity for diagnostics instead of making the whole ledger unreadable.
+    _finite_amount(state.get("equity_usd"), "equity_usd")
+    _number(state.get("peak_equity_usd"), "peak_equity_usd")
+
+    allowed_statuses = {
+        "WAITING",
+        "OPEN",
+        "CLOSED",
+        "NO_FILL_AMBIGUOUS_ENTRY_STOP",
+        "NO_FILL_AMBIGUOUS_ENTRY_TARGET",
+        "NO_FILL_STOP_TOUCHED",
+        "NO_FILL_GAP_PAST_TARGET",
+        "NOT_FILLED_EXPIRED_OR_INVALID",
+        "REJECTED_INVALID_RISK_POLICY",
+        "REJECTED_COSTS_UNVERIFIED",
+        "REJECTED_PORTFOLIO_RISK",
+        "REJECTED_NO_LEVERAGE_CASH",
+        "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+        "REJECTED_EXECUTION_RR",
+        "REJECTED_UNSUPPORTED_DIRECTION",
+    }
+    for signal_id, trade in state["trades"].items():
+        if not isinstance(signal_id, str) or not signal_id.strip():
+            raise ValueError("paper trade identifiers must be non-empty strings")
+        if not isinstance(trade, dict):
+            raise ValueError(f"{signal_id} paper trade record is invalid")
+        if trade.get("status") not in allowed_statuses:
+            raise ValueError(f"{signal_id} paper trade status is invalid")
+        if trade.get("bars_held") is not None:
+            bars_held = _positive_integer(
+                trade["bars_held"], f"{signal_id}.bars_held"
+            )
+        else:
+            bars_held = None
+        if trade.get("max_hold_bars") is not None:
+            max_hold_bars = _positive_integer(
+                trade["max_hold_bars"], f"{signal_id}.max_hold_bars"
+            )
+            if bars_held is None or bars_held > max_hold_bars:
+                raise ValueError(f"{signal_id} paper holding-bar counter is invalid")
+
+    for signal_id, processed_at in state["processed_bars"].items():
+        if not isinstance(signal_id, str) or not signal_id.strip():
+            raise ValueError("processed bar identifiers must be non-empty strings")
+        _timestamp(processed_at, f"{signal_id}.processed_bar")
 
 
-def _open_risk(state: dict) -> float:
-    """Sum only strictly validated positive risk reservations."""
+def _open_risk(state: dict, *, require_reconciled: bool = False) -> float:
+    """Sum open risk and optionally require full stop-loss evidence for new entries."""
     total = 0.0
     for signal_id, trade in state["trades"].items():
         if not isinstance(trade, dict):
             raise ValueError(f"{signal_id} paper trade record is invalid")
         if trade.get("status") != "OPEN":
             continue
+
         risk_usd = _number(
             trade.get("risk_reserved_usd"),
             f"{signal_id}.risk_reserved_usd",
         )
+        required_fields = ("entry_fill_price", "stop", "quantity", "risk_budget_usd")
+        has_any_risk_evidence = any(field in trade for field in required_fields)
+        if not all(field in trade for field in required_fields):
+            if require_reconciled or has_any_risk_evidence:
+                raise ValueError(
+                    f"{signal_id} open risk is missing entry, stop, quantity, or risk-budget evidence"
+                )
+            # Legacy records remain reportable, but are never accepted as a
+            # basis for sizing another entry until their risk can be reconciled.
+            total += risk_usd
+            if not math.isfinite(total):
+                raise ValueError("paper portfolio open risk total is invalid")
+            continue
+
+        entry = _number(trade["entry_fill_price"], f"{signal_id}.entry_fill_price")
+        stop = _number(trade["stop"], f"{signal_id}.stop")
+        quantity = _number(trade["quantity"], f"{signal_id}.quantity")
+        risk_budget = _number(trade["risk_budget_usd"], f"{signal_id}.risk_budget_usd")
+        if stop >= entry:
+            raise ValueError(f"{signal_id} open stop must be below its entry")
+
+        cost_mode = trade.get("cost_mode")
+        if cost_mode == "VERIFIED_REGISTRY":
+            conversion_rate = _number(
+                trade.get("risk_conversion_rate_to_usd"),
+                f"{signal_id}.risk_conversion_rate_to_usd",
+            )
+        else:
+            conversion_rate = 1.0
+            if trade.get("risk_conversion_rate_to_usd") is not None:
+                recorded_rate = _number(
+                    trade["risk_conversion_rate_to_usd"],
+                    f"{signal_id}.risk_conversion_rate_to_usd",
+                )
+                if not math.isclose(recorded_rate, 1.0, rel_tol=0.0, abs_tol=1e-8):
+                    raise ValueError(
+                        f"{signal_id} gross-diagnostic risk must use USD-normalized prices"
+                    )
+
+        gross_stop_risk = (entry - stop) * quantity * conversion_rate
+        if not math.isfinite(gross_stop_risk) or gross_stop_risk <= 0:
+            raise ValueError(f"{signal_id} calculated gross stop risk is invalid")
+
+        has_cost_estimate = trade.get("estimated_stop_costs_usd") is not None
+        if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+            raise ValueError(f"{signal_id} paper trade cost mode is invalid")
+        if cost_mode != "VERIFIED_REGISTRY" and has_cost_estimate:
+            raise ValueError(
+                f"{signal_id} estimated stop costs require VERIFIED_REGISTRY cost mode"
+            )
+
+        if cost_mode == "VERIFIED_REGISTRY":
+            if "gross_stop_risk_usd" not in trade:
+                raise ValueError(f"{signal_id} verified open risk is missing gross stop-risk evidence")
+            raw_cost_reserve = trade.get("estimated_stop_costs_usd")
+            if isinstance(raw_cost_reserve, bool):
+                raise ValueError(f"{signal_id} estimated stop costs are invalid")
+            try:
+                cost_reserve = float(raw_cost_reserve)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{signal_id} estimated stop costs are invalid") from exc
+            if not math.isfinite(cost_reserve) or cost_reserve < 0:
+                raise ValueError(f"{signal_id} estimated stop costs are invalid")
+            expected_risk_reserve = gross_stop_risk + cost_reserve
+            if "gross_stop_risk_usd" in trade:
+                recorded_gross = _number(
+                    trade["gross_stop_risk_usd"],
+                    f"{signal_id}.gross_stop_risk_usd",
+                )
+                tolerance = max(1e-8, gross_stop_risk * 1e-8)
+                if abs(recorded_gross - gross_stop_risk) > tolerance:
+                    raise ValueError(
+                        f"{signal_id} gross stop risk does not match entry, stop, and quantity"
+                    )
+        else:
+            expected_risk_reserve = gross_stop_risk
+
+        tolerance = max(1e-8, expected_risk_reserve * 1e-8)
+        if risk_usd + tolerance < expected_risk_reserve:
+            raise ValueError(
+                f"{signal_id} risk reservation is below its calculated stop-loss exposure"
+            )
+        if risk_usd > risk_budget + tolerance:
+            raise ValueError(
+                f"{signal_id} risk reservation exceeds its recorded risk budget"
+            )
+
         total += risk_usd
         if not math.isfinite(total):
             raise ValueError("paper portfolio open risk total is invalid")
     return total
 
 
+def _unreconciled_open_risk_count(state: dict) -> int:
+    """Count legacy open rows whose stored risk cannot be rebuilt from fills."""
+    required = ("entry_fill_price", "stop", "quantity", "risk_budget_usd")
+    return sum(
+        1
+        for trade in state["trades"].values()
+        if trade.get("status") == "OPEN"
+        and not all(field in trade for field in required)
+    )
+
+
 def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
-    """Return a validated cash reserve, including legacy verified-cost trades."""
+    """Return a reconciled USD cash reserve, including verified stop costs."""
+    cost_mode = trade.get("cost_mode")
+    has_cost_estimate = trade.get("estimated_stop_costs_usd") is not None
+    if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+        raise ValueError("paper trade cost mode is invalid")
+    if cost_mode != "VERIFIED_REGISTRY" and has_cost_estimate:
+        raise ValueError("estimated stop costs require VERIFIED_REGISTRY cost mode")
+
     has_entry_evidence = any(
         field in trade
         for field in ("entry_fill_price", "quantity", "entry_timestamp")
@@ -99,29 +283,61 @@ def _trade_cash_reserved(trade: dict, notional_usd: float) -> float:
             raise ValueError(
                 "open paper trade is missing quantity or entry fill price"
             )
-        entry_price = _number(
-            trade["entry_fill_price"], "entry_fill_price"
-        )
+        entry_price = _number(trade["entry_fill_price"], "entry_fill_price")
         quantity = _number(trade["quantity"], "quantity")
-        calculated_notional = entry_price * quantity
-        if not math.isfinite(calculated_notional):
-            raise ValueError("calculated paper trade notional is invalid")
+        conversion_rate = 1.0
+        if cost_mode == "VERIFIED_REGISTRY":
+            conversion_rate = _number(
+                trade.get("risk_conversion_rate_to_usd"),
+                "risk_conversion_rate_to_usd",
+            )
+        elif trade.get("risk_conversion_rate_to_usd") is not None:
+            recorded_rate = _number(
+                trade["risk_conversion_rate_to_usd"],
+                "risk_conversion_rate_to_usd",
+            )
+            if not math.isclose(recorded_rate, 1.0, rel_tol=0.0, abs_tol=1e-8):
+                raise ValueError(
+                    "gross-diagnostic cash notional must use USD-normalized prices"
+                )
+        calculated_notional_usd = entry_price * quantity * conversion_rate
+        if not math.isfinite(calculated_notional_usd):
+            raise ValueError("calculated paper trade USD notional is invalid")
         tolerance = max(1e-8, abs(notional_usd) * 1e-8)
-        if abs(calculated_notional - notional_usd) > tolerance:
+        if abs(calculated_notional_usd - notional_usd) > tolerance:
             raise ValueError(
-                "paper trade notional does not match quantity multiplied by entry fill price"
+                "paper trade USD notional does not match entry fill, quantity, and conversion rate"
             )
 
-    if "cash_reserved_usd" in trade:
-        reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
-    elif trade.get("cost_mode") == "VERIFIED_REGISTRY":
+    if cost_mode == "VERIFIED_REGISTRY":
         if "estimated_stop_costs_usd" not in trade:
             raise ValueError("verified open trade is missing its estimated cost reserve")
-        reserved = notional_usd + _number(
-            trade["estimated_stop_costs_usd"], "estimated_stop_costs_usd"
-        )
+        raw_estimated_costs = trade["estimated_stop_costs_usd"]
+        if isinstance(raw_estimated_costs, bool):
+            raise ValueError("estimated_stop_costs_usd must be a finite non-negative number")
+        try:
+            estimated_costs = float(raw_estimated_costs)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "estimated_stop_costs_usd must be a finite non-negative number"
+            ) from exc
+        if not math.isfinite(estimated_costs) or estimated_costs < 0:
+            raise ValueError("estimated_stop_costs_usd must be a finite non-negative number")
+        minimum_verified_reserve = notional_usd + estimated_costs
+        if "cash_reserved_usd" in trade:
+            reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
+            tolerance = max(1e-8, abs(minimum_verified_reserve) * 1e-8)
+            if reserved + tolerance < minimum_verified_reserve:
+                raise ValueError(
+                    "verified paper trade cash reserve is below notional plus estimated costs"
+                )
+        else:
+            reserved = minimum_verified_reserve
+    elif "cash_reserved_usd" in trade:
+        reserved = _number(trade["cash_reserved_usd"], "cash_reserved_usd")
     else:
         reserved = notional_usd
+
     if reserved + 1e-9 < notional_usd:
         raise ValueError("paper trade cash reserve cannot be below its notional")
     return reserved
@@ -136,6 +352,50 @@ def _open_cash_reserved(state: dict) -> float:
         notional = _number(trade.get("notional_usd"), "notional_usd")
         total += _trade_cash_reserved(trade, notional)
     return total
+
+
+def new_bar_admission_context(state: dict, bar_timestamp: str) -> dict:
+    """Freeze pre-bar exposure so same-candle exits cannot fund new entries."""
+    _validate_state(state)
+    timestamp = _timestamp(bar_timestamp, "bar_timestamp")
+    return {
+        "bar_timestamp": timestamp.isoformat(),
+        "initial_open_risk_usd": _open_risk(state),
+        "initial_cash_reserved_usd": _open_cash_reserved(state),
+        "initial_unreconciled_open_risk_positions": _unreconciled_open_risk_count(state),
+        "new_entry_risk_usd": 0.0,
+        "new_entry_cash_reserved_usd": 0.0,
+    }
+
+
+def discard_equity_history_cache(state: dict) -> bool:
+    """Remove the obsolete, non-authoritative equity-history cache."""
+    _validate_state(state)
+    return state.pop("equity_history", None) is not None
+
+
+def prune_terminal_processed_bars(
+    state: dict,
+    terminal_signal_ids: set[str],
+) -> int:
+    """Drop replay cursors only for signals terminal in both paper ledgers.
+
+    Closed/rejected trade records remain untouched: they are the authoritative
+    accounting evidence used by reconciliation, performance metrics and audit.
+    """
+    _validate_state(state)
+    if not isinstance(terminal_signal_ids, (set, frozenset)):
+        raise ValueError("terminal_signal_ids must be a set")
+    removable = [
+        signal_id
+        for signal_id, trade in state["trades"].items()
+        if signal_id in terminal_signal_ids
+        and trade.get("status") in TERMINAL_PAPER_TRADE_STATUSES
+        and signal_id in state["processed_bars"]
+    ]
+    for signal_id in removable:
+        del state["processed_bars"][signal_id]
+    return len(removable)
 
 
 def paper_portfolio_snapshot(
@@ -171,10 +431,9 @@ def paper_portfolio_snapshot(
     if not math.isclose(initial_capital, expected_capital, rel_tol=0.0, abs_tol=1e-8):
         raise ValueError("paper portfolio initial capital does not match the configured reference")
 
-    equity = _number(state.get("equity_usd"), "equity_usd")
-    # Keep the capital base conservative: gains never raise it above the
-    # reference capital, while realized net or gross losses reduce it.
-    capital_base = min(equity, initial_capital)
+    equity = _finite_amount(state.get("equity_usd"), "equity_usd")
+    # Keep the capital base conservative and never size from a negative balance.
+    capital_base = max(0.0, min(equity, initial_capital))
 
     open_positions = []
     open_risk_usd = 0.0
@@ -210,10 +469,8 @@ def paper_portfolio_snapshot(
             "estimated_cost_reserve_usd": max(0.0, trade_cash_reserved - notional_usd),
         })
 
-    available_capital_usd = capital_base - cash_reserved_usd
-    if available_capital_usd < -1e-8:
-        raise ValueError("paper portfolio open cash reserve exceeds conservative capital")
-    available_capital_usd = max(0.0, available_capital_usd)
+    cash_reserve_shortfall_usd = max(0.0, cash_reserved_usd - capital_base)
+    available_capital_usd = max(0.0, capital_base - cash_reserved_usd)
 
     reported_costs_status = state.get("costs_status")
     if reported_costs_status not in {
@@ -240,6 +497,7 @@ def paper_portfolio_snapshot(
         "invested_notional_usd": invested_notional_usd,
         "estimated_cost_reserve_usd": max(0.0, cash_reserved_usd - invested_notional_usd),
         "cash_reserved_usd": cash_reserved_usd,
+        "cash_reserve_shortfall_usd": cash_reserve_shortfall_usd,
         "available_capital_usd": available_capital_usd,
         # VERIFIED_NET_COSTS_INCLUDED is set only after _finish_trade has
         # booked complete verified close costs into paper equity.
@@ -337,7 +595,13 @@ def _finish_trade(
     exit_bar: dict | None = None,
 ) -> None:
     quantity = float(trade["quantity"])
-    pnl = (exit_price - float(trade["entry_fill_price"])) * quantity
+    conversion_rate = 1.0
+    if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+        conversion_rate = _number(
+            trade.get("risk_conversion_rate_to_usd"),
+            "risk_conversion_rate_to_usd",
+        )
+    pnl = (exit_price - float(trade["entry_fill_price"])) * quantity * conversion_rate
     costs = None
     net_pnl = None
     if trade.get("cost_mode") == "VERIFIED_REGISTRY":
@@ -384,10 +648,6 @@ def _finish_trade(
     _refresh_costs_status(state)
     state["realized_gross_pnl_usd"] += pnl
     state["peak_equity_usd"] = max(state["peak_equity_usd"], state["equity_usd"])
-    state.setdefault("equity_history", []).append({
-        "timestamp": exit_timestamp,
-        "equity_usd": state["equity_usd"],
-    })
 
 
 def process_signal_bar(
@@ -400,13 +660,18 @@ def process_signal_bar(
     max_portfolio_risk: float = MAX_PORTFOLIO_RISK,
     require_verified_costs: bool = False,
     economic_registry: dict | None = None,
+    admission_context: dict | None = None,
 ) -> dict:
     """Advance one signal by one *new completed* bar; mutate and return state.
 
-    Same-bar entry/stop ambiguity is resolved against the strategy: if both
-    entry and stop are touched, no fill is assumed (stop-first path). For an
-    already-open trade, if stop and target are both touched, stop wins. Stop
-    gaps fill at the bar open; favorable target gaps fill at the bar open.
+    A LONG entry is triggered when the completed bar reaches the entry
+    reference and fills at max(reference, open); this is intentionally more
+    conservative than a next-open fill when the bar opens below reference.
+    If that bar opens below entry and later touches both entry and stop, OHLC
+    cannot establish their order, so no fill is assumed. If it opens at/above
+    entry, the fill is established at the open and same-bar stop/target touches
+    are processed with stop priority. Stop gaps fill at the bar open; favorable
+    target gaps fill at the bar open.
     """
     _validate_state(state)
     if not isinstance(signal, dict) or not signal.get("signal_id"):
@@ -424,6 +689,17 @@ def process_signal_bar(
                  "timeframe": signal.get("timeframe"), "status": "WAITING"}
         state["trades"][signal_id] = trade
 
+    direction = str(signal.get("direction", "LONG")).upper()
+    if direction != "LONG":
+        if trade["status"] == "OPEN":
+            raise ValueError("PAPER simulator supports LONG positions only")
+        if trade["status"] == "WAITING":
+            trade.update({
+                "status": "REJECTED_UNSUPPORTED_DIRECTION",
+                "completed_at": timestamp.isoformat(),
+                "rejection_reason": "PAPER simulator supports LONG positions only",
+            })
+
     trade.setdefault("signal_evidence", {
         field: signal.get(field)
         for field in (
@@ -439,6 +715,7 @@ def process_signal_bar(
             "currency",
             "score",
             "provisional_risk_pct",
+            "max_hold_bars",
         )
     })
 
@@ -446,20 +723,32 @@ def process_signal_bar(
         signal_time = _timestamp(signal.get("data_timestamp") or signal.get("generated_at"),
                                   "signal.data_timestamp")
         expiry = _timestamp(signal.get("expires_at"), "signal.expires_at")
+        signal_max_hold_bars = (
+            _positive_integer(signal["max_hold_bars"], "signal.max_hold_bars")
+            if signal.get("max_hold_bars") is not None else None
+        )
         if timestamp > signal_time and trade["status"] == "WAITING":
             entry, stop, target = _levels(signal)
-            if timestamp <= expiry and signal.get("status", "PENDING") == "PENDING":
+            if timestamp < expiry and signal.get("status", "PENDING") == "PENDING":
                 entry_touched = high >= entry
                 stop_touched = low <= stop
                 target_touched = high >= target
                 # Ambiguous path: assume stop happened before entry; do not
                 # manufacture a fill from an OHLC candle with unknown ordering.
-                if entry_touched and stop_touched:
+                if opening <= stop:
+                    # A gap through the stop invalidates the setup before
+                    # any entry can be assumed.
+                    trade.update({
+                        "status": "NO_FILL_STOP_TOUCHED",
+                        "completed_at": timestamp.isoformat(),
+                    })
+                elif entry_touched and stop_touched and opening < entry:
+                    # The bar opened below entry: OHLC cannot establish
+                    # whether entry or stop was touched first.
                     trade.update({"status": "NO_FILL_AMBIGUOUS_ENTRY_STOP",
                                   "completed_at": timestamp.isoformat()})
-                elif stop_touched:
-                    # A stop touch before entry invalidates the setup; never
-                    # allow a later candle to fill the stale entry.
+                elif stop_touched and opening < entry:
+                    # Stop was touched before the reference entry.
                     trade.update({"status": "NO_FILL_STOP_TOUCHED",
                                   "completed_at": timestamp.isoformat()})
                 elif opening >= target:
@@ -475,7 +764,47 @@ def process_signal_bar(
                     })
                 elif entry_touched:
                     fill = max(entry, opening)
+                    planned_risk = entry - stop
+                    actual_risk = fill - stop
+                    minimum_remaining = _number(
+                        signal.get("minimum_remaining_risk_fraction", MIN_REMAINING_RISK_FRACTION),
+                        "signal.minimum_remaining_risk_fraction",
+                    )
+                    minimum_rr = _number(
+                        signal.get("minimum_risk_reward", MIN_EXECUTION_RR),
+                        "signal.minimum_risk_reward",
+                    )
+                    if minimum_remaining > 1.0:
+                        raise ValueError(
+                            "signal.minimum_remaining_risk_fraction must be at most 1"
+                        )
+                    remaining_risk_fraction = (
+                        actual_risk / planned_risk if planned_risk > 0 else 0.0
+                    )
+                    actual_execution_rr = (
+                        (target - fill) / actual_risk if actual_risk > 0 else 0.0
+                    )
                     if (
+                        actual_risk <= 0
+                        or remaining_risk_fraction < minimum_remaining
+                    ):
+                        trade.update({
+                            "status": "REJECTED_ENTRY_GAP_CONSUMED_RISK",
+                            "proposed_entry_price": fill,
+                            "remaining_risk_fraction": remaining_risk_fraction,
+                            "actual_execution_rr": actual_execution_rr,
+                            "completed_at": timestamp.isoformat(),
+                        })
+                    elif actual_execution_rr < (minimum_rr - EXECUTION_RR_TOLERANCE):
+                        trade.update({
+                            "status": "REJECTED_EXECUTION_RR",
+                            "proposed_entry_price": fill,
+                            "remaining_risk_fraction": remaining_risk_fraction,
+                            "actual_execution_rr": actual_execution_rr,
+                            "minimum_execution_rr": minimum_rr,
+                            "completed_at": timestamp.isoformat(),
+                        })
+                    elif (
                         isinstance(risk_fraction, bool)
                         or not math.isfinite(float(risk_fraction))
                         or float(risk_fraction) <= 0
@@ -495,14 +824,81 @@ def process_signal_bar(
                         if max_portfolio_risk > MAX_PORTFOLIO_RISK:
                             raise ValueError("portfolio risk policy exceeds the hard 3% cap")
                         equity = float(state["equity_usd"])
-                        capital_base = min(
-                            equity,
-                            float(state["initial_capital_usd"]),
+                        capital_base = max(
+                            0.0,
+                            min(equity, float(state["initial_capital_usd"])),
                         )
                         risk_budget = capital_base * risk_fraction
-                        reserved = _open_risk(state)
+                        if admission_context is None:
+                            reserved = _open_risk(state, require_reconciled=True)
+                            cash_reserved_before = _open_cash_reserved(state)
+                        else:
+                            if not isinstance(admission_context, dict):
+                                raise ValueError("admission_context must be a dictionary")
+                            context_timestamp = _timestamp(
+                                admission_context.get("bar_timestamp"),
+                                "admission_context.bar_timestamp",
+                            )
+                            if context_timestamp != timestamp:
+                                raise ValueError(
+                                    "admission_context timestamp does not match completed bar"
+                                )
+                            raw_unreconciled = admission_context.get(
+                                "initial_unreconciled_open_risk_positions", 0
+                            )
+                            if (
+                                isinstance(raw_unreconciled, bool)
+                                or not isinstance(raw_unreconciled, int)
+                                or raw_unreconciled < 0
+                            ):
+                                raise ValueError(
+                                    "admission_context unreconciled position count is invalid"
+                                )
+                            if raw_unreconciled:
+                                raise ValueError(
+                                    "unreconciled legacy open risk blocks new paper entries"
+                                )
+
+                            def context_amount(field):
+                                raw = admission_context.get(field)
+                                if isinstance(raw, bool):
+                                    raise ValueError(
+                                        f"admission_context.{field} must be finite and non-negative"
+                                    )
+                                try:
+                                    value = float(raw)
+                                except (TypeError, ValueError, OverflowError) as exc:
+                                    raise ValueError(
+                                        f"admission_context.{field} must be finite and non-negative"
+                                    ) from exc
+                                if not math.isfinite(value) or value < 0:
+                                    raise ValueError(
+                                        f"admission_context.{field} must be finite and non-negative"
+                                    )
+                                return value
+
+                            reserved = (
+                                context_amount("initial_open_risk_usd")
+                                + context_amount("new_entry_risk_usd")
+                            )
+                            cash_reserved_before = (
+                                context_amount("initial_cash_reserved_usd")
+                                + context_amount("new_entry_cash_reserved_usd")
+                            )
+                            actual_open_risk = _open_risk(
+                                state, require_reconciled=True
+                            )
+                            actual_cash_reserved = _open_cash_reserved(state)
+                            if reserved + 1e-8 < actual_open_risk:
+                                raise ValueError(
+                                    "admission_context understates current open paper risk"
+                                )
+                            if cash_reserved_before + 1e-8 < actual_cash_reserved:
+                                raise ValueError(
+                                    "admission_context understates current paper cash reserves"
+                                )
                         cost_sizing = None
-                        if require_verified_costs:
+                        if require_verified_costs and capital_base > 0:
                             cost_sizing = calculate_verified_cost_aware_quantity(
                                 str(signal.get("asset") or ""),
                                 fill,
@@ -516,7 +912,32 @@ def process_signal_bar(
                                     "costs_blockers": list(cost_sizing.get("unpriced_costs", [])),
                                     "completed_at": timestamp.isoformat(),
                                 })
-                        if not require_verified_costs or (cost_sizing and cost_sizing.get("valid")):
+                        unresolved_verified_close = require_verified_costs and any(
+                            prior.get("status") == "CLOSED"
+                            and prior.get("cost_mode") == "VERIFIED_REGISTRY"
+                            and (
+                                prior.get("costs_usd") is None
+                                or prior.get("net_pnl_usd") is None
+                            )
+                            for prior in state["trades"].values()
+                            if isinstance(prior, dict)
+                        )
+                        if unresolved_verified_close:
+                            trade.update({
+                                "status": "REJECTED_COSTS_UNVERIFIED",
+                                "costs_blockers": [
+                                    "unresolved_prior_verified_close_costs"
+                                ],
+                                "completed_at": timestamp.isoformat(),
+                            })
+                        elif capital_base <= 0:
+                            trade.update({
+                                "status": "REJECTED_NO_LEVERAGE_CASH",
+                                "rejection_reason": "paper_equity_depleted",
+                                "available_capital_before_entry_usd": 0.0,
+                                "completed_at": timestamp.isoformat(),
+                            })
+                        elif not require_verified_costs or (cost_sizing and cost_sizing.get("valid")):
                             quantity = (
                                 float(cost_sizing["quantity"])
                                 if cost_sizing else risk_budget / (fill - stop)
@@ -536,9 +957,9 @@ def process_signal_bar(
                             if reserved + risk_to_reserve > capital_base * max_portfolio_risk + 1e-9:
                                 trade.update({"status": "REJECTED_PORTFOLIO_RISK",
                                               "completed_at": timestamp.isoformat()})
-                            elif _open_cash_reserved(state) + cash_reserved > capital_base + 1e-9:
+                            elif cash_reserved_before + cash_reserved > capital_base + 1e-9:
                                 available_cash = max(
-                                    0.0, capital_base - _open_cash_reserved(state)
+                                    0.0, capital_base - cash_reserved_before
                                 )
                                 trade.update({
                                     "status": "REJECTED_NO_LEVERAGE_CASH",
@@ -565,7 +986,16 @@ def process_signal_bar(
                                         float(cost_sizing["gross_stop_risk_usd"])
                                         if cost_sizing else risk_budget
                                     ),
+                                    "risk_conversion_rate_to_usd": (
+                                        float(cost_sizing["quote_to_usd"])
+                                        if cost_sizing else 1.0
+                                    ),
                                     "risk_fraction": risk_fraction,
+                                    "bars_held": 1,
+                                    "max_hold_bars": signal_max_hold_bars,
+                                    "remaining_risk_fraction": remaining_risk_fraction,
+                                    "actual_execution_rr": actual_execution_rr,
+                                    "minimum_execution_rr": minimum_rr,
                                     "risk_capital_base_usd": capital_base,
                                     "costs_usd": None, "net_pnl_usd": None,
                                     "cost_mode": (
@@ -576,22 +1006,66 @@ def process_signal_bar(
                                         if cost_sizing else None
                                     ),
                                 })
+                                if admission_context is not None:
+                                    admission_context["new_entry_risk_usd"] = (
+                                        float(admission_context["new_entry_risk_usd"])
+                                        + risk_to_reserve
+                                    )
+                                    admission_context["new_entry_cash_reserved_usd"] = (
+                                        float(admission_context["new_entry_cash_reserved_usd"])
+                                        + cash_reserved
+                                    )
                                 _refresh_costs_status(state)
-                                # If target is touched after entry and stop is not,
-                                # the same candle can close at the target.
-                                if target_touched:
+                                # The open can establish entry before later
+                                # intrabar touches. Stop wins if both levels are hit.
+                                if stop_touched:
+                                    _finish_trade(
+                                        state, trade, stop, timestamp.isoformat(), "STOP",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+                                elif target_touched:
                                     _finish_trade(
                                         state, trade, target, timestamp.isoformat(), "TARGET",
                                         economic_registry=economic_registry,
                                         exit_bar=bar_evidence,
                                     )
-            elif timestamp > expiry or signal.get("status") != "PENDING":
+                                elif (
+                                    signal.get("timeframe") == "15m"
+                                    and is_last_intraday_session_bar(
+                                        signal.get("asset"), timestamp.isoformat()
+                                    )
+                                ):
+                                    _finish_trade(
+                                        state, trade, close, timestamp.isoformat(),
+                                        "SESSION_CLOSE",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+                                elif signal_max_hold_bars == 1:
+                                    _finish_trade(
+                                        state, trade, close, timestamp.isoformat(),
+                                        "MAX_HOLD",
+                                        economic_registry=economic_registry,
+                                        exit_bar=bar_evidence,
+                                    )
+            elif timestamp >= expiry or signal.get("status") != "PENDING":
                 trade.update({"status": "NOT_FILLED_EXPIRED_OR_INVALID",
                               "completed_at": timestamp.isoformat()})
 
         elif trade["status"] == "OPEN" and timestamp > _timestamp(
             trade["entry_timestamp"], "entry_timestamp"
         ):
+            max_hold_bars = (
+                _positive_integer(trade["max_hold_bars"], "trade.max_hold_bars")
+                if trade.get("max_hold_bars") is not None else None
+            )
+            bars_held = None
+            if max_hold_bars is not None:
+                bars_held = _positive_integer(
+                    trade.get("bars_held", 1), "trade.bars_held"
+                ) + 1
+                trade["bars_held"] = bars_held
             stop = float(trade["stop"])
             target = float(trade["target"])
             stop_hit = low <= stop
@@ -604,7 +1078,26 @@ def process_signal_bar(
                 # A favorable gap is filled at the opening price.
                 exit_price = max(opening, target) if opening >= target else target
                 _finish_trade(state, trade, exit_price, timestamp.isoformat(), "TARGET", economic_registry=economic_registry, exit_bar=bar_evidence)
-            else:
+            elif (
+                signal.get("timeframe") == "15m"
+                and is_last_intraday_session_bar(
+                    signal.get("asset"), timestamp.isoformat()
+                )
+            ):
+                # Match the backtest: stock/ETF intraday positions do not
+                # carry overnight risk. Stop/target touches above take priority.
+                _finish_trade(
+                    state, trade, close, timestamp.isoformat(), "SESSION_CLOSE",
+                    economic_registry=economic_registry,
+                    exit_bar=bar_evidence,
+                )
+            elif max_hold_bars is not None and bars_held >= max_hold_bars:
+                _finish_trade(
+                    state, trade, close, timestamp.isoformat(), "MAX_HOLD",
+                    economic_registry=economic_registry,
+                    exit_bar=bar_evidence,
+                )
+            elif max_hold_bars is None:
                 monitoring_expiry = signal.get("monitoring_expires_at")
                 if monitoring_expiry and timestamp >= _timestamp(
                     monitoring_expiry, "signal.monitoring_expires_at"
@@ -646,9 +1139,49 @@ def _validate_realized_ledger(state: dict, closed_trades: list[dict]) -> None:
     for trade in closed_trades:
         if not isinstance(trade, dict):
             raise ValueError("closed paper trade record is invalid")
+        cost_mode = trade.get("cost_mode")
+        if cost_mode not in (None, "GROSS_DIAGNOSTIC", "VERIFIED_REGISTRY"):
+            raise ValueError("closed trade cost mode is invalid")
         gross = _finite_amount(
             trade.get("gross_pnl_usd"), "closed_trade.gross_pnl_usd"
         )
+        fill_fields = ("entry_fill_price", "exit_fill_price", "quantity")
+        has_fill_evidence = any(field in trade for field in fill_fields)
+        if has_fill_evidence:
+            if any(field not in trade for field in fill_fields):
+                raise ValueError("closed trade is missing entry, exit, or quantity fill evidence")
+            entry_fill = _number(
+                trade["entry_fill_price"], "closed_trade.entry_fill_price"
+            )
+            exit_fill = _number(
+                trade["exit_fill_price"], "closed_trade.exit_fill_price"
+            )
+            quantity = _number(trade["quantity"], "closed_trade.quantity")
+            conversion_rate = 1.0
+            if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+                raw_conversion_rate = trade.get("risk_conversion_rate_to_usd")
+                if raw_conversion_rate is None:
+                    from config import ASSETS
+
+                    quote_currency = str(
+                        ASSETS.get(str(trade.get("asset") or ""), {}).get("currency") or "USD"
+                    ).upper()
+                    if quote_currency != "USD":
+                        raise ValueError(
+                            "verified closed trade is missing its USD conversion-rate evidence"
+                        )
+                else:
+                    conversion_rate = _number(
+                        raw_conversion_rate,
+                        "closed_trade.risk_conversion_rate_to_usd",
+                    )
+            expected_gross = (exit_fill - entry_fill) * quantity * conversion_rate
+            if not math.isfinite(expected_gross) or not math.isclose(
+                gross, expected_gross, rel_tol=1e-8, abs_tol=1e-8
+            ):
+                raise ValueError(
+                    "closed trade gross PnL does not reconcile to entry and exit fills"
+                )
         gross_total += gross
         if not math.isfinite(gross_total):
             raise ValueError("closed paper gross PnL total is invalid")
@@ -803,25 +1336,31 @@ def paper_summary(state: dict) -> dict:
         gross_grouped
     )
 
-    # The persisted equity history can contain multiple closes at the same
-    # timestamp. Retain only the final portfolio equity for each timestamp.
-    equity_by_timestamp = {}
-    for point in state.get("equity_history", []):
-        if not isinstance(point, dict) or point.get("equity_usd") is None:
-            continue
-        timestamp_value = point.get("timestamp")
-        if timestamp_value is None:
-            continue
-        timestamp = _timestamp(timestamp_value, "equity_history.timestamp")
-        equity_value = float(point["equity_usd"])
-        if not math.isfinite(equity_value):
-            raise ValueError("equity history values must be finite")
-        equity_by_timestamp[timestamp] = equity_value
-    equity_curve = [initial_capital] + [
-        equity_by_timestamp[timestamp]
-        for timestamp in sorted(equity_by_timestamp)
-    ]
-    max_drawdown_pct_equity = _drawdown_pct(equity_curve)
+    # Rebuild equity drawdown from the validated closed-trade ledger.
+    # Persisted equity_history was only a cache and is intentionally ignored.
+    equity_grouped = {}
+    for trade in closed:
+        exit_time = _timestamp(
+            trade.get("exit_timestamp"),
+            "closed_trade.exit_timestamp",
+        )
+        gross_pnl = _finite_amount(
+            trade.get("gross_pnl_usd"),
+            "closed_trade.gross_pnl_usd",
+        )
+        if trade.get("cost_mode") == "VERIFIED_REGISTRY":
+            if trade.get("costs_usd") is not None and trade.get("net_pnl_usd") is not None:
+                equity_pnl = _finite_amount(
+                    trade.get("net_pnl_usd"),
+                    "closed_trade.net_pnl_usd",
+                )
+            else:
+                # Match conservative equity booking when close costs are unresolved.
+                equity_pnl = min(gross_pnl, 0.0)
+        else:
+            equity_pnl = gross_pnl
+        equity_grouped.setdefault(exit_time, []).append(equity_pnl)
+    max_drawdown_pct_equity = _close_to_close_drawdown(equity_grouped)
 
     net_complete = bool(closed) and all(
         trade.get("cost_mode") == "VERIFIED_REGISTRY"
@@ -1001,6 +1540,11 @@ def paper_summary(state: dict) -> dict:
             "P&L on open trades is excluded."
         ),
         "open_risk_usd": _open_risk(state),
+        "open_risk_validation_status": (
+            "VERIFIED" if _unreconciled_open_risk_count(state) == 0
+            else "UNVERIFIED_LEGACY_OPEN_RECORDS"
+        ),
+        "unreconciled_open_risk_positions": _unreconciled_open_risk_count(state),
         "realized_costs_usd": float(state.get("realized_costs_usd", 0.0)),
         "realized_net_pnl_usd": float(state.get("realized_net_pnl_usd", 0.0)),
         "costs_included": net_complete,
@@ -1090,6 +1634,7 @@ def calculate_verified_cost_aware_quantity(
     result.update({
         "valid": True, "complete": True, "quantity": quantity,
         "risk_budget_usd": budget, "gross_stop_risk_usd": gross_stop_risk,
+        "quote_to_usd": rate,
         "estimated_round_trip_costs_usd": estimated_costs,
         "reserved_stop_risk_usd": reserved, "notional_usd": notional_usd,
         "fixed_costs_usd": fixed_cost_usd,

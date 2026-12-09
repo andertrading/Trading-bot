@@ -413,6 +413,7 @@ class TestStrategies(unittest.TestCase):
 
     def test_volume_bonus_requires_explicit_valid_provenance(self):
         data = make_valid_data()
+        data["Volume"] = 10.0
         data.attrs.update({
             "volume_quality": "available",
             "volume_column_present": True,
@@ -422,6 +423,25 @@ class TestStrategies(unittest.TestCase):
         })
 
         result = evaluate_signal_at("AAPL", data, "1d")
+
+        self.assertIn("Volumen superior a la media", result["reasons"])
+
+    def test_volume_bonus_survives_research_truncation_with_full_source_metadata(self):
+        data = make_valid_data(rows=MIN_BARS * 2)
+        data["Volume"] = 10.0
+        data.attrs.update({
+            "volume_quality": "available",
+            "volume_column_present": True,
+            "volume_invalid_count_before_normalization": 0,
+            "volume_positive_count_before_normalization": MIN_BARS * 2,
+            "volume_zero_count_before_normalization": 0,
+            "volume_source_row_count": MIN_BARS * 2,
+        })
+
+        # Research keeps only the development/validation slice while the
+        # provenance counters continue to describe the full persisted source.
+        truncated = data.iloc[-MIN_BARS:].copy()
+        result = evaluate_signal_at("AAPL", truncated, "1d")
 
         self.assertIn("Volumen superior a la media", result["reasons"])
 
@@ -492,6 +512,8 @@ class TestStrategies(unittest.TestCase):
 
     def test_genuine_zero_volume_bars_can_still_qualify(self):
         data = make_valid_data()
+        data["Volume"] = 10.0
+        data.iloc[:2, data.columns.get_loc("Volume")] = 0.0
         data.attrs.update({
             "volume_quality": "contains_zero_bars",
             "volume_column_present": True,

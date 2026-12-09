@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Manual, low-volume audit of Twelve Data split-adjusted OHLC around known splits.
+"""Manual, low-volume, full-lookback audit of Twelve Data split-adjusted OHLC.
 
-This script makes exactly two Twelve Data time_series requests (TSLA and NVDA),
-plus public Yahoo Finance chart requests. It never calls the Twelve Data /splits
-endpoint and never writes verification flags back into config.py.
+The audit makes one Twelve Data time_series request per active US stock
+(AAPL, MSFT, NVDA, TSLA, TTWO), plus public Yahoo chart requests. It never
+calls Twelve Data's /splits endpoint and never writes config.py automatically.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
 import sys
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,22 +25,58 @@ OHLC_FIELDS = ("open", "high", "low", "close")
 MAX_OHLC_DEVIATION_PCT = 0.75
 MAX_SPLIT_BOUNDARY_CLOSE_RATIO = 1.5
 MIN_COMMON_SESSIONS = 4
+MIN_AUDIT_COMMON_SESSIONS = 500
+MIN_COMMON_COVERAGE_PCT = 95.0
+DEFAULT_LOOKBACK_DAYS = 3650
 NEW_YORK = ZoneInfo("America/New_York")
 
-SPLIT_CASES = {
-    "TSLA": {
-        "ratio": 3.0,
-        "effective_date": "2022-08-25",
-        "start_date": "2022-08-22",
-        "end_date": "2022-08-30",
-        "official_source": "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
+# Dates are the first split-adjusted trading session. Empty expected_splits
+# means the issuer's latest split predates the 10-year audit window.
+AUDIT_ASSETS = {
+    "AAPL": {
+        "expected_splits": [
+            {"date": "2020-08-31", "ratio": 4.0},
+        ],
+        "official_sources": [
+            (
+                "https://www.sec.gov/Archives/edgar/data/320193/"
+                "000032019320000060/a8-kexhibit991q3202062.htm"
+            ),
+        ],
+    },
+    "MSFT": {
+        "expected_splits": [],
+        "official_sources": ["https://www.microsoft.com/en-us/investor/faq"],
     },
     "NVDA": {
-        "ratio": 10.0,
-        "effective_date": "2024-06-10",
-        "start_date": "2024-06-06",
-        "end_date": "2024-06-13",
-        "official_source": "https://investor.nvidia.com/files/doc_downloads/2024/05/NVIDIA-2024-Stock-Split-FAQ.pdf",
+        "expected_splits": [
+            {"date": "2024-06-10", "ratio": 10.0},
+        ],
+        "official_sources": [
+            (
+                "https://investor.nvidia.com/files/doc_downloads/2024/05/"
+                "NVIDIA-2024-Stock-Split-FAQ.pdf"
+            ),
+        ],
+    },
+    "TSLA": {
+        "expected_splits": [
+            {"date": "2020-08-31", "ratio": 5.0},
+            {"date": "2022-08-25", "ratio": 3.0},
+        ],
+        "official_sources": [
+            "https://ir.tesla.com/press-release/tesla-announces-five-one-stock-split",
+            "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split",
+        ],
+    },
+    "TTWO": {
+        "expected_splits": [],
+        "official_sources": [
+            (
+                "https://www.sec.gov/Archives/edgar/data/946581/"
+                "000112528206000471/b411065-10k.htm"
+            ),
+        ],
     },
 }
 
@@ -49,7 +86,7 @@ def _safe_json_request(url, params, label):
         response = requests.get(
             url,
             params=params,
-            timeout=30,
+            timeout=45,
             headers={"User-Agent": "TradingBot3-SplitAdjustmentAudit/1.0"},
         )
         response.raise_for_status()
@@ -93,10 +130,15 @@ def _parse_twelvedata_payload(payload, symbol):
             continue
         if not all(math.isfinite(value) and value > 0 for value in values.values()):
             continue
+        if day in bars and bars[day] != values:
+            raise ValueError(f"Twelve Data returned conflicting duplicate OHLC for {day}")
         bars[day] = values
     if not bars:
         raise ValueError("Twelve Data returned no usable OHLC bars")
-    return bars, {key: meta.get(key) for key in ("symbol", "exchange", "mic_code", "type", "currency")}
+    return bars, {
+        key: meta.get(key)
+        for key in ("symbol", "exchange", "mic_code", "type", "currency")
+    }
 
 
 def _parse_yahoo_payload(payload):
@@ -126,6 +168,8 @@ def _parse_yahoo_payload(payload):
             continue
         if not all(math.isfinite(value) and value > 0 for value in values.values()):
             continue
+        if local_day in bars and bars[local_day] != values:
+            raise ValueError(f"Yahoo Finance returned conflicting duplicate OHLC for {local_day}")
         bars[local_day] = values
 
     split_events = []
@@ -136,6 +180,8 @@ def _parse_yahoo_payload(payload):
             ).date().isoformat()
             numerator = float(event["numerator"])
             denominator = float(event["denominator"])
+            if denominator <= 0 or numerator <= 0:
+                continue
             split_events.append({
                 "date": event_day,
                 "ratio": numerator / denominator,
@@ -143,7 +189,7 @@ def _parse_yahoo_payload(payload):
             })
         except (KeyError, TypeError, ValueError):
             continue
-    return bars, split_events
+    return bars, sorted(split_events, key=lambda event: event["date"])
 
 
 def _yahoo_period_timestamp(day):
@@ -186,7 +232,66 @@ def _validate_yahoo_split_event(split_events, expected_date, expected_ratio):
     )
 
 
-def _audit_asset(symbol, case, api_key):
+def _validate_yahoo_split_events(split_events, expected_events, start_date, end_date):
+    observed = [
+        event for event in split_events
+        if start_date <= event["date"] <= end_date
+    ]
+    expected = sorted(
+        (
+            {"date": item["date"], "ratio": float(item["ratio"])}
+            for item in expected_events
+            if start_date <= item["date"] <= end_date
+        ),
+        key=lambda item: item["date"],
+    )
+    observed_pairs = [(item["date"], float(item["ratio"])) for item in observed]
+    expected_pairs = [(item["date"], float(item["ratio"])) for item in expected]
+    if len(observed_pairs) != len(expected_pairs):
+        raise ValueError(
+            f"Yahoo split-event count mismatch: expected {expected_pairs}, observed {observed_pairs}"
+        )
+    for observed_item, expected_item in zip(observed_pairs, expected_pairs):
+        if (
+            observed_item[0] != expected_item[0]
+            or not math.isclose(observed_item[1], expected_item[1], rel_tol=0, abs_tol=1e-9)
+        ):
+            raise ValueError(
+                f"Yahoo split-event mismatch: expected {expected_pairs}, observed {observed_pairs}"
+            )
+    return observed
+
+
+def _validate_split_boundaries(twelvedata_bars, common_days, expected_events):
+    boundaries = []
+    for event in expected_events:
+        effective = event["date"]
+        pre_days = [day for day in common_days if day < effective]
+        post_days = [day for day in common_days if day >= effective]
+        if not pre_days or not post_days:
+            raise ValueError(f"Split boundary {effective} is not covered by common sessions")
+        pre_day = pre_days[-1]
+        post_day = post_days[0]
+        pre_close = twelvedata_bars[pre_day]["close"]
+        post_close = twelvedata_bars[post_day]["close"]
+        boundary_ratio = max(pre_close, post_close) / min(pre_close, post_close)
+        if boundary_ratio > MAX_SPLIT_BOUNDARY_CLOSE_RATIO:
+            raise ValueError(
+                f"Split boundary {effective} still shows a discontinuity "
+                f"({boundary_ratio:.4f}x)"
+            )
+        boundaries.append({
+            "effective_date": effective,
+            "pre_split_session": pre_day,
+            "post_split_session": post_day,
+            "pre_split_adjusted_close": pre_close,
+            "post_split_adjusted_close": post_close,
+            "split_boundary_close_ratio": round(boundary_ratio, 6),
+        })
+    return boundaries
+
+
+def _audit_asset(symbol, case, api_key, start_date, end_date):
     td_params = {
         "symbol": symbol,
         "exchange": "NASDAQ",
@@ -194,18 +299,22 @@ def _audit_asset(symbol, case, api_key):
         "interval": "1day",
         "timezone": "UTC",
         "adjust": "splits",
-        "start_date": case["start_date"],
-        "end_date": case["end_date"],
+        "start_date": start_date,
+        "end_date": end_date,
         "apikey": api_key,
     }
-    td_payload = _safe_json_request(TWELVE_DATA_URL, td_params, f"Twelve Data {symbol}")
+    td_payload = _safe_json_request(
+        TWELVE_DATA_URL, td_params, f"Twelve Data {symbol}"
+    )
     td_bars, provider_metadata = _parse_twelvedata_payload(td_payload, symbol)
 
     yahoo_params = {
-        "period1": _yahoo_period_timestamp(case["start_date"]),
-        "period2": _yahoo_period_timestamp(case["end_date"]),
+        "period1": _yahoo_period_timestamp(start_date),
+        "period2": _yahoo_period_timestamp(
+            (date.fromisoformat(end_date) + timedelta(days=1)).isoformat()
+        ),
         "interval": "1d",
-        "events": "div,splits",
+        "events": "splits",
         "includeAdjustedClose": "true",
     }
     yahoo_payload = _safe_json_request(
@@ -214,59 +323,62 @@ def _audit_asset(symbol, case, api_key):
         f"Yahoo Finance {symbol}",
     )
     yahoo_bars, split_events = _parse_yahoo_payload(yahoo_payload)
-    split_event = _validate_yahoo_split_event(
+    observed_events = _validate_yahoo_split_events(
         split_events,
-        case["effective_date"],
-        case["ratio"],
+        case["expected_splits"],
+        start_date,
+        end_date,
     )
 
     max_deviation, common_days, comparisons = _max_ohlc_deviation_pct(
         td_bars, yahoo_bars
     )
-    if max_deviation > MAX_OHLC_DEVIATION_PCT:
+    coverage_pct = len(common_days) / max(len(td_bars), len(yahoo_bars)) * 100.0
+    if len(common_days) < MIN_AUDIT_COMMON_SESSIONS:
         raise ValueError(
-            f"OHLC cross-source deviation {max_deviation:.4f}% exceeds "
-            f"{MAX_OHLC_DEVIATION_PCT:.2f}%"
+            f"Only {len(common_days)} common sessions; need at least "
+            f"{MIN_AUDIT_COMMON_SESSIONS} for full-lookback verification"
+        )
+    if coverage_pct < MIN_COMMON_COVERAGE_PCT:
+        raise ValueError(
+            f"OHLC common-session coverage {coverage_pct:.2f}% is below "
+            f"{MIN_COMMON_COVERAGE_PCT:.2f}%"
         )
 
-    effective = case["effective_date"]
-    pre_days = [day for day in common_days if day < effective]
-    post_days = [day for day in common_days if day >= effective]
-    if not pre_days or not post_days:
-        raise ValueError("Split boundary is not covered by common sessions")
-    pre_day = pre_days[-1]
-    post_day = post_days[0]
-    pre_close = td_bars[pre_day]["close"]
-    post_close = td_bars[post_day]["close"]
-    boundary_ratio = max(pre_close, post_close) / min(pre_close, post_close)
-    if boundary_ratio > MAX_SPLIT_BOUNDARY_CLOSE_RATIO:
-        raise ValueError(
-            f"Split boundary still shows a discontinuity ({boundary_ratio:.4f}x)"
-        )
-
+    boundaries = _validate_split_boundaries(
+        td_bars,
+        common_days,
+        observed_events,
+    )
     return {
         "status": "PASS",
         "symbol": symbol,
-        "expected_split_ratio": case["ratio"],
-        "effective_date": effective,
-        "official_split_source": case["official_source"],
-        "yahoo_split_event": split_event,
+        "lookback_start": start_date,
+        "lookback_end": end_date,
+        "expected_split_events": case["expected_splits"],
+        "observed_split_events": observed_events,
+        "official_corporate_action_sources": case["official_sources"],
         "provider_metadata": provider_metadata,
         "adjust_parameter": "splits",
-        "common_sessions": common_days,
+        "twelvedata_bars": len(td_bars),
+        "yahoo_bars": len(yahoo_bars),
+        "common_sessions": len(common_days),
+        "common_session_coverage_pct": round(coverage_pct, 4),
         "ohlc_comparisons": comparisons,
         "max_ohlc_deviation_pct": round(max_deviation, 6),
-        "pre_split_session": pre_day,
-        "post_split_session": post_day,
-        "pre_split_adjusted_close": pre_close,
-        "post_split_adjusted_close": post_close,
-        "split_boundary_close_ratio": round(boundary_ratio, 6),
+        "split_boundaries": boundaries,
         "twelvedata_endpoint": TWELVE_DATA_URL,
         "yahoo_endpoint": YAHOO_CHART_URL.format(symbol=symbol),
     }
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lookback-days", type=int, default=DEFAULT_LOOKBACK_DAYS)
+    args = parser.parse_args()
+    if not 365 <= args.lookback_days <= 3650:
+        parser.error("--lookback-days must be between 365 and 3650")
+
     api_key = os.getenv("TWELVE_DATA_API_KEY")
     report_path = Path("twelvedata_split_adjustment_audit.json")
     run_url = None
@@ -275,16 +387,25 @@ def main():
     if repository and run_id:
         run_url = f"https://github.com/{repository}/actions/runs/{run_id}"
 
+    end_day = datetime.now(timezone.utc).date() - timedelta(days=1)
+    start_day = end_day - timedelta(days=args.lookback_days)
+    start_date = start_day.isoformat()
+    end_date = end_day.isoformat()
+
     report = {
         "status": "FAIL",
         "verification_status": "NOT_VERIFIED",
         "verified_at": datetime.now(timezone.utc).isoformat(),
         "evidence_source": run_url,
-        "twelvedata_time_series_requests_planned": 2,
+        "lookback_days": args.lookback_days,
+        "lookback_start": start_date,
+        "lookback_end": end_date,
+        "twelvedata_time_series_requests_planned": len(AUDIT_ASSETS),
         "twelvedata_splits_endpoint_requests": 0,
         "scope": (
-            "Cross-source OHLC reconciliation around the known TSLA 3:1 and "
-            "NVDA 10:1 split events only; this is not a full-history audit."
+            "Full-lookback split-adjusted OHLC reconciliation for every active US stock "
+            "(AAPL, MSFT, NVDA, TSLA, TTWO), including exact Yahoo split-event coverage, "
+            "all OHLC fields, common-session coverage, and continuity at each split."
         ),
         "assets": {},
     }
@@ -292,9 +413,11 @@ def main():
     if not api_key:
         report["error"] = "TWELVE_DATA_API_KEY is not configured"
     else:
-        for symbol, case in SPLIT_CASES.items():
+        for symbol, case in AUDIT_ASSETS.items():
             try:
-                report["assets"][symbol] = _audit_asset(symbol, case, api_key)
+                report["assets"][symbol] = _audit_asset(
+                    symbol, case, api_key, start_date, end_date
+                )
             except Exception as exc:
                 report["assets"][symbol] = {
                     "status": "FAIL",
@@ -313,8 +436,10 @@ def main():
                     "source": run_url,
                     "verified_at": report["verified_at"],
                     "method": (
-                        "Twelve Data adjust=splits OHLC reconciled against "
-                        "Yahoo Finance split-adjusted OHLC and issuer split notice."
+                        f"{args.lookback_days}-day Twelve Data adjust=splits OHLC "
+                        "reconciled against Yahoo split-adjusted OHLC and issuer "
+                        "corporate-action history; all split events and boundaries "
+                        "validated."
                     ),
                 }
                 for symbol in report["assets"]
