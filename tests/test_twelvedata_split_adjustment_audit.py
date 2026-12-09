@@ -7,6 +7,7 @@ import requests
 from config import ASSETS
 from research.twelvedata_split_adjustment_audit import (
     AUDIT_ASSETS,
+    _diagnose_twelvedata_access,
     _max_ohlc_deviation_pct,
     _parse_twelvedata_payload,
     _safe_json_request,
@@ -72,6 +73,25 @@ class TestTwelveDataSplitAdjustmentAudit(unittest.TestCase):
         get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
         with self.assertRaisesRegex(RuntimeError, "status=429"):
             _safe_json_request("https://api.twelvedata.com/time_series", {}, "Twelve Data MSFT")
+
+    @patch("research.twelvedata_split_adjustment_audit.requests.get")
+    def test_single_symbol_diagnostic_is_explicitly_not_validation(self, get):
+        get.return_value.raise_for_status.return_value = None
+        get.return_value.json.return_value = {
+            "meta": {"symbol": "AAPL", "exchange": "NASDAQ", "mic_code": "XNAS", "type": "Common Stock", "currency": "USD"},
+            "values": [
+                {"datetime": "2026-12-08", "open": "100", "high": "101", "low": "99", "close": "100.5"},
+                {"datetime": "2026-12-07", "open": "98", "high": "100", "low": "97", "close": "99"},
+            ],
+        }
+        result = _diagnose_twelvedata_access("AAPL", "secret-token", "2016-12-09", "2026-12-08")
+        self.assertEqual(result["status"], "DIAGNOSTIC_ONLY")
+        self.assertEqual(result["bars_returned"], 2)
+        self.assertEqual(result["first_bar_date"], "2026-12-07")
+        self.assertEqual(result["last_bar_date"], "2026-12-08")
+        self.assertIn("not split-adjustment", result["note"])
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_args.kwargs["params"]["apikey"], "secret-token")
 
     def test_parses_twelvedata_metadata_and_daily_ohlc(self):
         payload = {
