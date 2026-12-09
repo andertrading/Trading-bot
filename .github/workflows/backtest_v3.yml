@@ -215,6 +215,7 @@ jobs:
           test -f strategy_research_status.json
           test -f strategy_research_broker_cost_scenarios.csv
           test -f strategy_research_net_aware_portfolio.csv
+          test -f strategy_research_net_rr_by_trade.csv
           test -f strategy_research_net_sizing_sweep.csv
           test -f strategy_research_core_net_aware_portfolio.csv
           test -f strategy_research_mtf_asset_class_net_portfolio.csv
