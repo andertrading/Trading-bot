@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Manual, low-volume, full-lookback audit of Twelve Data split-adjusted OHLC.
 
-The audit makes one Twelve Data time_series request per active US stock
-(AAPL, MSFT, NVDA, TSLA, TTWO), plus public Yahoo chart requests. It never
-calls Twelve Data's /splits endpoint and never writes config.py automatically.
+The full audit makes one Twelve Data time_series request per active US stock
+(AAPL, MSFT, NVDA, TSLA, TTWO), plus public Yahoo chart requests. A separate
+single-symbol diagnostic makes one request only and never validates config.
+Neither mode calls Twelve Data's /splits endpoint or writes config.py.
 """
 from __future__ import annotations
 
@@ -333,6 +334,24 @@ def _validate_split_boundaries(twelvedata_bars, common_days, expected_events):
     return boundaries
 
 
+def _diagnose_twelvedata_access(symbol, api_key, start_date, end_date):
+    """Make one provider request to expose access errors without validating an asset."""
+    params = {
+        "symbol": symbol, "exchange": "NASDAQ", "mic_code": "XNAS",
+        "interval": "1day", "timezone": "UTC", "adjust": "splits",
+        "start_date": start_date, "end_date": end_date, "apikey": api_key,
+    }
+    payload = _safe_json_request(TWELVE_DATA_URL, params, f"Twelve Data {symbol}")
+    bars, metadata = _parse_twelvedata_payload(payload, symbol)
+    dates = sorted(bars)
+    return {
+        "status": "DIAGNOSTIC_ONLY", "symbol": symbol,
+        "provider_metadata": metadata, "adjust_parameter": "splits",
+        "bars_returned": len(bars), "first_bar_date": dates[0],
+        "last_bar_date": dates[-1],
+        "note": "Access diagnostic only; not split-adjustment or strategy validation.",
+    }
+
 def _audit_asset(symbol, case, api_key, start_date, end_date):
     td_params = {
         "symbol": symbol,
@@ -417,6 +436,7 @@ def _audit_asset(symbol, case, api_key, start_date, end_date):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lookback-days", type=int, default=DEFAULT_LOOKBACK_DAYS)
+    parser.add_argument("--diagnostic-symbol", choices=tuple(AUDIT_ASSETS))
     args = parser.parse_args()
     if not 365 <= args.lookback_days <= 3650:
         parser.error("--lookback-days must be between 365 and 3650")
@@ -442,9 +462,11 @@ def main():
         "lookback_days": args.lookback_days,
         "lookback_start": start_date,
         "lookback_end": end_date,
-        "twelvedata_time_series_requests_planned": len(AUDIT_ASSETS),
+        "twelvedata_time_series_requests_planned": 1 if args.diagnostic_symbol else len(AUDIT_ASSETS),
         "twelvedata_splits_endpoint_requests": 0,
         "scope": (
+            f"Single-symbol Twelve Data access diagnostic for {args.diagnostic_symbol}; no validation or config evidence is produced."
+            if args.diagnostic_symbol else
             "Full-lookback split-adjusted OHLC reconciliation for every active US stock "
             "(AAPL, MSFT, NVDA, TSLA, TTWO), including exact Yahoo split-event coverage, "
             "all OHLC fields, common-session coverage, and continuity at each split."
@@ -454,6 +476,16 @@ def main():
 
     if not api_key:
         report["error"] = "TWELVE_DATA_API_KEY is not configured"
+    elif args.diagnostic_symbol:
+        try:
+            report["assets"][args.diagnostic_symbol] = _diagnose_twelvedata_access(
+                args.diagnostic_symbol, api_key, start_date, end_date
+            )
+            report["status"] = "DIAGNOSTIC_ONLY"
+        except Exception as exc:
+            report["assets"][args.diagnostic_symbol] = {
+                "status": "DIAGNOSTIC_FAILED", "error": str(exc),
+            }
     else:
         for symbol, case in AUDIT_ASSETS.items():
             try:
@@ -499,7 +531,7 @@ def main():
         encoding="utf-8",
     )
     print(json.dumps(report, indent=2, sort_keys=True))
-    return 0 if report["status"] == "PASS" else 1
+    return 0 if report["status"] in {"PASS", "DIAGNOSTIC_ONLY"} else 1
 
 
 if __name__ == "__main__":
