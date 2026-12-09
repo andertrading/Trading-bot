@@ -116,6 +116,17 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["status"], "NO_FRESH_QUOTE_COVERAGE")
         self.assertEqual(report["counts"]["insufficient_quote_coverage"], 1)
 
+    def test_entry_without_later_quotes_reports_missing_exit_coverage(self):
+        snapshots = [
+            quote_snapshot("2026-12-09T10:15:00+00:00", "99.4", "99.5"),
+        ]
+        report = align_signal_quote_evidence([make_signal()], snapshots)
+        self.assertEqual(
+            report["results"][0]["status"],
+            "NO_POST_ENTRY_QUOTE_COVERAGE",
+        )
+        self.assertEqual(report["counts"]["no_post_entry_quote_coverage"], 1)
+
     def test_stop_level_is_observed_on_bid_not_ask(self):
         snapshots = [
             quote_snapshot("2026-12-09T10:15:00+00:00", "99.4", "99.5"),
