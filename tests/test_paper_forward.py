@@ -1202,6 +1202,34 @@ class PaperForwardVerifiedCostTests(unittest.TestCase):
         self.assertIsNone(trade.get("quantity"))
         self.assertEqual(self.state["open_risk_usd"], 0.0)
 
+    def test_unresolved_verified_close_costs_block_later_verified_entries(self):
+        self.state["trades"]["unresolved-prior-close"] = {
+            "status": "CLOSED",
+            "cost_mode": "VERIFIED_REGISTRY",
+            "gross_pnl_usd": -5.0,
+            "costs_usd": None,
+            "net_pnl_usd": None,
+        }
+        item = signal("blocked-after-unresolved-close")
+        item["asset"] = "AAPL"
+
+        process_signal_bar(
+            self.state, item,
+            bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100),
+            risk_fraction=0.01,
+            require_verified_costs=True,
+            economic_registry=self.registry,
+        )
+
+        trade = self.state["trades"]["blocked-after-unresolved-close"]
+        self.assertEqual(trade["status"], "REJECTED_COSTS_UNVERIFIED")
+        self.assertEqual(
+            trade["costs_blockers"],
+            ["unresolved_prior_verified_close_costs"],
+        )
+        self.assertNotIn("entry_fill_price", trade)
+        self.assertEqual(self.state["open_risk_usd"], 0.0)
+
     def test_verified_cost_entry_reserves_cash_for_round_trip_costs(self):
         item = signal("verified-cost-cash")
         item["asset"] = "AAPL"
