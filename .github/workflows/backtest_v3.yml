@@ -250,6 +250,7 @@ jobs:
               "strategy_research_portfolio.csv",
               "strategy_research_oos_portfolio.csv",
               "strategy_research_net_aware_portfolio.csv",
+              "strategy_research_net_rr_by_trade.csv",
               "strategy_research_net_sizing_sweep.csv",
               "strategy_research_core_net_aware_portfolio.csv",
               "strategy_research_mtf_asset_class_net_portfolio.csv",
@@ -580,6 +581,10 @@ jobs:
               report.append("\n### Universo core: acciones y cripto\n")
               report.append(markdown_table(core_net_research, 80))
 
+          net_rr = data.get("strategy_research_net_rr_by_trade.csv")
+          if net_rr is not None:
+              report.append(section("RR neto hipotético por operación (diagnóstico de entrada)", net_rr, 100))
+
           walkforward = data.get("strategy_research_walkforward.csv")
           if walkforward is not None:
               report.append(section("Walk-forward y holdout bloqueado", walkforward, 80))
@@ -674,6 +679,7 @@ jobs:
             strategy_research_portfolio.csv
             strategy_research_oos_portfolio.csv
             strategy_research_net_aware_portfolio.csv
+            strategy_research_net_rr_by_trade.csv
             strategy_research_net_sizing_sweep.csv
             strategy_research_core_net_aware_portfolio.csv
             strategy_research_mtf_asset_class_net_portfolio.csv
