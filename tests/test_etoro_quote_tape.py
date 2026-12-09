@@ -98,7 +98,7 @@ class QuoteTapeTests(unittest.TestCase):
         self.assertEqual(snapshot["assets"]["AAPL"]["status"], "FRESH_REALTIME")
         self.assertEqual(snapshot["assets"]["AAPL"]["bid"], "99")
         self.assertEqual(snapshot["assets"]["AAPL"]["ask"], "101")
-        self.assertEqual(snapshot["assets"]["AAPL"]["spread_bps"], "200")
+        self.assertEqual(snapshot["assets"]["AAPL"]["spread_bps"], "200.00")
         self.assertTrue(snapshot["assets"]["AAPL"]["actionable_quote"])
         self.assertEqual(snapshot["summary"]["fresh_realtime_quotes"], 2)
         self.assertTrue(snapshot["summary"]["coverage_complete"])
@@ -115,7 +115,7 @@ class QuoteTapeTests(unittest.TestCase):
 
     def test_last_session_quote_is_never_actionable(self):
         assets, registry = fixture_inputs()
-        last_close = datetime(2026, 12, 8, 21, 0, tzinfo=timezone.utc)
+        last_close = datetime(2026, 12, 9, 21, 0, tzinfo=timezone.utc)
         closed_now = datetime(2026, 12, 9, 23, 0, tzinfo=timezone.utc)
         client = FakeRatesClient(EtoroResponse({
             "rates": [self._rate(1001, date=last_close.isoformat())],
