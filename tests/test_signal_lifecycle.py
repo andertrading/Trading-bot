@@ -529,8 +529,10 @@ class SignalLifecycleTests(unittest.TestCase):
     def test_market_bar_after_monitoring_expiry_cannot_claim_target_touch(self):
         signal = build_signal_record(candidate(), NOW, 30)
         end = datetime.fromisoformat(signal["monitoring_expires_at"])
-        expired, event = advance_signal(signal, end)
+        signal_expiry = datetime.fromisoformat(signal["expires_at"])
+        expired, event = advance_signal(signal, signal_expiry)
         self.assertEqual(event, "SIGNAL_EXPIRED")
+        self.assertEqual(expired["monitor_status"], "ACTIVE")
 
         after_end = end + timedelta(minutes=15)
         updated, event = advance_signal(
@@ -548,8 +550,10 @@ class SignalLifecycleTests(unittest.TestCase):
     def test_delayed_market_bar_before_monitoring_expiry_is_still_processed(self):
         signal = build_signal_record(candidate(), NOW, 30)
         end = datetime.fromisoformat(signal["monitoring_expires_at"])
-        expired, event = advance_signal(signal, end)
+        signal_expiry = datetime.fromisoformat(signal["expires_at"])
+        expired, event = advance_signal(signal, signal_expiry)
         self.assertEqual(event, "SIGNAL_EXPIRED")
+        self.assertEqual(expired["monitor_status"], "ACTIVE")
 
         final_valid_bar = end - timedelta(minutes=15)
         updated, event = advance_signal(
@@ -567,8 +571,10 @@ class SignalLifecycleTests(unittest.TestCase):
     def test_untimestamped_price_after_monitoring_expiry_cannot_claim_target(self):
         signal = build_signal_record(candidate(), NOW, 30)
         end = datetime.fromisoformat(signal["monitoring_expires_at"])
-        expired, event = advance_signal(signal, end)
+        signal_expiry = datetime.fromisoformat(signal["expires_at"])
+        expired, event = advance_signal(signal, signal_expiry)
         self.assertEqual(event, "SIGNAL_EXPIRED")
+        self.assertEqual(expired["monitor_status"], "ACTIVE")
 
         updated, event = advance_signal(
             expired,
