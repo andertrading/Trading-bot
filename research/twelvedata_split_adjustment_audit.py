@@ -52,9 +52,14 @@ AUDIT_ASSETS = {
     },
     "NVDA": {
         "expected_splits": [
+            {"date": "2021-07-20", "ratio": 4.0},
             {"date": "2024-06-10", "ratio": 10.0},
         ],
         "official_sources": [
+            (
+                "https://nvidianews.nvidia.com/news/nvidia-announces-four-for-one-stock-split-pending-stockholder-approval-at-annual-meeting-set-for-june-3"
+            ),
+            "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-second-quarter-fiscal-2022",
             (
                 "https://investor.nvidia.com/files/doc_downloads/2024/05/"
                 "NVIDIA-2024-Stock-Split-FAQ.pdf"
