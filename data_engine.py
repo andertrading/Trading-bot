@@ -1540,7 +1540,15 @@ def _validate_twelvedata_instrument_metadata(asset, config, meta):
     if expected_mic is not None and (
         not isinstance(expected_mic, str)
         or not isinstance(mic_code, str)
-        or mic_code.strip().upper() != expected_mic.strip().upper()
+        or (
+            mic_code.strip().upper() != expected_mic.strip().upper()
+            and not (
+                configured_type == "STOCK"
+                and exchange.strip().upper() == "NASDAQ"
+                and expected_mic.strip().upper() == "XNAS"
+                and mic_code.strip().upper() == "XNGS"
+            )
+        )
     ):
         logger.error(
             "MIC INCOMPATIBLE | %s | esperado=%s | recibido=%s",
