@@ -1,6 +1,9 @@
 name: Coinbase 1h/4h shadow walk-forward (retained data only)
 
 on:
+  push:
+    branches:
+      - research/per-asset-net-validation-20261208
   workflow_dispatch:
 
 permissions:
@@ -33,8 +36,8 @@ jobs:
       - name: Download retained Coinbase-only artifact
         uses: actions/download-artifact@v4
         with:
-          name: coinbase-only-ohlcv-45233527066
-          run-id: 45233527066
+          name: coinbase-only-ohlcv-48181316704
+          run-id: 48181316704
           github-token: ${{ github.token }}
           path: coinbase_data
 
@@ -93,7 +96,7 @@ jobs:
           from pathlib import Path
           print("# Coinbase 1h/4h shadow research")
           print("")
-          print("- Source: retained Coinbase-only M15 artifact from run 45233527066")
+          print("- Source: retained Coinbase-only M15 artifact from run 48181316704")
           print("- Network/provider requests: 0")
           print("- Production changes: none")
           print("- Net expectancy: unverified; gross results only")

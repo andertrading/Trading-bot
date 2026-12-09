@@ -151,9 +151,13 @@ def load_coinbase_snapshot(
     )
     if series.get("volume_units") != expected_volume_units:
         raise ValueError("Coinbase manifest volume_units is missing or inconsistent")
-    if not np.isfinite(volume).all() or (volume <= 0).any():
+    if not np.isfinite(volume).all() or (volume < 0).any():
         raise ValueError(
-            "Coinbase research runner requires positive, finite source volume"
+            "Coinbase research runner requires finite, non-negative source volume"
+        )
+    if not (volume > 0).any():
+        raise ValueError(
+            "Coinbase research runner requires at least one positive source-volume bar"
         )
 
     expected_delta = pd.Timedelta(minutes=15) if interval == "15m" else pd.Timedelta(days=1)
@@ -197,10 +201,14 @@ def load_coinbase_snapshot(
     # every value is finite and strictly positive, and the series is from
     # the Coinbase-only manifest. Translate that verified source evidence
     # into the shared provenance contract used by strategy scoring.
-    data.attrs["volume_quality"] = "available"
+    zero_count = int((volume == 0).sum())
+    positive_count = int((volume > 0).sum())
+    data.attrs["volume_quality"] = (
+        "contains_zero_bars" if zero_count else "available"
+    )
     data.attrs["volume_column_present"] = True
-    data.attrs["volume_zero_count_before_normalization"] = 0
-    data.attrs["volume_positive_count_before_normalization"] = int(len(data))
+    data.attrs["volume_zero_count_before_normalization"] = zero_count
+    data.attrs["volume_positive_count_before_normalization"] = positive_count
     data.attrs["volume_invalid_count_before_normalization"] = 0
     return data, manifest
 

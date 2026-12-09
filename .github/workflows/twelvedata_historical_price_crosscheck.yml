@@ -1,0 +1,73 @@
+name: Twelve Data historical daily OHLC cross-check
+
+on:
+  push:
+    branches:
+      - research/per-asset-net-validation-20261208
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: twelvedata-historical-price-crosscheck
+  cancel-in-progress: true
+
+jobs:
+  crosscheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Download immutable five-year Twelve Data capture
+        uses: actions/download-artifact@v4
+        with:
+          name: daily-history-5y-47912308814
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 47912308814
+          path: data/twelvedata
+      - name: Download immutable Yahoo daily comparison snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: resultados-backtest-v3
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48180062966
+          path: data/yahoo
+      - name: Run cross-source OHLC and split-boundary audit
+        run: |
+          python research/twelvedata_historical_price_crosscheck.py \
+            --twelvedata-root data/twelvedata \
+            --yahoo-root data/yahoo \
+            --output research_results/twelvedata_historical_price_crosscheck.json
+      - name: Test cross-check guards
+        run: python -m unittest tests.test_twelvedata_historical_price_crosscheck -v
+      - name: Require complete calendar alignment
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("research_results/twelvedata_historical_price_crosscheck.json").read_text())
+          if report.get("status") != "PASS":
+              failed = {
+                  asset: item.get("twelvedata_only_sessions")
+                  for asset, item in report.get("assets", {}).items()
+                  if item.get("status") != "PASS"
+              }
+              raise SystemExit(f"Cross-check rejected unmatched sessions: {failed}")
+          PY
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twelvedata-historical-price-crosscheck-${{ github.run_id }}
+          path: research_results/twelvedata_historical_price_crosscheck.json
+          if-no-files-found: error
+          retention-days: 90

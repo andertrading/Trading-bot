@@ -24,6 +24,7 @@ from strategy_research import (
     daily_swing_volume_confirmed_breakout,
     mtf_daily_volume_confirmed_breakout,
     _asset_class_universes,
+    _asset_specific_cost_scenarios,
 )
 
 
@@ -44,6 +45,27 @@ class TestAssetClassUniverseIsolation(unittest.TestCase):
             "US_STOCKS": ["AAPL", "MSFT"],
             "CRYPTO": ["BTC", "ETH"],
         })
+
+    def test_asset_cost_scenarios_are_specific_and_do_not_apply_bitvavo_to_xlm(self):
+        config = {
+            "AAPL": {"type": "STOCK"},
+            "BTC": {"type": "CRYPTO"},
+            "XLM": {"type": "CRYPTO"},
+            "CSPX": {"type": "ETF"},
+        }
+        stock_ids = {row[0] for row in _asset_specific_cost_scenarios("AAPL", config)}
+        btc_ids = {row[0] for row in _asset_specific_cost_scenarios("BTC", config)}
+        xlm_ids = {row[0] for row in _asset_specific_cost_scenarios("XLM", config)}
+        self.assertEqual(stock_ids, {
+            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
+            "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT",
+        })
+        self.assertEqual(btc_ids, {
+            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
+            "ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD",
+        })
+        self.assertEqual(xlm_ids, {"ETORO_REAL_STOCK_1USD_CRYPTO_1PCT"})
+        self.assertEqual(_asset_specific_cost_scenarios("CSPX", config), [])
 
 
 class TestDailyPriceConfirmedMtfStrategy(unittest.TestCase):
@@ -847,6 +869,7 @@ class TestResearchNetPortfolioIntegration(unittest.TestCase):
             "exit_time": "2026-01-01T11:00:00Z",
             "entry": 100.0,
             "stop": 90.0,
+            "target": 120.0,
             "score": 80,
             "result_R": 1.0,
             "exit": 110.0,
@@ -874,6 +897,7 @@ class TestResearchNetPortfolioIntegration(unittest.TestCase):
             "exit_time": "2026-01-02T00:00:00Z",
             "entry": 100.0,
             "stop": 90.0,
+            "target": 120.0,
             "score": 85,
             "result_R": 1.0,
             "exit": 110.0,

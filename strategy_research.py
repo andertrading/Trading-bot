@@ -570,6 +570,26 @@ def _asset_class_universes(asset_names, assets_config=None):
     return {name: values for name, values in groups.items() if values}
 
 
+def _asset_specific_cost_scenarios(asset, assets_config=None):
+    """Return non-duplicated cost hypotheses applicable to one asset."""
+    assets_config = assets_config or bt.ASSETS
+    asset = str(asset).upper()
+    asset_type = str(assets_config.get(asset, {}).get("type", "")).upper()
+    scenarios = _net_portfolio_cost_scenarios()
+    if asset_type == "STOCK":
+        allowed = {
+            "ETORO_REAL_STOCK_1USD_CRYPTO_1PCT",
+            "ETORO_REAL_STOCK_2USD_CRYPTO_1PCT",
+        }
+    elif asset_type == "CRYPTO":
+        allowed = {"ETORO_REAL_STOCK_1USD_CRYPTO_1PCT"}
+        if asset in {"BTC", "ETH", "SOL", "XRP"}:
+            allowed.add("ETORO_STOCKS_BITVAVO_USDC_0P05PCT_STOCK_1USD")
+    else:
+        return []
+    return [item for item in scenarios if item[0] in allowed]
+
+
 def _snapshot_coverage(assets, timeframes, manifest):
     """Compare immutable snapshots with the configured asset/timeframe universe."""
     if not isinstance(manifest, list):
@@ -1510,6 +1530,7 @@ def main():
     # shared 15m history spans almost the full 700-day snapshot.
     core_synchronized_rows = []
     core_net_portfolio_rows = []
+    per_asset_net_portfolio_rows = []
     mtf_asset_class_net_rows = []
     for timeframe in timeframes:
         core_window = core_calendar_summary["by_timeframe"][
@@ -1613,6 +1634,47 @@ def main():
                         **net_portfolio["summary"],
                     })
 
+            # Per-asset 1d validation: each symbol gets its own independent
+            # virtual $1,000. This prevents a strong asset from subsidizing a
+            # weak one and keeps the final 15% holdout locked.
+            if str(timeframe).lower() == "1d":
+                for asset in sorted({str(name).upper() for name in core_asset_names}):
+                    asset_trades = [
+                        trade for trade in selected
+                        if str(trade.get("asset", "")).upper() == asset
+                    ]
+                    asset_type = str(bt.ASSETS.get(asset, {}).get("type", "")).upper()
+                    gross_asset_portfolio = bt.simulate_portfolio(
+                        asset_trades, capital_usd=bt.INITIAL_CAPITAL_USD
+                    )
+                    for broker_scenario, cost_model, fee_model_note in _asset_specific_cost_scenarios(asset):
+                        for spread_bps in (0, 5, 10, 20):
+                            net_asset_portfolio = bt.simulate_portfolio(
+                                asset_trades,
+                                capital_usd=bt.INITIAL_CAPITAL_USD,
+                                execution_costs={**cost_model, "spread_bps": spread_bps},
+                            )
+                            per_asset_net_portfolio_rows.append({
+                                "strategy": strategy_name,
+                                "asset": asset,
+                                "asset_type": asset_type,
+                                "timeframe": timeframe,
+                                "evaluation_period": "VALIDATION_ONLY",
+                                "validation_start_utc": core_validation_start.isoformat(),
+                                "validation_end_exclusive_utc": core_validation_end.isoformat(),
+                                "locked_holdout_start_utc": core_validation_end.isoformat(),
+                                "locked_holdout_end_utc": core_end,
+                                "trades_in_asset": len(asset_trades),
+                                "independent_reference_capital_usd": bt.INITIAL_CAPITAL_USD,
+                                "portfolio_is_additive": False,
+                                "gross_ending_equity_usd": gross_asset_portfolio["summary"].get("ending_equity_usd"),
+                                "gross_pnl_reference_usd": gross_asset_portfolio["summary"].get("gross_pnl_usd"),
+                                "broker_scenario": broker_scenario,
+                                "fee_model_note": fee_model_note,
+                                "spread_bps_scenario": spread_bps,
+                                **net_asset_portfolio["summary"],
+                            })
+
             # Isolate stock and crypto economics for one explicitly named
             # research hypothesis, without allowing one class to subsidize the
             # other. This exploratory breakdown is not a strategy ranking or
@@ -1687,6 +1749,9 @@ def main():
     )
     pd.DataFrame(core_net_portfolio_rows).to_csv(
         "strategy_research_core_net_aware_portfolio.csv", index=False
+    )
+    pd.DataFrame(per_asset_net_portfolio_rows).to_csv(
+        "strategy_research_per_asset_net_portfolio.csv", index=False
     )
     pd.DataFrame(mtf_asset_class_net_rows).to_csv(
         "strategy_research_mtf_asset_class_net_portfolio.csv", index=False

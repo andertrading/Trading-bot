@@ -27,6 +27,7 @@ on:
       - release/paper-ledger-safe-integration-20261208
       - fix/net-aware-gap-risk-reporting-20261208
       - fix/twelvedata-http-diagnostics-20261208
+      - research/per-asset-net-validation-20261208
 
   workflow_dispatch:
 

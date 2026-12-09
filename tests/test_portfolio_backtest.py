@@ -19,6 +19,7 @@ class TestPortfolioBacktest(unittest.TestCase):
         score=80,
         result_R=1.0,
         exit_price=None,
+        target=None,
     ):
         trade = {
             "asset": asset,
@@ -27,6 +28,11 @@ class TestPortfolioBacktest(unittest.TestCase):
             "exit_time": exit_time,
             "entry": entry,
             "stop": stop,
+            "target": (
+                float(target)
+                if target is not None
+                else float(entry) + 2.0 * (float(entry) - float(stop))
+            ),
             "score": score,
             "result_R": result_R,
         }
@@ -419,6 +425,93 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertEqual(
             {row["source_index"] for row in low_risk["trades"]},
             set(range(7)),
+        )
+
+    def test_net_sizing_reserves_exit_cost_at_known_target_not_future_exit_price(self):
+        execution_costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 100,
+        }
+        target_exit = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, target=110.0,
+            result_R=1.0, exit_price=110.0,
+        )
+        stop_exit = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, target=110.0,
+            result_R=-0.5, exit_price=95.0,
+        )
+
+        target_result = simulate_portfolio(
+            [target_exit], capital_usd=1000.0, execution_costs=execution_costs
+        )
+        stop_result = simulate_portfolio(
+            [stop_exit], capital_usd=1000.0, execution_costs=execution_costs
+        )
+
+        target_row = target_result["trades"][0]
+        stop_row = stop_result["trades"][0]
+        self.assertAlmostEqual(
+            target_row["allocated_risk_usd"], stop_row["allocated_risk_usd"]
+        )
+        self.assertAlmostEqual(
+            target_row["exit_cost_reserve_usd"],
+            stop_row["exit_cost_reserve_usd"],
+        )
+        self.assertAlmostEqual(target_row["exit_cost_reserve_usd"], 1.275)
+        self.assertAlmostEqual(target_row["exit_cost_usd"], 1.275)
+        self.assertAlmostEqual(stop_row["exit_cost_usd"], 1.2375)
+        self.assertLess(
+            stop_row["exit_cost_usd"], stop_row["exit_cost_reserve_usd"]
+        )
+
+    def test_net_scenario_requires_a_known_target_for_exit_cost_reservation(self):
+        trade = self.make_trade(asset="AAPL", exit_price=110.0)
+        trade.pop("target")
+        with self.assertRaisesRegex(ValueError, "NET_SCENARIO_BLOCKED: target"):
+            simulate_portfolio(
+                [trade],
+                capital_usd=1000.0,
+                execution_costs={
+                    "venue": "ETORO_REAL",
+                    "stock_fee_per_side_usd": 1.0,
+                    "crypto_rate_per_side": 0.01,
+                    "spread_bps": 10,
+                },
+            )
+
+    def test_simultaneous_net_exits_preserve_each_trade_exit_cost(self):
+        trades = [
+            self.make_trade(
+                asset="AAPL", result_R=1.0, exit_price=110.0,
+            ),
+            self.make_trade(
+                asset="BTC", result_R=1.0, exit_price=110.0,
+            ),
+        ]
+        result = simulate_portfolio(
+            trades,
+            capital_usd=1000.0,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+
+        rows = {row["asset"]: row for row in result["trades"]}
+        self.assertEqual(set(rows), {"AAPL", "BTC"})
+        self.assertAlmostEqual(rows["AAPL"]["exit_cost_usd"], 1.0)
+        self.assertAlmostEqual(rows["BTC"]["exit_cost_usd"], 0.55)
+        self.assertAlmostEqual(
+            sum(row["exit_cost_usd"] for row in rows.values()),
+            result["summary"]["exit_costs_usd"],
+        )
+        self.assertAlmostEqual(
+            sum(row["total_cost_usd"] for row in rows.values()),
+            result["summary"]["net_costs_total_usd"],
         )
 
     def test_net_scenario_deducts_fixed_stock_commission_once_per_side(self):

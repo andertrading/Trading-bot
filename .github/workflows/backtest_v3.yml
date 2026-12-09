@@ -173,6 +173,7 @@ jobs:
           test -f strategy_research_net_aware_portfolio.csv
           test -f strategy_research_net_sizing_sweep.csv
           test -f strategy_research_core_net_aware_portfolio.csv
+          test -f strategy_research_per_asset_net_portfolio.csv
           test -f strategy_research_mtf_asset_class_net_portfolio.csv
           echo "Investigación walk-forward y escenarios netos generados."
 
@@ -207,6 +208,7 @@ jobs:
               "strategy_research_net_aware_portfolio.csv",
               "strategy_research_net_sizing_sweep.csv",
               "strategy_research_core_net_aware_portfolio.csv",
+              "strategy_research_per_asset_net_portfolio.csv",
               "strategy_research_mtf_asset_class_net_portfolio.csv",
               "strategy_research_synchronized_calendar.csv",
               "strategy_research_core_synchronized_calendar.csv",
@@ -535,6 +537,12 @@ jobs:
               report.append("\n### Universo core: acciones y cripto\n")
               report.append(markdown_table(core_net_research, 80))
 
+          per_asset_net = data.get("strategy_research_per_asset_net_portfolio.csv")
+          if per_asset_net is not None:
+              report.append("\n### Validación neta aislada por activo (cada fila usa $1,000 virtuales independientes)\n")
+              report.append("Cada activo se simula por separado; los resultados no son aditivos. El holdout final permanece bloqueado y las tarifas siguen siendo hipótesis no verificadas.\n")
+              report.append(markdown_table(per_asset_net, 120))
+
           walkforward = data.get("strategy_research_walkforward.csv")
           if walkforward is not None:
               report.append(section("Walk-forward y holdout bloqueado", walkforward, 80))
@@ -631,6 +639,7 @@ jobs:
             strategy_research_net_aware_portfolio.csv
             strategy_research_net_sizing_sweep.csv
             strategy_research_core_net_aware_portfolio.csv
+            strategy_research_per_asset_net_portfolio.csv
             strategy_research_mtf_asset_class_net_portfolio.csv
             strategy_research_synchronized_calendar.csv
             strategy_research_core_synchronized_calendar.csv
