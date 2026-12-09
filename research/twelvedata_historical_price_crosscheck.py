@@ -143,6 +143,13 @@ def audit_asset(asset, td_root, yahoo_root, td_manifest, yahoo_manifest):
     maximum, per_field, common, comparisons = max_ohlc_deviation_pct(td_bars, yahoo_bars)
     if maximum > MAX_OHLC_DEVIATION_PCT:
         raise ValueError(f"{asset}: OHLC deviation {maximum:.8f}% exceeds limit")
+    td_only_sessions = sorted(set(td_bars) - set(yahoo_bars))
+    td_start, td_end = min(td_bars), max(td_bars)
+    yahoo_only_sessions = sorted(
+        day for day in set(yahoo_bars) - set(td_bars)
+        if td_start <= day <= td_end
+    )
+    calendar_alignment_pass = not td_only_sessions and not yahoo_only_sessions
 
     volume_differences = 0
     volume_over_one_pct = 0
@@ -158,8 +165,11 @@ def audit_asset(asset, td_root, yahoo_root, td_manifest, yahoo_manifest):
             volume_over_one_pct += deviation > 1.0
 
     result = {
-        "status": "PASS",
+        "status": "PASS" if calendar_alignment_pass else "FAIL",
         "asset": asset,
+        "calendar_alignment_status": "PASS" if calendar_alignment_pass else "FAIL",
+        "twelvedata_only_sessions": td_only_sessions,
+        "yahoo_only_sessions_within_twelvedata_window": yahoo_only_sessions,
         "twelvedata_rows": len(td_bars),
         "yahoo_rows": len(yahoo_bars),
         "common_sessions": len(common),
@@ -227,6 +237,11 @@ def main():
         report["assets"][asset] = audit_asset(
             asset, args.twelvedata_root, args.yahoo_root, td_manifest, yahoo_manifest
         )
+    report["status"] = (
+        "PASS"
+        if all(item.get("status") == "PASS" for item in report["assets"].values())
+        else "PARTIAL_FAIL"
+    )
     report["source_manifest_sha256"] = {
         "twelvedata": sha256(td_manifest_path),
         "yahoo": sha256(yahoo_manifest_path),
@@ -235,6 +250,10 @@ def main():
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({
         "status": report["status"],
+        "failing_assets": [
+            asset for asset, item in report["assets"].items()
+            if item.get("status") != "PASS"
+        ],
         "verification_status": report["verification_status"],
         "assets": len(report["assets"]),
         "max_ohlc_deviation_pct": max(
