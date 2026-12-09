@@ -695,5 +695,46 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertAlmostEqual(result["summary"]["ending_equity_usd"], 404.0)
 
 
+    def test_future_exit_price_never_changes_entry_allocation(self):
+        execution_costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 0,
+        }
+        # The very narrow stop makes cash, not the risk cap, constrain size.
+        # Both outcomes are internally consistent with their own result_R.
+        down = self.make_trade(
+            asset="BTC", entry=100.0, stop=99.99,
+            result_R=-1000.0, exit_price=90.0,
+        )
+        up = self.make_trade(
+            asset="BTC", entry=100.0, stop=99.99,
+            result_R=90000.0, exit_price=1000.0,
+        )
+        down_result = simulate_portfolio(
+            [down], capital_usd=1000.0, execution_costs=execution_costs,
+        )
+        up_result = simulate_portfolio(
+            [up], capital_usd=1000.0, execution_costs=execution_costs,
+        )
+
+        down_row = down_result["trades"][0]
+        up_row = up_result["trades"][0]
+        self.assertAlmostEqual(
+            down_row["allocation_factor"], up_row["allocation_factor"], places=10,
+        )
+        self.assertAlmostEqual(
+            down_row["quantity"], up_row["quantity"], places=10,
+        )
+        self.assertAlmostEqual(
+            down_row["entry_cost_usd"], up_row["entry_cost_usd"], places=10,
+        )
+        # The actual exit charge is still calculated from the realized exit.
+        self.assertNotAlmostEqual(
+            down_row["exit_cost_usd"], up_row["exit_cost_usd"], places=6,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
