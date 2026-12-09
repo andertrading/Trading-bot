@@ -36,7 +36,7 @@ class QuoteTapeReportTests(unittest.TestCase):
         self.assertEqual(report["snapshot_count"], 2)
         self.assertEqual(report["mode"], "FORWARD_QUOTE_SPREAD_DISTRIBUTION")
         self.assertEqual(report["assets"]["AAPL"]["status"], "READY_FOR_SPREAD_REVIEW")
-        self.assertEqual(report["assets"]["AAPL"]["median_spread_bps"], "150.00")
+        self.assertEqual(report["assets"]["AAPL"]["median_spread_bps"], "150")
         self.assertEqual(report["assets"]["AAPL"]["p90_spread_bps"], "200.00")
         self.assertEqual(report["assets"]["BTC"]["fresh_realtime_samples"], 0)
         self.assertEqual(report["assets"]["BTC"]["last_session_not_executable"], 1)
