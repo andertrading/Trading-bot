@@ -2244,9 +2244,13 @@ def _trusted_primary_ohlc_columns(primary_row):
 
 
 def _patch_incoherent_daily_ohlc_from_alternate(
-    dataframe, alternate_dataframe, asset, alternate_ticker
+    dataframe,
+    alternate_dataframe,
+    asset,
+    alternate_ticker,
+    source_description="same-date, same-ISIN USD SIX listing",
 ):
-    """Repair only invalid LSE fields using the same-date, same-ISIN USD SIX bar.
+    """Repair only invalid primary fields using a corroborated same-date quote.
 
     LSE and SIX have different trading sessions, so their daily Open/High/Low
     values are not expected to match. We corroborate with the trusted Close
@@ -2424,8 +2428,8 @@ def _patch_incoherent_daily_ohlc_from_alternate(
 
     metadata = {
         "price_source_detail": (
-            "Yahoo LSE primary; only invalid OHLC fields patched from the "
-            "same-date, same-ISIN USD SIX listing; trusted LSE fields retained; "
+            "Yahoo primary; only invalid OHLC fields patched from the "
+            f"{source_description}; trusted primary fields retained; "
             "Close anchor preferred with Open fallback"
         ),
         "ohlc_repair_count": len(invalid_index),
@@ -2455,6 +2459,68 @@ def _patch_incoherent_daily_ohlc_from_alternate(
         maximum_anchor_deviation,
     )
     return patched, metadata
+
+def _yahoo_chart_daily_history(timestamps, quote, timezone_name):
+    """Build a daily OHLC frame from Yahoo's same-ticker chart quote payload.
+
+    Yahoo chart timestamps represent exchange-local sessions. Normalize their
+    local calendar date to UTC midnight, matching the daily history snapshot
+    convention. This is a same-provider fallback, not independent evidence;
+    the repair routine still requires a trusted primary-price anchor.
+    """
+    if (
+        not isinstance(timestamps, (list, tuple))
+        or not timestamps
+        or not isinstance(quote, dict)
+        or not isinstance(timezone_name, str)
+        or not timezone_name.strip()
+    ):
+        return None
+
+    try:
+        index = pd.DatetimeIndex(
+            pd.to_datetime(
+                timestamps,
+                unit="s",
+                utc=True,
+                errors="coerce",
+            )
+        )
+        if index.isna().any():
+            return None
+
+        index = (
+            index.tz_convert(timezone_name)
+            .tz_localize(None)
+            .normalize()
+            .tz_localize("UTC")
+        )
+        if index.has_duplicates:
+            return None
+
+        values = {}
+        for column, key in (
+            ("Open", "open"),
+            ("High", "high"),
+            ("Low", "low"),
+            ("Close", "close"),
+        ):
+            series = quote.get(key)
+            if not isinstance(series, list) or len(series) != len(index):
+                return None
+            values[column] = series
+
+        volume = quote.get("volume")
+        if isinstance(volume, list) and len(volume) == len(index):
+            values["Volume"] = volume
+        else:
+            values["Volume"] = np.zeros(len(index), dtype=float)
+
+        return pd.DataFrame(values, index=index)[COLUMNS]
+    except Exception:
+        logger.exception("No se pudo construir el histórico diario del chart Yahoo")
+        return None
+
 
 def _download_yahoo_daily_history(ticker, start, end):
     """Download split-adjusted daily OHLC without yfinance's repair heuristics."""
@@ -2710,23 +2776,49 @@ def _download_yahoo(asset, config, interval):
             if df is None:
                 return None
             if _invalid_ohlc_mask(df).any():
-                alternate = _download_yahoo_alternate_daily(
-                    asset,
-                    start,
-                    now,
-                    configured_currency,
+                # yfinance and the chart endpoint can differ in how they
+                # expose an occasional malformed daily quote. Try the
+                # already-fetched same-ticker chart payload first; this keeps
+                # the venue and session identical and does not synthesize bars.
+                chart_dataframe = _yahoo_chart_daily_history(
+                    timestamps,
+                    quote,
+                    meta.get("exchangeTimezoneName"),
                 )
-                if alternate is None:
-                    return None
-                alternate_dataframe, alternate_ticker = alternate
-                df, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
-                    df,
-                    alternate_dataframe,
-                    asset,
-                    alternate_ticker,
-                )
-                if df is None:
-                    return None
+                if chart_dataframe is not None:
+                    repaired, chart_metadata = (
+                        _patch_incoherent_daily_ohlc_from_alternate(
+                            df,
+                            chart_dataframe,
+                            asset,
+                            ticker,
+                            source_description="same-ticker Yahoo chart endpoint",
+                        )
+                    )
+                    if repaired is not None:
+                        df = repaired
+                        repair_metadata = chart_metadata
+
+                # If the same-listing chart quote cannot safely repair every
+                # bad field, retain the existing same-ISIN SIX fallback.
+                if repair_metadata is None:
+                    alternate = _download_yahoo_alternate_daily(
+                        asset,
+                        start,
+                        now,
+                        configured_currency,
+                    )
+                    if alternate is None:
+                        return None
+                    alternate_dataframe, alternate_ticker = alternate
+                    df, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
+                        df,
+                        alternate_dataframe,
+                        asset,
+                        alternate_ticker,
+                    )
+                    if df is None:
+                        return None
             else:
                 _, repair_metadata = _patch_incoherent_daily_ohlc_from_alternate(
                     df, None, asset, None
