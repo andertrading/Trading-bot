@@ -3726,7 +3726,7 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
             "same-listing Twelve Data",
             result.attrs["price_source_detail"],
         )
-        download_twelvedata.assert_called_once_with("CSPX", config, "1d")
+        download_twelvedata.assert_called_once_with("CSPX", config, "1d", repair_only=True)
         download_alternate.assert_called_once()
 
 class TestYahooExtendedRepairScope(unittest.TestCase):
@@ -3787,4 +3787,43 @@ class TestCryptoDailyResearchSourceOverride(unittest.TestCase):
         self.assertEqual(
             result.attrs["price_adjustment_policy"],
             "raw_unadjusted_crypto_spot",
+        )
+
+
+
+class TestTwelveDataSparseRepairQuotes(unittest.TestCase):
+    def test_sparse_valid_quotes_are_accepted_without_full_history_or_continuity(self):
+        index = pd.to_datetime([
+            "2026-01-05T00:00:00Z",
+            "2026-01-07T00:00:00Z",
+            "2026-01-08T00:00:00Z",
+        ])
+        frame = make_ohlcv(index)
+        frame.loc[index[1], "Low"] = 103.0  # Invalid quote is excluded, not repaired.
+        result = engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(list(result.index), [index[0], index[2]])
+        self.assertFalse(engine._invalid_ohlc_mask(result).any())
+
+    def test_sparse_repair_quotes_reject_conflicting_duplicate_dates(self):
+        index = pd.to_datetime([
+            "2026-01-05T00:00:00Z",
+            "2026-01-05T12:00:00Z",
+        ])
+        frame = make_ohlcv(index)
+        frame.iloc[1, frame.columns.get_loc("Close")] = 110.0
+
+        result = engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
+
+        self.assertIsNone(result)
+
+    def test_sparse_repair_quotes_reject_when_no_valid_bar_exists(self):
+        index = pd.date_range("2026-01-05", periods=2, freq="D", tz="UTC")
+        frame = make_ohlcv(index)
+        frame["High"] = 98.0
+
+        self.assertIsNone(
+            engine._normalise_twelvedata_repair_quotes(frame, "CSPX")
         )
