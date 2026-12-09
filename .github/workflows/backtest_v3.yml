@@ -24,7 +24,7 @@ jobs:
       BACKTEST_DATA_MODE: download
       BACKTEST_SNAPSHOT_DIR: historicos_backtest_v3
       BACKTEST_DAILY_YAHOO_FALLBACK: "true"
-      BACKTEST_CRYPTO_YAHOO_FALLBACK: "true"
+      BACKTEST_CRYPTO_YAHOO_ASSETS: "ETH"
       BACKTEST_EXTENDED_DAILY_HISTORY: "true"
       # Historical research only: use the maximum supported 10-year daily window.
       BACKTEST_DAILY_LOOKBACK_DAYS: "3650"
