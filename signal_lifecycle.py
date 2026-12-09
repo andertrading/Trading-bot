@@ -413,6 +413,11 @@ def advance_signal(
             price_data_is_new = not reference_timestamps or (
                 incoming_timestamp > max(reference_timestamps)
             )
+        # Monitoring may finish while a provider is delayed. Process a late
+        # response only when its candle belongs to the monitoring window; a
+        # post-expiry candle must never manufacture a stop/target outcome.
+        if incoming_timestamp > monitoring_expires:
+            price_data_is_new = False
         if price_data_is_new and (
             latest_price is not None
             or latest_high is not None
