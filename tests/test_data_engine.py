@@ -3651,6 +3651,84 @@ class TestYahooAlternateDailyOhlcRepair(unittest.TestCase):
         self.assertEqual(download_history.call_count, 1)
         download_alternate.assert_not_called()
 
+    @patch.dict(os.environ, {
+        "BACKTEST_EXTENDED_DAILY_HISTORY": "true",
+        "BACKTEST_DAILY_LOOKBACK_DAYS": "1825",
+    })
+    @patch.object(engine, "_has_daily_gaps", return_value=False)
+    @patch.object(engine, "_remove_incomplete_candle", side_effect=lambda frame, interval, asset: frame)
+    @patch.object(engine, "_download_twelvedata")
+    @patch.object(engine, "_download_yahoo_alternate_daily", return_value=None)
+    @patch.object(engine, "_download_yahoo_daily_history")
+    @patch.object(engine.requests, "get")
+    @patch.object(engine, "datetime", FrozenDateTime)
+    def test_extended_yahoo_uses_verified_twelvedata_listing_as_last_repair_source(
+        self,
+        request_get,
+        download_history,
+        download_alternate,
+        download_twelvedata,
+        remove_incomplete,
+        has_gaps,
+    ):
+        primary = make_ohlcv(self.index)
+        primary.loc[self.bad_date, "Low"] = 101.5
+        twelve_data = make_ohlcv(self.index)
+        download_history.return_value = primary
+        download_twelvedata.return_value = twelve_data
+
+        timestamps = [int(value.timestamp()) for value in self.index]
+        lows = [99.0] * len(timestamps)
+        lows[self.index.get_loc(self.bad_date)] = 101.5
+        payload = {
+            "chart": {
+                "error": None,
+                "result": [{
+                    "meta": {
+                        "currency": "USD",
+                        "fullExchangeName": "London Stock Exchange",
+                        "exchangeTimezoneName": "Europe/London",
+                    },
+                    "timestamp": timestamps,
+                    "indicators": {
+                        "quote": [{
+                            "open": [100.0] * len(timestamps),
+                            "high": [102.0] * len(timestamps),
+                            "low": lows,
+                            "close": [101.0] * len(timestamps),
+                            "volume": [1000] * len(timestamps),
+                        }],
+                    },
+                }],
+            },
+        }
+        response = type("Response", (), {
+            "status_code": 200,
+            "raise_for_status": lambda self: None,
+            "json": lambda self: payload,
+        })()
+        request_get.return_value = response
+
+        config = {
+            "yahoo": "CSPX.L",
+            "currency": "USD",
+            "type": "ETF",
+            "twelvedata_exchange": "London Stock Exchange",
+            "twelvedata_mic_code": "XLON",
+        }
+        result = engine._download_yahoo("CSPX", config, "1d")
+
+        self.assertIsNotNone(result)
+        self.assertFalse(engine._invalid_ohlc_mask(result).any())
+        self.assertEqual(result.loc[self.bad_date, "Low"], 99.0)
+        self.assertEqual(result.attrs["ohlc_repair_source_ticker"], "Twelve Data:CSPX")
+        self.assertIn(
+            "same-listing Twelve Data",
+            result.attrs["price_source_detail"],
+        )
+        download_twelvedata.assert_called_once_with("CSPX", config, "1d")
+        download_alternate.assert_called_once()
+
 class TestYahooExtendedRepairScope(unittest.TestCase):
     @patch.dict(os.environ, {"BACKTEST_EXTENDED_DAILY_HISTORY": "true"})
     def test_same_isin_six_repair_is_limited_to_london_etfs(self):
