@@ -448,6 +448,51 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertTrue(summary["costs_included"])
         self.assertFalse(summary["net_performance_validated"])
 
+    def test_optional_net_stop_risk_reserves_fees_inside_the_trade_budget(self):
+        trade = self.make_trade(
+            asset="AAPL", entry=100.0, stop=90.0, result_R=-1.1,
+            exit_price=89.0,
+        )
+        result = simulate_portfolio(
+            [trade], capital_usd=1000.0, reserve_net_stop_risk=True,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        row = result["trades"][0]
+        self.assertAlmostEqual(row["quantity"], 0.3)
+        self.assertAlmostEqual(row["gross_stop_risk_usd"], 3.0)
+        self.assertAlmostEqual(row["allocated_risk_usd"], 5.0)
+        self.assertAlmostEqual(row["loss_beyond_planned_gross_stop_risk_usd"], 0.3)
+        self.assertEqual(result["summary"]["allocation_stop_risk_basis"],
+                         "NET_INCLUDING_MODELED_COSTS")
+        self.assertFalse(result["summary"]["net_performance_validated"])
+
+    def test_optional_net_stop_risk_caps_overlapping_admissions(self):
+        trades = [
+            self.make_trade(asset=asset, entry=100.0, stop=90.0,
+                            result_R=1.0, exit_price=110.0)
+            for asset in ("AAPL", "NVDA")
+        ]
+        result = simulate_portfolio(
+            trades, capital_usd=1000.0, max_portfolio_risk_pct=0.008,
+            reserve_net_stop_risk=True,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 1.0,
+                "crypto_rate_per_side": 0.01,
+                "spread_bps": 0,
+            },
+        )
+        self.assertEqual(len(result["trades"]), 2)
+        self.assertAlmostEqual(result["summary"]["peak_open_risk_usd"], 998.0 * 0.008)
+        self.assertAlmostEqual(
+            sum(row["allocated_risk_usd"] for row in result["trades"]), 998.0 * 0.008
+        )
+
     def test_net_scenario_reports_gross_stop_gap_overruns(self):
         # Stop-gap excess is measured on gross execution loss, before fees.
         trade = self.make_trade(

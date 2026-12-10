@@ -61,20 +61,20 @@ def audit(backtest_zip):
     for scenario in ETORO_SCENARIOS:
         for spread in SPREADS:
             model = {**scenarios[scenario], "spread_bps": spread}
-            portfolio = simulate_portfolio(
-                trade_records, capital_usd=CAPITAL_USD,
-                max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03,
-                execution_costs=model,
-            )
-            rows.append({
-                "strategy": STRATEGY,
-                "evaluation_period": "DEVELOPMENT_ONLY",
-                "allocation_stop_risk_basis": "GROSS_BEFORE_COSTS",
-                "costs_verified": False,
-                "broker_scenario": scenario,
-                **portfolio["summary"],
-                **net_stop_exposure(portfolio["trades"], model),
-            })
+            for reserve_net_stop_risk in (False, True):
+                portfolio = simulate_portfolio(
+                    trade_records, capital_usd=CAPITAL_USD,
+                    max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03,
+                    execution_costs=model, reserve_net_stop_risk=reserve_net_stop_risk,
+                )
+                rows.append({
+                    "strategy": STRATEGY,
+                    "evaluation_period": "DEVELOPMENT_ONLY",
+                    "costs_verified": False,
+                    "broker_scenario": scenario,
+                    **portfolio["summary"],
+                    **net_stop_exposure(portfolio["trades"], model),
+                })
     return pd.DataFrame(rows)
 
 
