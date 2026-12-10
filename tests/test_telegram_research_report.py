@@ -76,6 +76,36 @@ class TestTelegramResearchReport(unittest.TestCase):
         self.assertIn("informe completo se ha enviado", caption)
         self.assertNotEqual(caption, full_report)
 
+    def test_approved_report_uses_sized_net_payoff_only_with_complete_costs(self):
+        self.candidate.update({
+            "timeframe": "1d",
+            "validation_status": "APPROVED",
+            "tradable": True,
+            "validated": True,
+            "economic_eligibility": {"status": "ELIGIBLE", "blockers": []},
+            "sizing_result": {
+                "position_size": 2.0, "total_reserved_risk_usd": 4.0, "quote_to_usd": 1.0,
+            },
+        })
+        costs = {
+            "valid": True, "complete": True, "currency": "USD",
+            "registry_status": "ELIGIBLE", "known_costs_total": 1.2,
+        }
+        with patch.object(Bot, "estimate_verified_registry_trade_costs", return_value=costs) as estimate:
+            report = Bot.build_telegram_messages(self.scan)[1]
+
+        estimate.assert_called_once_with("NVDA", 180.0, 183.6, 2.0)
+        self.assertIn("Riesgo neto estimado al stop: 4.00 USD", report)
+        self.assertIn("Resultado neto estimado al objetivo: 6.00 USD", report)
+        self.assertIn("Ratio beneficio/riesgo neto estimado: 1.50", report)
+
+        with patch.object(Bot, "estimate_verified_registry_trade_costs", return_value={
+            **costs, "complete": False,
+        }):
+            report = Bot.build_telegram_messages(self.scan)[1]
+        self.assertNotIn("Resultado neto estimado al objetivo", report)
+        self.assertIn("rentabilidad neta no calculable", report)
+
     def test_report_contains_gross_reward_risk_and_reference_capital(self):
         messages = Bot.build_telegram_messages(self.scan)
         self.assertEqual(len(messages), 2)

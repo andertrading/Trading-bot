@@ -43,6 +43,8 @@ Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos
 
 ## Evidencia operativa
 
+- El informe de Telegram para una oportunidad aprobada muestra el tamaño simulado, el riesgo neto reservado al stop, el resultado estimado al objetivo tras costes y su cociente. Se usan el tamaño aprobado y los costes verificados del registro. Si falta evidencia, el informe indica que la rentabilidad neta no se puede calcular. La prueba cubre ambos casos con valores simulados. Las cifras dependen de alcanzar los precios de referencia.
+
 - Se alineó la estimación de costes para el cálculo de tamaño con el libro PAPER verificado. La reserva de riesgo usa los costes de entrada y salida al precio de stop. Antes, el escáner valoraba la salida al objetivo mientras el libro la valoraba al stop. Una regresión comprueba que una entrada de USD 100, stop en USD 95 y objetivo en USD 110 solicita el coste para la salida a USD 95. Los saltos de precio se contabilizan aparte al simular el cierre.
 
 - Una prueba de integración ejecutó el escáner con una oportunidad diaria ficticia, un almacén en memoria y la API de Telegram simulada. Comprobó que el informe y el aviso de caducidad usan el mismo identificador, que el gráfico se renderiza como PNG y que repetir ambos escaneos no envía duplicados. Esta prueba complementa la recepción real del texto de diagnóstico. El envío automático de una oportunidad de mercado sigue pendiente de validación.
