@@ -36,7 +36,9 @@ def _positive_decimal(value: object, field: str) -> Decimal:
     return number
 
 
-def _fresh_quotes_by_asset(snapshots: list[dict]) -> dict[str, list[dict]]:
+def _fresh_quotes_by_asset(
+    snapshots: list[dict],
+) -> tuple[dict[str, list[dict]], dict[str, int]]:
     quotes: dict[str, list[dict]] = {}
     seen = set()
     for snapshot in snapshots:
@@ -92,11 +94,25 @@ def _fresh_quotes_by_asset(snapshots: list[dict]) -> dict[str, list[dict]]:
                 "quote_age_seconds": age,
                 "snapshot_id": snapshot_id,
             })
-    for asset_quotes in quotes.values():
+    conflict_counts = {}
+    for symbol, asset_quotes in quotes.items():
         asset_quotes.sort(key=lambda item: (
-            item["available_at"], item["quote_timestamp"], item["snapshot_id"]
+            item["available_at"], item["quote_timestamp"], item["captured_at"], item["snapshot_id"]
         ))
-    return quotes
+        first_by_timestamp = {}
+        conflicts = set()
+        for quote in asset_quotes:
+            timestamp = quote["quote_timestamp"]
+            first = first_by_timestamp.setdefault(timestamp, quote)
+            if (quote["bid"], quote["ask"]) != (first["bid"], first["ask"]):
+                conflicts.add(timestamp)
+        quotes[symbol] = [
+            quote for timestamp, quote in first_by_timestamp.items()
+            if timestamp not in conflicts
+        ]
+        if conflicts:
+            conflict_counts[symbol] = len(conflicts)
+    return quotes, dict(sorted(conflict_counts.items()))
 
 
 def align_signal_quote_evidence(
@@ -106,7 +122,7 @@ def align_signal_quote_evidence(
     """Find sampled ASK entry and BID stop/target observations without look-ahead."""
     if not isinstance(signals, list):
         raise ValueError("signals must be a list")
-    quotes_by_asset = _fresh_quotes_by_asset(snapshots)
+    quotes_by_asset, conflict_counts = _fresh_quotes_by_asset(snapshots)
     results = []
     counts = {
         "signals_considered": 0,
@@ -324,6 +340,7 @@ def align_signal_quote_evidence(
         "orders_submitted": False,
         "historical_replay": False,
         "counts": counts,
+        "conflicting_quote_timestamps_by_asset": conflict_counts,
         "results": results,
     }
 

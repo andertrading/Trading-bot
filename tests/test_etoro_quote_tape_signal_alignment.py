@@ -142,6 +142,32 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["status"], "NO_FRESH_QUOTE_COVERAGE")
         self.assertEqual(report["counts"]["entry_touch_observed"], 0)
 
+    def test_conflicting_entry_quotes_are_excluded(self):
+        observations = [
+            quote_snapshot("2026-12-09T10:15:00Z", "99.4", "99.5"),
+            quote_snapshot("2026-12-09T10:15:05Z", "100.4", "100.5",
+                           quote_timestamp="2026-12-09T10:15:00Z"),
+        ]
+        report = align_signal_quote_evidence([make_signal()], observations)
+        self.assertEqual(report["conflicting_quote_timestamps_by_asset"], {"AAPL": 1})
+        self.assertEqual(report["results"][0]["status"], "NO_FRESH_QUOTE_COVERAGE")
+
+    def test_identical_repeated_entry_keeps_earliest_receipt_and_conflicting_exit_is_excluded(self):
+        observations = [
+            quote_snapshot("2026-12-09T10:15:05Z", "99.40", "99.50",
+                           quote_timestamp="2026-12-09T10:15:00Z"),
+            quote_snapshot("2026-12-09T10:15:00Z", "99.4", "99.5"),
+            quote_snapshot("2026-12-09T10:20:00Z", "94", "94.1"),
+            quote_snapshot("2026-12-09T10:20:02Z", "101", "101.1",
+                           quote_timestamp="2026-12-09T10:20:00Z"),
+            quote_snapshot("2026-12-09T10:30:00Z", "110.5", "110.6"),
+        ]
+        report = align_signal_quote_evidence([make_signal()], observations)
+        self.assertEqual(report["conflicting_quote_timestamps_by_asset"], {"AAPL": 1})
+        result = report["results"][0]
+        self.assertEqual(result["entry_observation"]["captured_at"], "2026-12-09T10:15:00+00:00")
+        self.assertEqual(result["status"], "TARGET_LEVEL_OBSERVED")
+
     def test_exact_expiry_capture_is_outside_entry_window(self):
         quote = quote_snapshot(
             "2026-12-09T11:00:00Z", "99.4", "99.5",
