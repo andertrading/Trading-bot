@@ -21,6 +21,7 @@ from config import ASSETS
 from etoro_read_only import (
     EtoroAPIError,
     EtoroQuote,
+    EtoroQuoteError,
     EtoroReadOnlyClient,
     EtoroResponse,
     normalize_realtime_quotes,
@@ -31,6 +32,10 @@ DEFAULT_REGISTRY_PATH = Path(__file__).with_name("asset_economic_registry.json")
 DEFAULT_TAPE_KEY = "tradingbot:etoro-quote-tape:v1"
 DEFAULT_MAX_RECORDS = 10000
 MAX_REQUEST_BYTES = 1_000_000
+_QUOTE_REJECTION_REASONS = frozenset({
+    "DELAYED", "INVALID_BID_ASK", "INVALID_TIMESTAMP", "FUTURE_TIMESTAMP",
+    "STALE", "STALE_OPEN_SESSION", "OUTSIDE_LAST_SESSION",
+})
 
 _APPEND_SCRIPT = (
     "local added = redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2]); "
@@ -236,7 +241,9 @@ def collect_forward_quote_snapshot(
             )[instrument_id]
         except (EtoroAPIError, ValueError, TypeError) as exc:
             asset_record["status"] = "QUOTE_REJECTED"
-            asset_record["error"] = str(exc)[:240]
+            asset_record["rejection_reason"] = (
+                exc.reason if isinstance(exc, EtoroQuoteError) else "UNCLASSIFIED"
+            )
             missing_count += 1
             snapshot["assets"][symbol] = asset_record
             continue
@@ -255,7 +262,7 @@ def collect_forward_quote_snapshot(
         midpoint = (bid + ask) / Decimal("2")
         if midpoint <= 0:
             asset_record["status"] = "QUOTE_REJECTED"
-            asset_record["error"] = "invalid bid/ask midpoint"
+            asset_record["rejection_reason"] = "INVALID_BID_ASK"
             missing_count += 1
             snapshot["assets"][symbol] = asset_record
             continue
@@ -423,7 +430,7 @@ class UpstashEtoroQuoteTapeStore:
 
 
 def summarize_quote_capture_assets(snapshot: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """Return safe per-asset capture diagnostics without publishing bid/ask or errors."""
+    """Return per-asset status and allowlisted diagnostics without raw provider errors."""
     assets = snapshot.get("assets") if isinstance(snapshot, Mapping) else None
     if not isinstance(assets, Mapping):
         raise ValueError("quote snapshot assets field is invalid")
@@ -449,6 +456,12 @@ def summarize_quote_capture_assets(snapshot: Mapping[str, Any]) -> dict[str, dic
             "quote_age_seconds": record.get("quote_age_seconds"),
             "spread_bps": record.get("spread_bps") if status == "FRESH_REALTIME" else None,
         }
+        if status == "QUOTE_REJECTED":
+            reason = record.get("rejection_reason")
+            diagnostics[symbol]["rejection_reason"] = (
+                reason if isinstance(reason, str) and reason in _QUOTE_REJECTION_REASONS
+                else "UNCLASSIFIED"
+            )
     return diagnostics
 
 

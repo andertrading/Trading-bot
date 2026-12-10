@@ -24,6 +24,7 @@ class QuoteCaptureDiagnosticsTests(unittest.TestCase):
                     "bid": None,
                     "ask": None,
                     "error": "provider detail must not be logged",
+                    "rejection_reason": "untrusted diagnostic text",
                 },
             }
         }
@@ -44,6 +45,7 @@ class QuoteCaptureDiagnosticsTests(unittest.TestCase):
                     "actionable_quote": False,
                     "quote_age_seconds": None,
                     "spread_bps": None,
+                    "rejection_reason": "UNCLASSIFIED",
                 },
             },
         )
