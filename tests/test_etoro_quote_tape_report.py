@@ -51,6 +51,38 @@ class QuoteTapeReportTests(unittest.TestCase):
         self.assertEqual(report["snapshot_count"], 1)
         self.assertEqual(report["assets"]["BTC"]["fresh_realtime_samples"], 1)
 
+    def test_distinct_snapshots_do_not_duplicate_or_resolve_conflicting_quotes(self):
+        quote = {
+            "status": "FRESH_REALTIME", "actionable_quote": True,
+            "quote_timestamp": "2026-12-09T09:59:59Z", "quote_age_seconds": 1,
+            "bid": "99.95", "ask": "100.05", "spread_bps": "10",
+        }
+        first = make_snapshot("2026-12-09T10:00:00+00:00", {"AAPL": quote})
+        repeated = make_snapshot("2026-12-09T10:00:10+00:00", {
+            "AAPL": {**quote, "quote_timestamp": "2026-12-09T10:59:59+01:00",
+                     "quote_age_seconds": 11},
+        })
+        other_day = make_snapshot("2026-12-10T10:00:00+00:00", {
+            "AAPL": {**quote, "quote_timestamp": "2026-12-10T09:59:59Z"},
+        })
+        report = summarize_quote_snapshots([first, repeated, other_day], min_samples=3)
+        asset = report["assets"]["AAPL"]
+        self.assertEqual(asset["fresh_realtime_captures"], 3)
+        self.assertEqual(asset["fresh_realtime_samples"], 2)
+        self.assertEqual(asset["fresh_quote_days_utc"], 2)
+        self.assertEqual(asset["status"], "INSUFFICIENT_SAMPLE")
+
+        conflict = make_snapshot("2026-12-09T10:00:20+00:00", {
+            "AAPL": {**quote, "quote_age_seconds": 21,
+                     "bid": "199.90", "ask": "200.10"},
+        })
+        report = summarize_quote_snapshots([first, repeated, other_day, conflict])
+        asset = report["assets"]["AAPL"]
+        self.assertEqual(asset["conflicting_quote_timestamps"], 1)
+        self.assertEqual(asset["fresh_realtime_samples"], 1)
+        self.assertEqual(asset["fresh_quote_days_utc"], 1)
+        self.assertEqual(asset["median_spread_bps"], "10")
+
     def test_snapshot_payload_tampering_is_rejected(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
             "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "5"},
