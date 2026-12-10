@@ -69,6 +69,8 @@ Al medir el beneficio neto al objetivo con las cantidades asignadas, en el escen
 
 ## Evidencia operativa
 
+- El [contraste de costes de eToro](../PRICE_ADJUSTMENTS_AND_ETORO_COSTS.md#archived-etoro-opening-cost-evidence) amplió la evidencia a 48 estimaciones de apertura de cuatro fechas, con integridad del artefacto verificada. El componente de comisión reportado se repitió para el mismo nominal de USD 100. Ningún registro confirma el coste de ida y vuelta. Se reutilizaron informes existentes y no se cambió la elegibilidad económica.
+
 - El informe de alineación excluye marcas de tiempo con bid/ask contradictorio para el mismo activo y publica su recuento. Si el mismo bid/ask se captura varias veces, conserva la primera recepción. Las pruebas verifican que un conflicto no puede crear una entrada ni simular un stop y que una cotización posterior inequívoca sigue disponible para evaluar la salida.
 
 - El informe de alineación ordena las cotizaciones por el instante en que estaban disponibles, usando la mayor de la hora de captura y la hora de origen. Una entrada debe estar disponible antes del cierre de su ventana. Para observar stop u objetivo, tanto la emisión como la recepción de la siguiente cotización deben ser posteriores a la disponibilidad de la entrada. Se probó que una recepción en el instante exacto de caducidad no abre una entrada y que un BID anterior a la recepción de la entrada no la cierra.

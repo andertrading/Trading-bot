@@ -17,15 +17,22 @@ The adjustment metadata is attached to live DataFrames and saved in backtest sna
 
 ## Archived eToro opening-cost evidence
 
-The [December 9 market-evidence run](https://github.com/andertrading/Trading-bot/actions/runs/48333762028) resolved 12 instruments and retrieved hypothetical USD 100 opening-cost estimates for all 12. Artifact `16300298080` was verified against its published SHA-256 `3fe15b435709e38c04ee79727ea6513f1528af52b38de58bcb1fefa3fa6ede11`. The report records market-only access.
+Four market-evidence runs on December 4, 7, 8 and 9 resolved 12 instruments and retrieved 48 hypothetical opening-cost estimates at a nominal USD 100. The report records market-only access. Each archived ZIP matched the SHA-256 published by GitHub Actions.
 
-| Assets | Reported transaction fee component | Reported total hypothetical opening cost |
+| Run | Artifact ID | SHA-256 |
+| --- | ---: | --- |
+| [Dec 4](https://github.com/andertrading/Trading-bot/actions/runs/47356832142) | 15851872998 | `5bd1c1fa3dc5aecb7f9ab7401af98824bbdd36822bd3cfbe3026061ed69ca28f` |
+| [Dec 7](https://github.com/andertrading/Trading-bot/actions/runs/47844807825) | 16070837799 | `ec4809b3008617f5c7623d035891181deaaecd7842ebd20d851d68338c2fa28c` |
+| [Dec 8](https://github.com/andertrading/Trading-bot/actions/runs/48083818251) | 16177517694 | `6481be76e79b4d59c5a3c9597dfabb903f43a9142e2fde3d74f1550e5e264355` |
+| [Dec 9](https://github.com/andertrading/Trading-bot/actions/runs/48333762028) | 16300298080 | `3fe15b435709e38c04ee79727ea6513f1528af52b38de58bcb1fefa3fa6ede11` |
+
+| Assets | Reported transaction fee component in all four captures | Range of reported hypothetical opening cost |
 | --- | ---: | ---: |
-| AAPL, MSFT, NVDA, TSLA, TTWO | USD 1.00 each | USD 1.01–1.21 |
-| BTC, ETH, SOL, XLM, XRP | USD 0.99 each | USD 0.99–1.03 |
-| CNDX, CSPX | Omitted | USD 0.01 each |
+| AAPL, MSFT, NVDA, TSLA, TTWO | USD 1.00 each | USD 1.01–1.25 |
+| BTC, ETH, SOL, XLM, XRP | USD 0.99 each | USD 0.99–1.05 |
+| CNDX, CSPX | Omitted | USD 0.01–0.04 |
 
-AAPL and NVDA returned total estimates of USD 1.04 and USD 1.02, respectively. All entries described hypothetical openings and left round-trip cost unconfirmed. Eleven returned a market-spread cost component with unconfirmed execution semantics. BTC omitted this component. The artifact supplies a point-in-time check on opening assumptions. Applicable account fees, closing commission and historical execution-price basis still require separate evidence.
+The total reported cost ranged from USD 1.02–1.04 for AAPL, USD 1.01–1.02 for NVDA and USD 1.11–1.25 for TTWO. All 48 results left round-trip cost unconfirmed. In 44 responses the API included a market-spread cost component with unconfirmed execution semantics. BTC omitted this component in all four captures. The stable transaction-fee component corroborates the opening estimates at this nominal size. Applicable account fees, closing commission and historical execution-price basis still require separate evidence.
 
 TTWO showed a 20.93 bp quoted spread in the market-evidence artifact and 65.48 bp in a later [forward capture](https://github.com/andertrading/Trading-bot/actions/runs/48434119604). These point observations support stress testing beyond 20 bp. They are insufficient to estimate a stable historical spread distribution.
 
