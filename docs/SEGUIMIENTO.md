@@ -53,6 +53,16 @@ Ninguna de las siete estrategias con operaciones cerradas pasó. Seis tuvieron m
 
 El [protocolo prospectivo](VALIDACION_PROSPECTIVA.md) congela las reglas de la ruptura por volumen, fija un corte por recuento y documenta el solapamiento y la incertidumbre observados. La captura específica de la hipótesis queda pendiente.
 
+## Cartera hipotética para la ruptura diaria por volumen
+
+```sh
+python -m research.development_volume_portfolio resultados-backtest-v3.zip development_volume_portfolio.csv
+```
+
+Se simularon las 22 operaciones ya cerradas en desarrollo de la hipótesis congelada, con USD 1.000, límites de 1% y 3%, efectivo sin apalancamiento y los ocho escenarios eToro del cribado. El asignador histórico usa equity tras costes y reserva efectivo, aunque aplica los límites al riesgo **bruto** al stop. Se añadió una medición posterior de la exposición al stop con costes de ida y vuelta. Conserva el orden de entradas antes de salidas en un mismo instante. Esta asignación histórica difiere del libro PAPER verificado, que usa riesgo neto para admitir operaciones.
+
+Los ocho escenarios aceptaron las 22 operaciones. En el escenario de USD 2 por lado en acciones, cripto al 1% por lado y 20 pb de spread, el P&L neto hipotético fue +USD 8,93, el profit factor fue 1,10 y el drawdown realizado fue 3,16%. El máximo abierto al stop fue USD 15,15 antes de costes y **USD 28,16 incluyéndolos**. La mayor exposición individual después de costes fue USD 9,57. Una salida por salto de precio quedó registrada con una pérdida bruta de 1,083 veces su riesgo al stop. La diferencia de exposición muestra la importancia de distinguir ambos cálculos. La muestra sigue siendo la exploratoria, sin costes confirmados, sin drawdown intraposición y sin validación fuera de muestra.
+
 ## Evidencia operativa
 
 - El informe calcula mediana, percentil 90, máximo y tamaño de muestra **por sesión de la cotización**, además de contar cobertura por la hora de captura. Una cotización emitida antes del cierre y guardada al cierre conserva la sesión regular en la distribución. El umbral del informe se aplica por grupo. Las cotizaciones fuera de horario no completan la muestra regular. Se verificó el caso límite con un cierre anticipado simulado.
