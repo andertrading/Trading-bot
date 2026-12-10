@@ -35,9 +35,9 @@ class QuoteTapeReportTests(unittest.TestCase):
         report = summarize_quote_snapshots(snapshots, min_samples=2)
         self.assertEqual(report["snapshot_count"], 2)
         self.assertEqual(report["mode"], "FORWARD_QUOTE_SPREAD_DISTRIBUTION")
-        self.assertEqual(report["assets"]["AAPL"]["status"], "READY_FOR_SPREAD_REVIEW")
-        self.assertEqual(report["assets"]["AAPL"]["median_spread_bps"], "150")
-        self.assertEqual(report["assets"]["AAPL"]["p90_spread_bps"], "200")
+        self.assertEqual(report["assets"]["AAPL"]["status"], "INSUFFICIENT_SAMPLE")
+        self.assertEqual(report["assets"]["AAPL"]["pooled_diagnostic_statistics"]["median_spread_bps"], "150")
+        self.assertEqual(report["assets"]["AAPL"]["pooled_diagnostic_statistics"]["p90_spread_bps"], "200")
         self.assertEqual(report["assets"]["BTC"]["fresh_realtime_samples"], 0)
         self.assertEqual(report["assets"]["BTC"]["last_session_not_executable"], 1)
         self.assertEqual(report["assets"]["BTC"]["missing_or_rejected"], 1)
@@ -68,8 +68,8 @@ class QuoteTapeReportTests(unittest.TestCase):
         report = summarize_quote_snapshots([first, repeated, other_day], min_samples=3)
         asset = report["assets"]["AAPL"]
         self.assertEqual(asset["fresh_realtime_captures"], 3)
-        self.assertEqual(asset["fresh_realtime_samples"], 2)
-        self.assertEqual(asset["fresh_quote_days_utc"], 2)
+        self.assertEqual(asset["pooled_diagnostic_statistics"]["fresh_realtime_samples"], 2)
+        self.assertEqual(asset["pooled_diagnostic_statistics"]["fresh_quote_days_utc"], 2)
         self.assertEqual(asset["status"], "INSUFFICIENT_SAMPLE")
 
         conflict = make_snapshot("2026-12-09T10:00:20+00:00", {
@@ -79,9 +79,9 @@ class QuoteTapeReportTests(unittest.TestCase):
         report = summarize_quote_snapshots([first, repeated, other_day, conflict])
         asset = report["assets"]["AAPL"]
         self.assertEqual(asset["conflicting_quote_timestamps"], 1)
-        self.assertEqual(asset["fresh_realtime_samples"], 1)
-        self.assertEqual(asset["fresh_quote_days_utc"], 1)
-        self.assertEqual(asset["median_spread_bps"], "10")
+        self.assertEqual(asset["pooled_diagnostic_statistics"]["fresh_realtime_samples"], 1)
+        self.assertEqual(asset["pooled_diagnostic_statistics"]["fresh_quote_days_utc"], 1)
+        self.assertEqual(asset["pooled_diagnostic_statistics"]["median_spread_bps"], "10")
 
     def test_session_coverage_distinguishes_early_close_holiday_and_continuous_assets(self):
         missing = {"status": "MISSING_QUOTE", "actionable_quote": False}
@@ -118,8 +118,10 @@ class QuoteTapeReportTests(unittest.TestCase):
             }),
         ]
         asset = summarize_quote_snapshots(snapshots, min_samples=2)["assets"]["AAPL"]
-        self.assertEqual(asset["status"], "READY_FOR_SPREAD_REVIEW")
-        self.assertEqual(asset["median_spread_bps"], "55")
+        self.assertEqual(asset["status"], "INSUFFICIENT_SAMPLE")
+        self.assertEqual(asset["review_quote_session"], "regular")
+        self.assertEqual(asset["median_spread_bps"], "10")
+        self.assertEqual(asset["pooled_diagnostic_statistics"]["median_spread_bps"], "55")
         self.assertEqual(asset["coverage_by_capture_session"]["outside_regular"]["captures"], 2)
 
         stats = asset["spread_statistics_by_quote_session"]
@@ -127,6 +129,23 @@ class QuoteTapeReportTests(unittest.TestCase):
         self.assertEqual(stats["regular"]["median_spread_bps"], "10")
         self.assertEqual(stats["regular"]["status"], "INSUFFICIENT_SAMPLE")
         self.assertEqual(stats["outside_regular"]["median_spread_bps"], "100")
+
+    def test_review_uses_known_session_and_rejects_unknown_calendar(self):
+        quote = {
+            "status": "FRESH_REALTIME", "actionable_quote": True,
+            "quote_timestamp": "2026-12-09T15:59:59Z", "quote_age_seconds": 1,
+            "bid": "99.95", "ask": "100.05", "spread_bps": "10",
+        }
+        report = summarize_quote_snapshots([make_snapshot(
+            "2026-12-09T16:00:00Z", {symbol: quote for symbol in ("AAPL", "BTC", "UNKNOWN")}
+        )], min_samples=1)
+        self.assertEqual(report["schema_version"], 2)
+        for symbol, session in (("AAPL", "regular"), ("BTC", "continuous")):
+            asset = report["assets"][symbol]
+            self.assertEqual(asset["review_quote_session"], session)
+            self.assertEqual(asset["status"], "READY_FOR_SPREAD_REVIEW")
+            self.assertEqual(asset["fresh_realtime_samples"], 1)
+        self.assertEqual(report["assets"]["UNKNOWN"]["status"], "UNKNOWN_MARKET_SESSION")
 
     def test_snapshot_payload_tampering_is_rejected(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
