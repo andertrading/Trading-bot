@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from research.weekly_trend_pullback import weekly_trend_pullback
+from research.weekly_trend_pullback import weekly_calendar_control, weekly_trend_pullback
 
 
 class TestWeeklyTrendPullback(unittest.TestCase):
@@ -20,3 +20,13 @@ class TestWeeklyTrendPullback(unittest.TestCase):
         self.assertEqual(signal["entry_reference"], 106.0)
         self.assertEqual(weekly_trend_pullback(history.iloc[:6], "AAPL", "1d", 5), signal)
         self.assertEqual(weekly_trend_pullback(history, "AAPL", "1d", 6)["action"], "NO TRADE")
+
+        no_trend = history.assign(EMA50=99)
+        self.assertEqual(weekly_trend_pullback(no_trend, "AAPL", "1d", 5)["action"], "NO TRADE")
+        control = weekly_calendar_control(no_trend, "AAPL", "1d", 5)
+        self.assertEqual(control["action"], "BUY CANDIDATE")
+        for field in ("entry_reference", "stop", "target", "score"):
+            self.assertEqual(control[field], signal[field])
+        self.assertEqual(weekly_calendar_control(no_trend, "AAPL", "1d", 6)["action"], "NO TRADE")
+        too_volatile = no_trend.assign(ATR_PERCENT=6)
+        self.assertEqual(weekly_calendar_control(too_volatile, "AAPL", "1d", 5)["action"], "NO TRADE")
