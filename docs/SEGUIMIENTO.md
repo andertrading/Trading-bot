@@ -73,6 +73,16 @@ Las hipótesis de comisiones eToro ya están inventariadas en la [evidencia publ
 
 La [incidencia #222](https://github.com/andertrading/Trading-bot/issues/222) documenta qué falta para pasar de escenarios a costes verificados. En el repositorio, el registro económico sigue sin confirmar la comisión aplicable de ida y vuelta por activo, el tratamiento histórico del spread y la correspondencia entre precios históricos y ejecutables. Las estimaciones de apertura no completan esos campos. Si existe evidencia adicional ya compartida, se incorpora desde su referencia original, respetando su fecha y alcance. Mientras tanto, el análisis reutiliza los escenarios existentes y el libro PAPER verificado conserva sus controles.
 
+## Comparación de carteras de desarrollo con reserva neta
+
+```sh
+python -m research.development_volume_portfolio resultados-backtest-v3.zip development_daily_portfolios.csv --all-daily
+```
+
+La comparación se extendió a las siete estrategias con operaciones diarias cerradas en desarrollo. Cada estrategia usa una cartera independiente de USD 1.000, la misma cohorte histórica y los ocho escenarios eToro ya definidos. Conserva los 16 resultados previos de ruptura por volumen al ejecutar el informe sin la opción. Con reserva de costes al stop hubo 56 combinaciones de estrategia y escenario. Seis estrategias terminaron con P&L negativo en las ocho combinaciones que les correspondían. Por ejemplo, el mejor escenario de la base perdió USD 106,93 y el mejor de Donchian, USD 81,74. Solo la ruptura confirmada por volumen acabó en positivo en cuatro escenarios con USD 1 por lado y negativo en los cuatro de USD 2 por lado. Ninguna estrategia superó todos los escenarios.
+
+El informe mantiene las reglas de selección y las salidas archivadas. Modela el tamaño y los costes hipotéticos. La columna de exceso de riesgo registra eventos sobre el equity observado, incluidos cambios posteriores al cierre de otras posiciones, y requiere mantención de su contexto para interpretarla. No se usó validación ni el período final reservado.
+
 ## Evidencia operativa
 
 - El [contraste de costes de eToro](../PRICE_ADJUSTMENTS_AND_ETORO_COSTS.md#archived-etoro-opening-cost-evidence) amplió la evidencia a 48 estimaciones de apertura de cuatro fechas, con integridad del artefacto verificada. El componente de comisión reportado se repitió para el mismo nominal de USD 100. Ningún registro confirma el coste de ida y vuelta. Se reutilizaron informes existentes y no se cambió la elegibilidad económica.
