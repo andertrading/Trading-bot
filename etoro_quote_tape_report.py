@@ -24,11 +24,11 @@ def _decimal(value: object, field: str) -> Decimal:
     return number
 
 
-def _validated_fresh_spread(
+def _validated_fresh_quote(
     record: dict,
     symbol: str,
     captured_at: datetime,
-) -> Decimal:
+) -> tuple[datetime, Decimal, Decimal, Decimal]:
     try:
         age = Decimal(str(record.get("quote_age_seconds")))
     except (InvalidOperation, TypeError, ValueError):
@@ -67,7 +67,7 @@ def _validated_fresh_spread(
     observed = _decimal(record.get("spread_bps"), f"{symbol}.spread_bps")
     if abs(expected - observed) > Decimal("0.000001"):
         raise ValueError(f"{symbol}.spread_bps does not reconcile to bid/ask")
-    return observed
+    return parsed_timestamp.astimezone(timezone.utc), bid, ask, expected.normalize()
 
 
 def _median(values: list[Decimal]) -> Decimal:
@@ -113,15 +113,18 @@ def summarize_quote_snapshots(
             if not isinstance(symbol, str) or not isinstance(record, dict):
                 raise ValueError("quote snapshot asset record is invalid")
             item = grouped.setdefault(symbol, {
-                "fresh_spreads_bps": [],
+                "fresh_quotes_by_timestamp": {},
+                "fresh_capture_count": 0,
                 "last_session_count": 0,
                 "missing_or_rejected_count": 0,
                 "capture_count": 0,
             })
             item["capture_count"] += 1
             if record.get("status") == "FRESH_REALTIME" and record.get("actionable_quote") is True:
-                spread = _validated_fresh_spread(record, symbol, captured_at)
-                item["fresh_spreads_bps"].append(spread)
+                timestamp, bid, ask, spread = _validated_fresh_quote(record, symbol, captured_at)
+                quotes = item["fresh_quotes_by_timestamp"].setdefault(timestamp, set())
+                quotes.add((bid, ask, spread))
+                item["fresh_capture_count"] += 1
             elif record.get("status") == "LAST_SESSION_NOT_EXECUTABLE":
                 item["last_session_count"] += 1
             else:
@@ -129,11 +132,20 @@ def summarize_quote_snapshots(
 
     assets_report = {}
     for symbol, item in sorted(grouped.items()):
-        spreads = item["fresh_spreads_bps"]
+        by_timestamp = item["fresh_quotes_by_timestamp"]
+        unambiguous_quotes = {
+            timestamp: next(iter(quotes))[2]
+            for timestamp, quotes in by_timestamp.items()
+            if len(quotes) == 1
+        }
+        spreads = list(unambiguous_quotes.values())
         count = len(spreads)
         assets_report[symbol] = {
             "status": "READY_FOR_SPREAD_REVIEW" if count >= min_samples else "INSUFFICIENT_SAMPLE",
             "fresh_realtime_samples": count,
+            "fresh_realtime_captures": item["fresh_capture_count"],
+            "conflicting_quote_timestamps": len(by_timestamp) - count,
+            "fresh_quote_days_utc": len({timestamp.date() for timestamp in unambiguous_quotes}),
             "capture_count": item["capture_count"],
             "last_session_not_executable": item["last_session_count"],
             "missing_or_rejected": item["missing_or_rejected_count"],
