@@ -55,6 +55,8 @@ El [protocolo prospectivo](VALIDACION_PROSPECTIVA.md) congela las reglas de la r
 
 ## Evidencia operativa
 
+- En la [prueba manual 1d](https://github.com/andertrading/Trading-bot/actions/runs/48444263719), las cinco acciones recibieron HTTP 404 al enviar filtros de bolsa/MIC y devolvieron identidad NASDAQ XNGS válida al repetir la consulta solo por símbolo. Para esas cinco acciones, la descarga diaria estándar ahora usa directamente la consulta que funcionó. Se mantiene la comprobación de símbolo, bolsa, MIC, tipo, zona horaria, divisa, ajuste y calendario. Esto evitaría cinco llamadas fallidas si se repite el patrón observado. La vela de TTWO en festivo sigue excluyendo esa serie. El cambio se verificó con respuestas simuladas, sin una nueva descarga.
+
 - El escáner y el libro PAPER con costes verificados comprueban que el objetivo deje un resultado neto positivo para el tamaño candidato. El libro vuelve a calcularlo con el precio de entrada simulado. Si faltan costes verificables, se bloquea por falta de evidencia. Si el resultado al objetivo es cero o negativo, se bloquea por economía de la operación. El diagnóstico bruto conserva su alcance y un objetivo positivo por sí solo no demuestra esperanza matemática positiva.
 
 - El informe de Telegram para una oportunidad aprobada muestra el tamaño simulado, el riesgo neto reservado al stop, el resultado estimado al objetivo tras costes y su cociente. Se usan el tamaño aprobado y los costes verificados del registro. Si falta evidencia, el informe indica que la rentabilidad neta no se puede calcular. La prueba cubre ambos casos con valores simulados. Las cifras dependen de alcanzar los precios de referencia.
