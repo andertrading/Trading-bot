@@ -187,6 +187,7 @@ class TestBacktestV3(unittest.TestCase):
         signal_indexes=(4,),
         target=109.0,
         max_bars=3,
+        require_positive_entry_volume=False,
     ):
         signals = set(signal_indexes)
 
@@ -238,6 +239,7 @@ class TestBacktestV3(unittest.TestCase):
                 "AAPL",
                 "AAPL",
                 "15m",
+                require_positive_entry_volume=require_positive_entry_volume,
             )
 
     # ---------------------------------------------------------
@@ -1390,6 +1392,25 @@ class TestBacktestV3(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(len(trades), 1)
         self.assertEqual(trades[0]["entry"], 101.0)
+
+    def test_optional_positive_entry_volume_rejects_fill_without_delaying(self):
+        for volume in (0, float("nan"), 1000):
+            with self.subTest(volume=volume):
+                data = self.make_execution_data()
+                data.loc[data.index[5], "Volume"] = volume
+                with patch.object(backtest_v3, "SIGNAL_DIAGNOSTICS", []):
+                    trades, error = self.run_execution_test(
+                        data, require_positive_entry_volume=True,
+                    )
+                    self.assertIsNone(error)
+                    self.assertEqual(len(trades), int(volume > 0))
+                    if not volume > 0:
+                        self.assertEqual(
+                            backtest_v3.SIGNAL_DIAGNOSTICS[-1]["signal_status"],
+                            "ENTRY_VOLUME_UNAVAILABLE",
+                        )
+                    else:
+                        self.assertEqual(trades[0]["entry_time"], str(data.index[5]))
 
     def test_stop_and_target_preserve_original_signal_levels(self):
         data = self.make_execution_data()
