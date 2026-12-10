@@ -142,6 +142,29 @@ class QuoteSignalAlignmentTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["status"], "NO_FRESH_QUOTE_COVERAGE")
         self.assertEqual(report["counts"]["entry_touch_observed"], 0)
 
+    def test_exact_expiry_capture_is_outside_entry_window(self):
+        quote = quote_snapshot(
+            "2026-12-09T11:00:00Z", "99.4", "99.5",
+            quote_timestamp="2026-12-09T10:59:59Z",
+        )
+        result = align_signal_quote_evidence([make_signal()], [quote])["results"][0]
+        self.assertEqual(result["status"], "NO_FRESH_QUOTE_COVERAGE")
+
+    def test_earliest_available_entry_wins_and_pre_entry_bid_cannot_close_it(self):
+        quotes = [
+            quote_snapshot("2026-12-09T10:15:15Z", "99.4", "99.5",
+                           quote_timestamp="2026-12-09T10:15:00Z"),
+            quote_snapshot("2026-12-09T10:15:10Z", "99.5", "99.6",
+                           quote_timestamp="2026-12-09T10:15:08Z"),
+            quote_snapshot("2026-12-09T10:15:12Z", "94", "94.1",
+                           quote_timestamp="2026-12-09T10:15:09Z"),
+            quote_snapshot("2026-12-09T10:16:00Z", "110.5", "110.6"),
+        ]
+        result = align_signal_quote_evidence([make_signal()], quotes)["results"][0]
+        self.assertEqual(result["entry_observation"]["ask"], "99.6")
+        self.assertEqual(result["status"], "TARGET_LEVEL_OBSERVED")
+        self.assertEqual(result["exit_observation"]["bid"], "110.5")
+
     def test_exit_quote_captured_after_monitoring_expiry_cannot_create_exit_touch(self):
         snapshots = [
             quote_snapshot("2026-12-09T10:15:00+00:00", "99.4", "99.5"),
