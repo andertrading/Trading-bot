@@ -1182,6 +1182,49 @@ class ScheduledScanTests(unittest.TestCase):
         send_message.assert_called_once()
 
 
+    def test_initial_alert_retry_only_sends_the_original_opportunity(self):
+        midnight = self.now.replace(hour=0, minute=0, second=0, microsecond=0)
+        for changed_fields, should_retry in (
+            ({}, True),
+            ({"data_timestamp": (midnight - timedelta(days=1)).isoformat()}, False),
+            ({"entry_reference": 100.25}, False),
+        ):
+            with self.subTest(changed_fields=changed_fields):
+                store = MemoryStore("url", "token")
+                original = make_approved_daily_candidate(self.now)
+                original["data_timestamp"] = (midnight - timedelta(days=2)).isoformat()
+                signal = scheduled_scan.build_signal_record(
+                    original, self.now, expires_at=self.now + timedelta(days=1),
+                )
+                store.upsert(signal)
+                candidate = {**original, **changed_fields}
+                scan = {**self.scan, "results": [candidate]}
+                with patch.object(
+                    scheduled_scan, "UpstashSignalStateStore", return_value=store,
+                ), patch.object(
+                    scheduled_scan.Bot, "run_scan", return_value=scan,
+                ), patch.object(
+                    scheduled_scan, "SIGNAL_ALERTS_ENABLED", True,
+                ), patch.object(
+                    scheduled_scan, "STRATEGY_VALIDATED", True,
+                ), patch.object(
+                    scheduled_scan.Bot, "TELEGRAM_ENABLED", True,
+                ), patch.object(
+                    scheduled_scan, "signal_expiry_at", return_value=self.now + timedelta(days=1),
+                ), patch.object(
+                    scheduled_scan, "_send_signal_report", return_value=True,
+                ) as send:
+                    result = scheduled_scan.run_scheduled_scan("1d")
+
+                self.assertEqual(result["alerts_retried"], int(should_retry))
+                self.assertEqual(store.state["signals"][signal["signal_id"]]["alert_sent"], should_retry)
+                if should_retry:
+                    send.assert_called_once()
+                else:
+                    self.assertTrue(all(call.args[2]["signal_id"] != signal["signal_id"]
+                                        for call in send.call_args_list))
+                    self.assertEqual(result["alerts_sent"], int("data_timestamp" in changed_fields))
+
     def test_lifecycle_notifications_include_the_same_signal_id(self):
         signal = {
             "signal_id": "abcdef1234567890",

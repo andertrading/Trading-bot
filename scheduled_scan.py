@@ -21,6 +21,7 @@ from signal_lifecycle import (
     UpstashSignalStateStore,
     advance_signal,
     build_signal_record,
+    make_signal_id,
 )
 from paper_forward import (
     new_paper_state,
@@ -280,6 +281,23 @@ def _parse_utc_cursor(value, field):
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must include a timezone")
     return parsed.astimezone(timezone.utc)
+
+
+def _matches_stored_signal(candidate, signal):
+    timestamp = candidate.get("data_timestamp")
+    if not timestamp:
+        return False
+    try:
+        candidate_id = make_signal_id(
+            candidate["asset"], candidate["timeframe"], timestamp,
+            candidate.get("direction") or "LONG",
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    return candidate_id == signal["signal_id"] and all(
+        candidate.get(field) == signal.get(field)
+        for field in ("entry_reference", "stop", "target")
+    )
 
 
 def _first_available_bar_timestamp(current):
@@ -788,6 +806,7 @@ def run_scheduled_scan(timeframe: str) -> dict:
             and str(updated.get("asset", "")).upper() not in replay_gap_assets
             and not updated.get("alert_sent")
             and current.get("action") == "BUY CANDIDATE"
+            and _matches_stored_signal(current, updated)
         ):
             if _send_signal_report(scan_result, current, updated):
                 updated["alert_sent"] = True
