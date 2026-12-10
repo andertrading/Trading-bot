@@ -29,7 +29,22 @@ El [backtest #107](https://github.com/andertrading/Trading-bot/actions/runs/4843
 
 En la estrategia base diaria, con cripto al 1% por lado y acciones a USD 1 por lado, el umbral 1,5 cambió la media de −0,25 a +1,30 USD por operación a 10 pb de spread. La muestra cayó de 143 a 30 operaciones repartidas en cinco acciones. Con USD 2 por lado quedaron 7 operaciones a ese spread. Con USD 1 por lado, al excluir el activo de mayor contribución, la media volvió a ser negativa a 0 y 5 pb (−0,02 y −0,33 USD). Un umbral de 2,0 dejó como máximo 21 operaciones en cualquier combinación agregada de estrategia y escenario. Los escenarios reutilizan operaciones.
 
-**Decisión:** conservar el umbral 1,5 como hipótesis de investigación. La reducción de muestra y la sensibilidad a concentración impiden promoverlo a validación confirmatoria por ahora. El siguiente paso es comprobar estabilidad temporal y dependencia entre operaciones solo en desarrollo, con criterios de muestra definidos de antemano y sin ajustar el umbral en validación.
+**Decisión:** conservar el umbral 1,5 como hipótesis de investigación. La reducción de muestra y la sensibilidad a concentración impiden promoverlo a validación confirmatoria por ahora. La comprobación de estabilidad de esta hipótesis se recoge abajo.
+
+## Estabilidad temporal de RR 1,5
+
+```sh
+python -m research.development_net_rr_stability resultados-backtest-v3.zip development_net_rr_stability.json
+```
+
+Se mantuvo fijo el RR 1,5 y se auditaron ocho combinaciones eToro de comisión y spread de la estrategia base diaria. La división del calendario de desarrollo se fijó en su punto medio (11 de marzo de 2022, 12:00 UTC). En los ocho escenarios la primera mitad dio media negativa y la segunda positiva. Con USD 1 por lado en acciones y spread de 10 pb, la primera mitad tuvo 19 operaciones y −0,83 USD por operación, frente a 11 operaciones y +4,97 USD en la segunda. Las 30 operaciones ocuparon 26 semanas de entrada y 17 operaciones formaron 11 pares solapados de duración positiva.
+
+Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos entre activos, incluyendo semanas vacías y usando las mismas extracciones para la población filtrada y la referencia. Con bloques de cuatro semanas, el intervalo percentil descriptivo al 95% de la media filtrada fue [−3,11; +6,12] USD y el de su diferencia frente a la referencia [−2,09; +5,81] USD en el escenario anterior. Con ocho semanas ambos intervalos también cruzaron cero. La repetición por semanas conserva parte de la dependencia, pero no convierte este análisis exploratorio en una prueba confirmatoria ni determina cuántas operaciones son independientes. **No se promueve RR 1,5 a validación.**
+
+## Evidencia operativa
+
+- El [colector eToro](https://github.com/andertrading/Trading-bot/actions/runs/48434119604) informó 10 de 10 cotizaciones frescas en su tercera captura retenida. Tres capturas permiten comprobar la recolección, pero no caracterizar spreads por activo, sesión y régimen ni confirmar fills, comisiones o deslizamiento.
+- Las últimas cuatro ejecuciones programadas del [escáner](https://github.com/andertrading/Trading-bot/actions/workflows/scheduled_scan.yml) consultadas se omitieron. La API devolvió HTTP 403 al consultar las variables del repositorio, así que no se pudo atribuir la omisión a una condición concreta. Se corrigió [la documentación del escáner](SCHEDULED_AUTOMATION.md) para reflejar el cron diario y el consentimiento de créditos que aplica el workflow. La prueba de entrega real de Telegram sigue pendiente y la puerta de estrategia permanece desactivada.
 
 ## Estado y puertas de aceptación
 
@@ -37,7 +52,7 @@ En la estrategia base diaria, con cripto al 1% por lado y acciones a USD 1 por l
 | --- | --- |
 | Repositorio y workflows | Auditoría inicial completada con revisión, artefacto y pruebas identificados. |
 | Costes netos | Escenarios hipotéticos reproducibles. Pendiente acreditar tipo de ejecución, tarifa aplicable, spread, compatibilidad del OHLC con la ejecución y deslizamiento. Ver [ajustes y costes](../PRICE_ADJUSTMENTS_AND_ETORO_COSTS.md). |
-| Estrategias, filtros y robustez | Comparación con y sin filtros completada en desarrollo diario. Pendiente comprobar estabilidad temporal y dependencia, y fijar criterios de muestra, concentración y régimen antes de congelar reglas. |
+| Estrategias, filtros y robustez | Comparación con y sin filtros completada en desarrollo diario. El RR 1,5 no superó el diagnóstico de estabilidad y concentración. Las hipótesis siguientes requieren criterios de muestra y dependencia definidos antes de su evaluación. |
 | Validación y exclusiones | Existen backtests de validación. Pendiente validar reglas nuevas congeladas, descartar las que fallen y mantener el 15% final reservado. |
 | Cartera y riesgo | Ya hay simulación con USD 1.000 y límites configurados de 1% y 3%. Auditar conjuntamente pérdida neta al stop, exposición y efectos de gaps antes de aceptar estrategias. |
 | Oportunidades y Telegram | Hay componentes de escaneo programado y ciclo de vida. Pendiente verificar entrega automática, contenido, gráfico, caducidad, cancelación y deduplicación con evidencia de integración antes de aceptar el producto. Ver [automatización](SCHEDULED_AUTOMATION.md). |
