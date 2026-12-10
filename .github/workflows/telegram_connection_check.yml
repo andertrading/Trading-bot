@@ -1,0 +1,47 @@
+name: Telegram - Prueba de conexión
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_test_message:
+        description: "Enviar un único mensaje de prueba al chat configurado"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  send-test:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_test_message == true && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Instalar cliente HTTP
+        run: python -m pip install -r <(grep '^requests==' requirements.txt)
+        shell: bash
+      - name: Enviar mensaje de prueba
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import os
+          from notifier import send_telegram
+
+          if not os.getenv("TELEGRAM_TOKEN") or not os.getenv("TELEGRAM_CHAT_ID"):
+              raise SystemExit("Faltan TELEGRAM_TOKEN o TELEGRAM_CHAT_ID en GitHub Actions.")
+
+          message = (
+              "<b>Trading Bot 3.0 · Prueba de conexión</b>\n"
+              "Mensaje de diagnóstico. No es una señal de trading."
+          )
+          if not send_telegram(message):
+              raise SystemExit("Telegram no confirmó el envío de prueba.")
+          print("Telegram aceptó el mensaje de prueba.")
+          PY

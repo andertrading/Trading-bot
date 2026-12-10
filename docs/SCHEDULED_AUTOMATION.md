@@ -58,3 +58,7 @@ The Upstash free Redis plan currently advertises 250 MB and 500,000 commands per
 - Stale/missing market data does not invalidate a signal, but clock-based expiry still applies.
 - A stop-level event invalidates the research setup; a target-level event records a market milestone. Neither event claims that a user position was opened or closed.
 - Failed Telegram notifications are retained for retry.
+
+## Telegram connection check
+
+The [manual Telegram connection check](https://github.com/andertrading/Trading-bot/actions/workflows/telegram_connection_check.yml) sends one fixed diagnostic text to the chat configured in GitHub Actions. It requires the `confirm_test_message` checkbox and skips reruns of the same dispatch. It uses only the Telegram token and chat ID. It does not scan markets, read or write portfolio state, or enable strategy alerts. An accepted response confirms Telegram acknowledged the request. Confirm receipt in the chat to complete the check.

@@ -43,6 +43,8 @@ Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos
 
 ## Evidencia operativa
 
+- Se preparó el [workflow manual de Telegram](https://github.com/andertrading/Trading-bot/actions/workflows/telegram_connection_check.yml). Con confirmación explícita, puede enviar un único texto de diagnóstico al chat configurado para comprobar la conexión sin escaneo ni alertas de estrategia. La recepción real queda pendiente de una ejecución autorizada.
+
 - El transporte de Telegram exige una respuesta `ok: true` y un resultado con identificador de mensaje entero antes de dar el envío por aceptado. Se probó el contrato de texto y gráfico con respuestas simuladas, incluidos un cuerpo inválido y un rechazo cuya descripción no debe aparecer en los logs. La aceptación de la API no comprueba que el usuario haya recibido o leído el mensaje.
 
 - Se probó en simulación el reintento de la alerta inicial de Telegram. El escáner comprueba que el candidato conserva el identificador de la vela y los niveles de entrada, stop y objetivo de la señal pendiente. Una vela nueva puede generar su propia señal y no hereda el identificador anterior. La prueba usa un transporte simulado. Una respuesta ambigua de Telegram tras aceptar un mensaje sigue sin garantizar entrega exactamente una vez.
