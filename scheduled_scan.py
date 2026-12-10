@@ -852,9 +852,24 @@ def run_scheduled_scan(timeframe: str) -> dict:
             store.update(signal)
             sent += 1
 
+    valid_data_assets = []
+    market_closed_without_data = []
+    invalid_data_assets = []
+    for asset, result in sorted(by_asset.items()):
+        if result.get("data_valid") is True:
+            valid_data_assets.append(asset)
+        elif result.get("market_closed") is True:
+            market_closed_without_data.append(asset)
+        else:
+            invalid_data_assets.append(asset)
+
     summary = {
         "timeframe": timeframe,
         "analyses_completed": scan_result.get("analyses_completed", 0),
+        "data_valid_count": len(valid_data_assets),
+        "data_valid_assets": valid_data_assets,
+        "data_invalid_assets": invalid_data_assets,
+        "market_closed_without_data_assets": market_closed_without_data,
         "technical_candidates_found": scan_result.get("technical_candidates_found", 0),
         "signals_created": created,
         "lifecycle_transitions": transitions,
