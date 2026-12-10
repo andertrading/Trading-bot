@@ -69,6 +69,8 @@ Al medir el beneficio neto al objetivo con las cantidades asignadas, en el escen
 
 ## Evidencia operativa
 
+- El informe de alineación ordena las cotizaciones por el instante en que estaban disponibles, usando la mayor de la hora de captura y la hora de origen. Una entrada debe estar disponible antes del cierre de su ventana. Para observar stop u objetivo, tanto la emisión como la recepción de la siguiente cotización deben ser posteriores a la disponibilidad de la entrada. Se probó que una recepción en el instante exacto de caducidad no abre una entrada y que un BID anterior a la recepción de la entrada no la cierra.
+
 - La captura forward registra la hora de recepción de la respuesta de eToro. Esa hora es la referencia para calcular la antigüedad y ubicar la captura. El análisis sigue usando la hora propia de la cotización para su sesión de mercado. Una prueba simula nueve segundos de consulta y confirma que una cotización emitida durante la espera queda con un segundo de antigüedad. Los datos se someten a los mismos límites de frescura.
 
 - El colector publica causas acotadas para cotizaciones rechazadas, como antigüedad con el mercado abierto, fecha ajena a la última sesión, marca temporal inválida o bid/ask incoherente. El diagnóstico excluye precios y texto de errores del proveedor. Las capturas antiguas conservan su compatibilidad y muestran causa sin clasificar si no disponen del código. Se verificaron los casos con respuestas simuladas.

@@ -85,6 +85,7 @@ def _fresh_quotes_by_asset(snapshots: list[dict]) -> dict[str, list[dict]]:
             quotes.setdefault(symbol.upper(), []).append({
                 "captured_at": captured_at,
                 "quote_timestamp": quote_time,
+                "available_at": max(captured_at, quote_time),
                 "bid": bid,
                 "ask": ask,
                 "spread_bps": spread,
@@ -92,7 +93,9 @@ def _fresh_quotes_by_asset(snapshots: list[dict]) -> dict[str, list[dict]]:
                 "snapshot_id": snapshot_id,
             })
     for asset_quotes in quotes.values():
-        asset_quotes.sort(key=lambda item: (item["quote_timestamp"], item["captured_at"]))
+        asset_quotes.sort(key=lambda item: (
+            item["available_at"], item["quote_timestamp"], item["snapshot_id"]
+        ))
     return quotes
 
 
@@ -184,8 +187,7 @@ def align_signal_quote_evidence(
             if (
                 quote["captured_at"] < generated_at
                 or quote["quote_timestamp"] < generated_at
-                or quote["quote_timestamp"] > entry_window_end
-                or quote["captured_at"] > entry_window_end
+                or quote["available_at"] >= entry_window_end
             ):
                 continue
             if quote["ask"] > entry_reference:
@@ -206,15 +208,13 @@ def align_signal_quote_evidence(
             had_window_quote = any(
                 quote["captured_at"] >= generated_at
                 and quote["quote_timestamp"] >= generated_at
-                and quote["quote_timestamp"] <= entry_window_end
-                and quote["captured_at"] <= entry_window_end
+                and quote["available_at"] < entry_window_end
                 for quote in asset_quotes
             )
             had_quote_before_expiry = any(
                 quote["captured_at"] >= generated_at
                 and quote["quote_timestamp"] >= generated_at
-                and quote["quote_timestamp"] <= expires_at
-                and quote["captured_at"] <= expires_at
+                and quote["available_at"] < expires_at
                 for quote in asset_quotes
             )
             if had_window_quote:
@@ -245,10 +245,9 @@ def align_signal_quote_evidence(
         exit_quote = None
         post_entry_quotes = [
             quote for quote in asset_quotes
-            if quote["captured_at"] > entry_quote["captured_at"]
-            and quote["quote_timestamp"] > entry_quote["quote_timestamp"]
-            and quote["quote_timestamp"] <= monitor_until
-            and quote["captured_at"] <= monitor_until
+            if quote["captured_at"] > entry_quote["available_at"]
+            and quote["quote_timestamp"] > entry_quote["available_at"]
+            and quote["available_at"] <= monitor_until
         ]
         exit_status = (
             "NO_EXIT_LEVEL_OBSERVED"
