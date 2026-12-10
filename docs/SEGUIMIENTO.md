@@ -43,6 +43,8 @@ Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos
 
 ## Evidencia operativa
 
+- Una prueba de integración ejecutó el escáner con una oportunidad diaria ficticia, un almacén en memoria y la API de Telegram simulada. Comprobó que el informe y el aviso de caducidad usan el mismo identificador, que el gráfico se renderiza como PNG y que repetir ambos escaneos no envía duplicados. Esta prueba complementa la recepción real del texto de diagnóstico. El envío automático de una oportunidad de mercado sigue pendiente de validación.
+
 - Se preparó el [workflow manual de Telegram](https://github.com/andertrading/Trading-bot/actions/workflows/telegram_connection_check.yml). Con confirmación explícita, puede enviar un único texto de diagnóstico al chat configurado para comprobar la conexión sin escaneo ni alertas de estrategia. La [ejecución autorizada del 10 de diciembre](https://github.com/andertrading/Trading-bot/actions/runs/48447748562) confirmó la aceptación de Telegram y el usuario confirmó que recibió el texto en el chat.
 
 - El transporte de Telegram exige una respuesta `ok: true` y un resultado con identificador de mensaje entero antes de dar el envío por aceptado. Se probó el contrato de texto y gráfico con respuestas simuladas, incluidos un cuerpo inválido y un rechazo cuya descripción no debe aparecer en los logs. La aceptación de la API no comprueba que el usuario haya recibido o leído el mensaje.

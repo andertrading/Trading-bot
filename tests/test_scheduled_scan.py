@@ -1182,6 +1182,57 @@ class ScheduledScanTests(unittest.TestCase):
         send_message.assert_called_once()
 
 
+    def test_daily_alert_chart_and_expiry_use_same_signal_without_duplicate_sends(self):
+        store = MemoryStore("url", "token")
+        now = self.now
+        expiry = now + timedelta(hours=1)
+        candidate = make_approved_daily_candidate(now)
+        candle = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        candidate["data_timestamp"] = candle.isoformat()
+        chart = scheduled_scan.Bot.pd.DataFrame(
+            {"Close": [99.0, 100.0], "EMA20": [98.0, 99.0], "EMA50": [97.0, 98.0]},
+            index=scheduled_scan.Bot.pd.date_range(end=candle, periods=2, freq="D"),
+        )
+        scan = {**self.scan, "timeframes": ["1d"], "results": [candidate]}
+        with (
+            patch.object(scheduled_scan, "UpstashSignalStateStore", return_value=store),
+            patch.object(scheduled_scan.Bot, "run_scan", return_value=scan),
+            patch.object(scheduled_scan, "SIGNAL_ALERTS_ENABLED", True),
+            patch.object(scheduled_scan, "STRATEGY_VALIDATED", True),
+            patch.object(scheduled_scan.Bot, "TELEGRAM_ENABLED", True),
+            patch.object(scheduled_scan.Bot, "TELEGRAM_API_URL", "https://api.telegram.org/botTEST"),
+            patch.object(scheduled_scan.Bot, "TELEGRAM_CHAT_ID", "123"),
+            patch.object(scheduled_scan.Bot, "telegram_chart_data", {("BTC", "1d"): chart}),
+            patch.object(scheduled_scan, "signal_expiry_at", return_value=expiry),
+            patch.object(scheduled_scan, "datetime", wraps=datetime) as clock,
+            patch.object(scheduled_scan.Bot.requests, "post") as post,
+        ):
+            clock.now.return_value = now
+            post.return_value.json.return_value = {"ok": True, "result": {"message_id": 1}}
+            first = scheduled_scan.run_scheduled_scan("1d")
+            repeated = scheduled_scan.run_scheduled_scan("1d")
+            signal_id = next(iter(store.state["signals"]))
+
+            candidate["action"] = "NO TRADE"
+            clock.now.return_value = expiry + timedelta(seconds=1)
+            expired = scheduled_scan.run_scheduled_scan("1d")
+            repeated_expiry = scheduled_scan.run_scheduled_scan("1d")
+
+        self.assertEqual(first["alerts_sent"], 1)
+        self.assertEqual(repeated["signals_created"], 0)
+        self.assertEqual(expired["lifecycle_transitions"], 1)
+        self.assertEqual(repeated_expiry["lifecycle_transitions"], 0)
+        self.assertEqual(store.state["signals"][signal_id]["status"], "EXPIRED")
+        self.assertEqual(post.call_count, 3)
+        initial_text, photo, expiry_text = post.call_args_list
+        self.assertTrue(initial_text.args[0].endswith("/sendMessage"))
+        self.assertIn(signal_id[:12], initial_text.kwargs["json"]["text"])
+        self.assertTrue(photo.args[0].endswith("/sendPhoto"))
+        self.assertTrue(photo.kwargs["files"]["photo"][1].startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertTrue(expiry_text.args[0].endswith("/sendMessage"))
+        self.assertIn("SEÑAL CADUCADA", expiry_text.kwargs["json"]["text"])
+        self.assertIn(signal_id[:12], expiry_text.kwargs["json"]["text"])
+
     def test_initial_alert_retry_only_sends_the_original_opportunity(self):
         midnight = self.now.replace(hour=0, minute=0, second=0, microsecond=0)
         for changed_fields, should_retry in (
