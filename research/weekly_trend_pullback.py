@@ -20,7 +20,7 @@ ASSETS = ("AAPL", "BTC", "ETH", "MSFT", "NVDA", "SOL", "TSLA", "TTWO", "XLM", "X
 
 
 def weekly_trend_pullback(data, asset, timeframe, index):
-    if timeframe != "1d" or index < 5:
+    if timeframe != "1d" or index < 5 or data.index[index] < DEVELOPMENT_START:
         return {"action": "NO TRADE"}
     # A week is eligible at its first observed completed daily session.
     # This decision uses only the preceding bar and the current timestamp.
