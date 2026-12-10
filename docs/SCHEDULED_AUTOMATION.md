@@ -13,27 +13,18 @@ Render Free web services spin down after 15 minutes without inbound traffic and 
 
 All cron times are UTC.
 
-- Intraday: minutes 3, 18, 33 and 48 of every hour. The scanner uses completed 15-minute candles and skips equity/ETF requests while the relevant exchange is closed, on weekends or on configured market holidays.
-- Swing: once daily at 00:08 UTC, after the UTC crypto daily candle boundary and the prior equity sessions.
-- The scheduled workflow can also be run manually for either `15m` or `1d`.
+- Swing: one scheduled daily run at 00:08 UTC, after the UTC crypto daily candle boundary and the prior equity sessions.
+- The manual workflow supports `1d` and the `15m` research lab. There is no recurring M15 schedule. M15 remains research-only.
 
 GitHub scheduled workflows have a five-minute minimum interval, but GitHub documents that scheduled runs can be delayed or dropped under high load. This is periodic polling, not a guaranteed real-time feed.
 
 ## Indicative data-provider budget
 
-With the current routing (five crypto assets and five US equities through Twelve Data; CSPX/CNDX intraday through Yahoo; CSPX/CNDX daily through EODHD), the planned cadence estimates approximately:
-
-- Crypto M15: 5 symbols × 96 scans/day = 480 Twelve Data credits.
-- US equities M15: 5 symbols × about 26 completed session bars = 130 credits on a normal trading day.
-- Daily swing: about 10 Twelve Data symbols = 10 credits/day.
-- Estimated Twelve Data total: about 620 credits/day, before retries or manual use of the same key.
-- EODHD daily ETF history: about 2 requests/day.
-
-Twelve Data currently lists Basic at 8 credits/minute and 800 credits/day. The scanner's 8.5-second request spacing is designed to stay below the per-minute cap. The estimated daily budget leaves limited headroom, so do not use the same key for heavy manual downloads while automation is running. Confirm actual usage in the provider dashboard before enabling the schedule. Yahoo ETF intraday remains subject to provider rate limits and may be rejected as stale.
+For the scheduled daily scan, budget up to ten Twelve Data symbol requests and two EODHD ETF requests before retries. Manual M15 lab runs and diagnostics add their own usage. The scanner spaces Twelve Data requests to respect its configured rate limits. Check provider usage and actual routing before authorizing recurring scans.
 
 ## Safety defaults
 
-The workflow is opt-in and does nothing until the repository Actions variable `SIGNAL_AUTOMATION_ENABLED` is exactly `true`.
+All runs require the repository Actions variable `MARKET_DATA_CREDITS_AUTHORIZED` to equal `true`. Scheduled runs also require `SIGNAL_AUTOMATION_ENABLED=true`. A manual dispatch does not bypass the credit-authorization gate.
 
 Telegram alerts are separately disabled by default through `SIGNAL_ALERTS_ENABLED`. In addition, `STRATEGY_VALIDATED` is a code-level release gate and is currently `False`. It must not be changed until current-provider, cost-inclusive, out-of-sample and walk-forward validation demonstrates a stable edge.
 
@@ -54,6 +45,7 @@ The data-provider secrets are already referenced by the backtest workflow; verif
 
 Repository Actions variables:
 
+- `MARKET_DATA_CREDITS_AUTHORIZED` remains disabled unless credit consumption is authorized.
 - `SIGNAL_AUTOMATION_ENABLED=false` initially. Change to `true` only after Upstash and all required secrets are configured.
 - `SIGNAL_ALERTS_ENABLED=false` initially. Keep false until the strategy release gate is passed.
 

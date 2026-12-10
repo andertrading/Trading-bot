@@ -38,7 +38,7 @@ def replay(diagnostics, trades, calendar):
     entry_time = pd.to_datetime(outcomes["entry_time"], utc=True, format="mixed")
     if not ((entry_time < boundary) & (entry_time <= exit_time)).all():
         raise ValueError("Outcome chronology conflicts with the development calendar")
-    closed_keys = outcomes.loc[exit_time.lt(boundary), [*TRADE_KEY, "exit"]]
+    closed_keys = outcomes.loc[exit_time.lt(boundary), [*TRADE_KEY, "exit_time", "exit"]]
     closed = entries.merge(closed_keys, on=TRADE_KEY, validate="many_to_one")
     costs = {name: assumptions for name, assumptions, _ in _net_portfolio_cost_scenarios()}
     gross, net = [], []
@@ -82,19 +82,24 @@ def summarize(replayed):
     return pd.DataFrame(rows)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("backtest_zip", type=Path)
-    parser.add_argument("summary_csv", type=Path)
-    args = parser.parse_args()
-    with ZipFile(args.backtest_zip) as archive:
+def load_replay(backtest_zip):
+    with ZipFile(backtest_zip) as archive:
         with archive.open("strategy_research_net_rr_by_trade.csv") as handle:
             diagnostics = pd.read_csv(handle, usecols=DIAGNOSTIC_COLUMNS)
         with archive.open("strategy_research_trades.csv") as handle:
             trades = pd.read_csv(handle, usecols=[*TRADE_KEY, "exit_time", "exit"])
         with archive.open("strategy_research_synchronized_calendar.csv") as handle:
-            calendar = pd.read_csv(handle, usecols=[*CALENDAR_KEY, "validation_start_utc"])
-    summarize(replay(diagnostics, trades, calendar)).to_csv(args.summary_csv, index=False)
+            calendar = pd.read_csv(handle, usecols=[*CALENDAR_KEY, "common_start_utc", "validation_start_utc"])
+    return replay(diagnostics, trades, calendar), calendar
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("backtest_zip", type=Path)
+    parser.add_argument("summary_csv", type=Path)
+    args = parser.parse_args()
+    replayed, _ = load_replay(args.backtest_zip)
+    summarize(replayed).to_csv(args.summary_csv, index=False)
 
 
 if __name__ == "__main__":
