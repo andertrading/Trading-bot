@@ -22,6 +22,7 @@ from transaction_costs import estimate_verified_registry_trade_costs
 
 HARD_MAX_RISK_PER_TRADE = 0.01
 HARD_MAX_PORTFOLIO_RISK = 0.03
+_RISK_LIMIT_TOLERANCE_USD = 1e-9
 
 
 def _finite(value):
@@ -918,7 +919,10 @@ def _simulate_portfolio_net(
             post_entry_equity = max(0.0, equity - entry_cost)
             cash_required = sum(notional + opening + closing for _, notional, opening, closing, _ in projected)
             risk_after = open_risk + sum(row[4] for row in projected)
-            if cash_required > available_cash + 1e-9 or risk_after > post_entry_equity * portfolio_pct + 1e-9:
+            if (
+                cash_required > available_cash + 1e-9
+                or risk_after > post_entry_equity * portfolio_pct + _RISK_LIMIT_TOLERANCE_USD
+            ):
                 return False
             return all(
                 row[4] <= (
@@ -981,7 +985,7 @@ def _simulate_portfolio_net(
             current_open_risk_pct = open_risk / equity * 100
             peak_open_risk_pct = max(peak_open_risk_pct, current_open_risk_pct)
             event_risk_breach = (
-                current_open_risk_pct > portfolio_pct * 100 + 1e-10
+                open_risk > equity * portfolio_pct + _RISK_LIMIT_TOLERANCE_USD
             )
         elif open_risk > 0:
             event_risk_breach = True
@@ -1034,7 +1038,7 @@ def _simulate_portfolio_net(
                 current_pct = remaining_risk / equity * 100
                 peak_open_risk_pct = max(peak_open_risk_pct, current_pct)
                 event_risk_breach = event_risk_breach or (
-                    current_pct > portfolio_pct * 100 + 1e-10
+                    remaining_risk > equity * portfolio_pct + _RISK_LIMIT_TOLERANCE_USD
                 )
             elif remaining_risk > 0:
                 event_risk_breach = True

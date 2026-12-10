@@ -489,9 +489,34 @@ class TestPortfolioBacktest(unittest.TestCase):
         )
         self.assertEqual(len(result["trades"]), 2)
         self.assertAlmostEqual(result["summary"]["peak_open_risk_usd"], 998.0 * 0.008)
+        self.assertEqual(result["summary"]["risk_limit_breach_events"], 0)
         self.assertAlmostEqual(
             sum(row["allocated_risk_usd"] for row in result["trades"]), 998.0 * 0.008
         )
+
+    def test_net_stop_risk_reports_breach_after_gap_reduces_equity(self):
+        gap = self.make_trade(
+            entry=100.0, stop=99.0, result_R=-99.0, exit_price=1.0,
+        )
+        gap["exit_reason"] = "STOP_GAP"
+        later = [
+            self.make_trade(
+                asset=asset, stop=50.0, exit_price=150.0, exit_time="2026-01-01T12:00:00Z",
+            )
+            for asset in ("NVDA", "MSFT", "TTWO", "TSLA", "BTC")
+        ]
+        result = simulate_portfolio(
+            [gap, *later], capital_usd=1000.0, reserve_net_stop_risk=True,
+            execution_costs={
+                "venue": "ETORO_REAL",
+                "stock_fee_per_side_usd": 0.0,
+                "crypto_rate_per_side": 0.0,
+                "spread_bps": 0,
+            },
+        )
+        self.assertEqual(len(result["trades"]), 6)
+        self.assertGreater(result["summary"]["peak_open_risk_pct_of_equity"], 3.0)
+        self.assertGreater(result["summary"]["risk_limit_breach_events"], 0)
 
     def test_net_scenario_reports_gross_stop_gap_overruns(self):
         # Stop-gap excess is measured on gross execution loss, before fees.
