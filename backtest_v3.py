@@ -1409,6 +1409,7 @@ def _prepare_candidate(
     index,
     signal,
     asset_type,
+    require_positive_entry_volume=False,
 ):
     """Evalúa los datos de entrada y RR de una candidata."""
 
@@ -1445,6 +1446,16 @@ def _prepare_candidate(
             gap_error,
         )
         return None, gap_error
+
+    if require_positive_entry_volume:
+        volume = pd.to_numeric(df.iloc[entry_index].get("Volume"), errors="coerce")
+        if not np.isfinite(volume) or volume <= 0:
+            _finish_signal_diagnostic(
+                diagnostic,
+                "ENTRY_VOLUME_UNAVAILABLE",
+                "La vela de entrada no tiene volumen positivo verificable",
+            )
+            return None, None
 
     try:
         signal_close = float(signal_row["Close"])
@@ -2076,7 +2087,10 @@ def _simulate_candidate(
 # BACKTEST
 # ---------------------------------------------------------
 
-def run_backtest(asset, ticker, interval, *, history=None, signal_evaluator=None):
+def run_backtest(
+    asset, ticker, interval, *, history=None, signal_evaluator=None,
+    require_positive_entry_volume=False,
+):
     """
     Diagnostica todas las candidatas de cada vela evaluable.
 
@@ -2180,6 +2194,7 @@ def run_backtest(asset, ticker, interval, *, history=None, signal_evaluator=None
             index=i,
             signal=signal,
             asset_type=asset_type,
+            require_positive_entry_volume=require_positive_entry_volume,
         )
 
         if error:

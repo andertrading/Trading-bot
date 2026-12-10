@@ -15,6 +15,8 @@ La comparación de calidad usó un tramo común del primer 50% de filas de cada 
 
 La captura reciente aporta continuidad temporal para BTC, ETH, SOL, XLM y XRP en ese tramo. Para cualquier replay posterior, las velas de volumen cero deben conservarse al medir la cobertura y distinguirse de velas con actividad al evaluar entradas y ejecuciones. La comparación no evalúa rentabilidad ni acredita ejecución en eToro. No se hicieron nuevas consultas a proveedores ni se evaluaron resultados de validación o prueba final.
 
+El motor de backtest permite exigir volumen positivo en la vela de entrada con `run_backtest(..., require_positive_entry_volume=True)`. Conserva la vela en el calendario y registra `ENTRY_VOLUME_UNAVAILABLE` si la entrada prevista coincide con volumen cero o no disponible. La candidata se descarta sin desplazar su entrada. La regla usa el volumen de la vela cerrada como comprobación retrospectiva de ejecución, no como dato disponible al abrirla. Se probó con velas sintéticas. Queda por medir el impacto sobre el histórico y revisar el tratamiento de las salidas.
+
 ## Diagnóstico de entradas en desarrollo
 
 Ejecutar desde la raíz con el CSV del artefacto:
