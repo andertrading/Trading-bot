@@ -40,6 +40,28 @@ def net_stop_exposure(trades, model):
     }
 
 
+def net_target_diagnostics(trades, model):
+    """Measure target feasibility at allocated sizes without reallocating."""
+    positive = 0
+    non_positive = 0
+    positive_net_pnl = 0.0
+    for trade in trades:
+        target = trade["target"]
+        quantity = trade["quantity"]
+        target_cost = _scenario_side_cost(trade["asset"], target * quantity, model)
+        payoff = (target - trade["entry"]) * quantity - trade["entry_cost_usd"] - target_cost
+        if payoff > 0:
+            positive += 1
+            positive_net_pnl += trade["realized_pnl_usd"]
+        else:
+            non_positive += 1
+    return {
+        "positive_net_target_trades": positive,
+        "non_positive_net_target_trades": non_positive,
+        "positive_net_target_subset_pnl_usd_no_reallocation": round(positive_net_pnl, 8),
+    }
+
+
 def audit(backtest_zip):
     replayed, _ = load_replay(backtest_zip)
     closed = replayed.loc[
@@ -74,6 +96,7 @@ def audit(backtest_zip):
                     "broker_scenario": scenario,
                     **portfolio["summary"],
                     **net_stop_exposure(portfolio["trades"], model),
+                    **net_target_diagnostics(portfolio["trades"], model),
                 })
     return pd.DataFrame(rows)
 

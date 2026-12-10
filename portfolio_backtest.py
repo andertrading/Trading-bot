@@ -1064,6 +1064,7 @@ def _simulate_portfolio_net(
                     "score": position["score"],
                     "entry": position["entry"],
                     "stop": position["stop"],
+                    "target": position["target"],
                     "exit_price": position["exit_price"],
                     "result_R": position["result_R"],
                     "exit_reason": position["exit_reason"],
