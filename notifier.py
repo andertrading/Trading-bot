@@ -7,6 +7,17 @@ from config import TELEGRAM_TOKEN, TELEGRAM_CHAT_ID
 logger = logging.getLogger(__name__)
 
 
+def telegram_message_accepted(payload):
+    """Check that Telegram acknowledged the send with a Message result."""
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return False
+    message = payload.get("result")
+    if not isinstance(message, dict):
+        return False
+    message_id = message.get("message_id")
+    return type(message_id) is int and message_id >= 0
+
+
 def send_telegram(message):
     """Envía una alerta a Telegram."""
 
@@ -37,13 +48,13 @@ def send_telegram(message):
 
         result = response.json()
 
-        if not result.get("ok"):
-            logger.error("Telegram rechazó el mensaje.")
+        if not telegram_message_accepted(result):
+            logger.error("Telegram no confirmó la aceptación del mensaje.")
             return False
 
         return True
 
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
         # La URL de Telegram contiene el token en su ruta.
         # Registrar solo el tipo de error evita filtrarlo en los logs.
         logger.error(

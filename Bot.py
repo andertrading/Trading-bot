@@ -60,6 +60,7 @@ from transaction_costs import (
 )
 from asset_economic_eligibility import classify_asset as classify_asset_economic
 from paper_forward import paper_portfolio_snapshot
+from notifier import telegram_message_accepted
 
 
 faulthandler.enable(all_threads=True)
@@ -234,11 +235,8 @@ def send_telegram_message(message):
 
         data = response.json()
 
-        if not data.get("ok", False):
-            logger.error(
-                "TELEGRAM API ERROR | %s",
-                data.get("description", "Unknown error"),
-            )
+        if not telegram_message_accepted(data):
+            logger.error("TELEGRAM MESSAGE NOT CONFIRMED")
             return False
 
         logger.info("TELEGRAM MESSAGE SENT")
@@ -308,11 +306,8 @@ def send_telegram_photo(image_bytes, caption):
 
         data = response.json()
 
-        if not data.get("ok", False):
-            logger.error(
-                "TELEGRAM PHOTO ERROR | %s",
-                data.get("description", "Unknown error"),
-            )
+        if not telegram_message_accepted(data):
+            logger.error("TELEGRAM PHOTO NOT CONFIRMED")
             return False
 
         logger.info("TELEGRAM CHART SENT")

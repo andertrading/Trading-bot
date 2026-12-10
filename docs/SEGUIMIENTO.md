@@ -43,6 +43,8 @@ Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos
 
 ## Evidencia operativa
 
+- El transporte de Telegram exige una respuesta `ok: true` y un resultado con identificador de mensaje entero antes de dar el envío por aceptado. Se probó el contrato de texto y gráfico con respuestas simuladas, incluidos un cuerpo inválido y un rechazo cuya descripción no debe aparecer en los logs. La aceptación de la API no comprueba que el usuario haya recibido o leído el mensaje.
+
 - Se probó en simulación el reintento de la alerta inicial de Telegram. El escáner comprueba que el candidato conserva el identificador de la vela y los niveles de entrada, stop y objetivo de la señal pendiente. Una vela nueva puede generar su propia señal y no hereda el identificador anterior. La prueba usa un transporte simulado. Una respuesta ambigua de Telegram tras aceptar un mensaje sigue sin garantizar entrega exactamente una vez.
 
 - La [cuarta captura programada de eToro](https://github.com/andertrading/Trading-bot/actions/runs/48444985695) reportó cuatro capturas retenidas, cinco cotizaciones frescas y cinco ausentes o rechazadas en esa ejecución. Con cuatro capturas, ningún activo puede alcanzar todavía el mínimo de 100 observaciones del informe por defecto. El informe cuenta cotizaciones por hora de origen y activo, excluye horas con bid/ask contradictorio y muestra cuántos días UTC contienen observaciones. Cien observaciones permiten revisar el spread, pero por sí solas no acreditan diversidad de sesiones, comisiones o precios de ejecución.
