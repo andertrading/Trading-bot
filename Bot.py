@@ -57,6 +57,7 @@ from portfolio import get_portfolio_status, can_add_sized_trade
 from transaction_costs import (
     estimate_verified_registry_trade_costs,
     estimate_verified_registry_unit_costs,
+    estimate_verified_net_target_usd,
 )
 from asset_economic_eligibility import classify_asset as classify_asset_economic
 from paper_forward import paper_portfolio_snapshot
@@ -633,22 +634,11 @@ def _format_sized_net_payoff(candidate, entry, target):
     if not all(math.isfinite(value) and value > 0 for value in (quantity, rate, stop_risk_usd)):
         return None
 
-    estimate = estimate_verified_registry_trade_costs(candidate.get("asset"), entry, target, quantity)
-    if not (
-        isinstance(estimate, dict)
-        and estimate.get("valid") is True
-        and estimate.get("complete") is True
-        and estimate.get("currency") == "USD"
-        and estimate.get("registry_status") == "ELIGIBLE"
-    ):
+    reward_usd = estimate_verified_net_target_usd(candidate.get("asset"), entry, target, quantity, rate)
+    if reward_usd is None:
         return None
-    try:
-        costs_usd = float(estimate["known_costs_total"])
-        reward_usd = (target - entry) * quantity * rate - costs_usd
-        net_rr = reward_usd / stop_risk_usd
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
-    if costs_usd < 0 or not all(math.isfinite(value) for value in (costs_usd, reward_usd, net_rr)):
+    net_rr = reward_usd / stop_risk_usd
+    if not math.isfinite(net_rr):
         return None
 
     return [
@@ -1526,6 +1516,15 @@ def apply_validation_gate(result, portfolio_status):
                 else "La comprobación de riesgo de cartera devolvió un resultado no válido."
             )
             blockers.append(reason)
+        else:
+            net_target = estimate_verified_net_target_usd(
+                result.get("asset"), entry_price, target_price,
+                sizing_result.get("position_size"), sizing_result.get("quote_to_usd"),
+            )
+            if net_target is None:
+                blockers.append("No se pudo verificar el resultado neto estimado al objetivo")
+            elif net_target <= 0:
+                blockers.append("El resultado neto estimado al objetivo no es positivo")
 
     if blockers:
         result["validation_status"] = "BLOCKED"

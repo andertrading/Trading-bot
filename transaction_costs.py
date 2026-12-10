@@ -438,6 +438,28 @@ def estimate_verified_registry_trade_costs(
     return result
 
 
+def estimate_verified_net_target_usd(asset, entry, target, quantity, quote_to_usd, *, registry=None):
+    """Estimate the payoff at a specified target using verified round-trip costs."""
+    if not all(
+        _finite(value) and float(value) > 0
+        for value in (entry, target, quantity, quote_to_usd)
+    ):
+        return None
+    costs = estimate_verified_registry_trade_costs(asset, entry, target, quantity, registry=registry)
+    if not (
+        costs.get("valid") is True
+        and costs.get("complete") is True
+        and costs.get("currency") == "USD"
+        and costs.get("registry_status") == "ELIGIBLE"
+    ):
+        return None
+    total_cost = costs.get("known_costs_total")
+    if not _finite(total_cost) or float(total_cost) < 0:
+        return None
+    payoff = (float(target) - float(entry)) * float(quantity) * float(quote_to_usd) - float(total_cost)
+    return payoff if math.isfinite(payoff) else None
+
+
 def estimate_verified_registry_unit_costs(
     asset,
     entry,

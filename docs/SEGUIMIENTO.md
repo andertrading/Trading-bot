@@ -43,6 +43,8 @@ Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos
 
 ## Evidencia operativa
 
+- El escáner y el libro PAPER con costes verificados comprueban que el objetivo deje un resultado neto positivo para el tamaño candidato. El libro vuelve a calcularlo con el precio de entrada simulado. Si faltan costes verificables, se bloquea por falta de evidencia. Si el resultado al objetivo es cero o negativo, se bloquea por economía de la operación. El diagnóstico bruto conserva su alcance y un objetivo positivo por sí solo no demuestra esperanza matemática positiva.
+
 - El informe de Telegram para una oportunidad aprobada muestra el tamaño simulado, el riesgo neto reservado al stop, el resultado estimado al objetivo tras costes y su cociente. Se usan el tamaño aprobado y los costes verificados del registro. Si falta evidencia, el informe indica que la rentabilidad neta no se puede calcular. La prueba cubre ambos casos con valores simulados. Las cifras dependen de alcanzar los precios de referencia.
 
 - Se alineó la estimación de costes para el cálculo de tamaño con el libro PAPER verificado. La reserva de riesgo usa los costes de entrada y salida al precio de stop. Antes, el escáner valoraba la salida al objetivo mientras el libro la valoraba al stop. Una regresión comprueba que una entrada de USD 100, stop en USD 95 y objetivo en USD 110 solicita el coste para la salida a USD 95. Los saltos de precio se contabilizan aparte al simular el cierre.
