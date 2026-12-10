@@ -19,12 +19,27 @@ DEVELOPMENT_END = pd.Timestamp("2023-10-10T00:00:00Z")
 ASSETS = ("AAPL", "BTC", "ETH", "MSFT", "NVDA", "SOL", "TSLA", "TTWO", "XLM", "XRP")
 
 
-def weekly_trend_pullback(data, asset, timeframe, index):
+def _weekly_decision(data, timeframe, index):
     if timeframe != "1d" or index < 5 or data.index[index] < DEVELOPMENT_START:
+        return False
+    # Compare only current and preceding timestamps. Waiting for the last
+    # observed bar of a week would require knowing whether another is coming.
+    return (
+        data.index[index].isocalendar()[:2] != data.index[index - 1].isocalendar()[:2]
+        and 0 < data.iloc[index]["ATR_PERCENT"] <= strategies.MAX_ATR_PERCENT
+    )
+
+
+def weekly_calendar_control(data, asset, timeframe, index):
+    if not _weekly_decision(data, timeframe, index):
         return {"action": "NO TRADE"}
-    # A week is eligible at its first observed completed daily session.
-    # This decision uses only the preceding bar and the current timestamp.
-    if data.index[index].isocalendar()[:2] == data.index[index - 1].isocalendar()[:2]:
+    return _candidate(data, asset, timeframe, index, [
+        "Control de calendario: primer cierre diario de la semana UTC",
+    ])
+
+
+def weekly_trend_pullback(data, asset, timeframe, index):
+    if not _weekly_decision(data, timeframe, index):
         return {"action": "NO TRADE"}
 
     row = data.iloc[index]
@@ -33,7 +48,6 @@ def weekly_trend_pullback(data, asset, timeframe, index):
         close > row["EMA200"]
         and row["EMA50"] > row["EMA200"]
         and data.iloc[index - 1]["Close"] < close <= data.iloc[index - 5]["Close"]
-        and 0 < row["ATR_PERCENT"] <= strategies.MAX_ATR_PERCENT
     ):
         return {"action": "NO TRADE"}
 
@@ -44,7 +58,7 @@ def weekly_trend_pullback(data, asset, timeframe, index):
     ])
 
 
-def replay_development(archive):
+def replay_development(archive, evaluator=weekly_trend_pullback):
     manifest = json.loads(archive.read("historicos_backtest_v3/manifest.json"))
     metadata = {row["asset"]: row for row in manifest if row["timeframe"] == "1d"}
     trades = []
@@ -62,7 +76,7 @@ def replay_development(archive):
         })
         rows, error = bt.run_backtest(
             asset, details["ticker"], "1d", history=history,
-            signal_evaluator=weekly_trend_pullback,
+            signal_evaluator=evaluator,
         )
         if error:
             raise ValueError(f"{asset}: {error}")
@@ -74,30 +88,34 @@ def replay_development(archive):
     return trades
 
 
-def audit(backtest_zip):
+def audit(backtest_zip, *, include_calendar_control=False):
     with backtest_zip.open("rb") as handle:
         digest = file_digest(handle, "sha256").hexdigest()
     if digest != ARCHIVE_SHA256:
         raise ValueError("Expected the immutable backtest #107 artifact")
-    with ZipFile(backtest_zip) as archive:
-        trades = replay_development(archive)
-
+    evaluators = {"weekly_trend_pullback": weekly_trend_pullback}
+    if include_calendar_control:
+        evaluators["weekly_calendar_control"] = weekly_calendar_control
     costs = {name: assumptions for name, assumptions, _ in _net_portfolio_cost_scenarios()}
     rows = []
-    for scenario in ETORO_SCENARIOS:
-        for spread in SPREADS:
-            result = bt.simulate_portfolio(
-                trades, capital_usd=1_000.0, max_risk_per_trade_pct=0.01,
-                max_portfolio_risk_pct=0.03,
-                execution_costs={**costs[scenario], "spread_bps": spread},
-                reserve_net_stop_risk=True,
-            )
-            rows.append({
-                "evaluation_period": "DEVELOPMENT_ONLY",
-                "costs_verified": False,
-                "broker_scenario": scenario,
-                **result["summary"],
-            })
+    with ZipFile(backtest_zip) as archive:
+        for strategy, evaluator in evaluators.items():
+            trades = replay_development(archive, evaluator)
+            for scenario in ETORO_SCENARIOS:
+                for spread in SPREADS:
+                    result = bt.simulate_portfolio(
+                        trades, capital_usd=1_000.0, max_risk_per_trade_pct=0.01,
+                        max_portfolio_risk_pct=0.03,
+                        execution_costs={**costs[scenario], "spread_bps": spread},
+                        reserve_net_stop_risk=True,
+                    )
+                    rows.append({
+                        "strategy": strategy,
+                        "evaluation_period": "DEVELOPMENT_ONLY",
+                        "costs_verified": False,
+                        "broker_scenario": scenario,
+                        **result["summary"],
+                    })
     return pd.DataFrame(rows)
 
 
@@ -105,8 +123,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backtest_zip", type=Path)
     parser.add_argument("summary_csv", type=Path)
+    parser.add_argument("--calendar-control", action="store_true", help="Add the fixed weekly calendar control")
     args = parser.parse_args()
-    audit(args.backtest_zip).to_csv(args.summary_csv, index=False)
+    audit(args.backtest_zip, include_calendar_control=args.calendar_control).to_csv(args.summary_csv, index=False)
 
 
 if __name__ == "__main__":
