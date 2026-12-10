@@ -25,6 +25,12 @@ HARD_MAX_PORTFOLIO_RISK = 0.03
 _RISK_LIMIT_TOLERANCE_USD = 1e-9
 
 
+def _exceeds_net_portfolio_risk(open_risk, equity, portfolio_pct):
+    limit = equity * portfolio_pct + _RISK_LIMIT_TOLERANCE_USD
+    # Re-summing open positions can round differently from the admission projection.
+    return open_risk > limit and not math.isclose(open_risk, limit, rel_tol=1e-14)
+
+
 def _finite(value):
     if isinstance(value, bool):
         return False
@@ -984,9 +990,7 @@ def _simulate_portfolio_net(
         if equity > 0:
             current_open_risk_pct = open_risk / equity * 100
             peak_open_risk_pct = max(peak_open_risk_pct, current_open_risk_pct)
-            event_risk_breach = (
-                open_risk > equity * portfolio_pct + _RISK_LIMIT_TOLERANCE_USD
-            )
+            event_risk_breach = _exceeds_net_portfolio_risk(open_risk, equity, portfolio_pct)
         elif open_risk > 0:
             event_risk_breach = True
 
@@ -1037,8 +1041,8 @@ def _simulate_portfolio_net(
             if equity > 0:
                 current_pct = remaining_risk / equity * 100
                 peak_open_risk_pct = max(peak_open_risk_pct, current_pct)
-                event_risk_breach = event_risk_breach or (
-                    remaining_risk > equity * portfolio_pct + _RISK_LIMIT_TOLERANCE_USD
+                event_risk_breach = event_risk_breach or _exceeds_net_portfolio_risk(
+                    remaining_risk, equity, portfolio_pct
                 )
             elif remaining_risk > 0:
                 event_risk_breach = True
