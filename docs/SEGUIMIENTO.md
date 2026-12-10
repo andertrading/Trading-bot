@@ -83,6 +83,16 @@ La comparación se extendió a las siete estrategias con operaciones diarias cer
 
 El informe mantiene las reglas de selección y las salidas archivadas. Modela el tamaño y los costes hipotéticos. La columna de exceso de riesgo registra eventos sobre el equity observado, incluidos cambios posteriores al cierre de otras posiciones, y requiere mantención de su contexto para interpretarla. No se usó validación ni el período final reservado.
 
+## Hipótesis semanal de retroceso en tendencia
+
+```sh
+python -m research.weekly_trend_pullback resultados-backtest-v3.zip development_weekly_trend_pullback.csv
+```
+
+La decisión se fijó antes de calcular resultados. En el primer cierre diario de cada semana UTC, se considera compra si EMA50 supera a EMA200, el cierre supera a EMA200, el cierre ha subido respecto a la sesión anterior y sigue igual o por debajo del cierre de hace cinco sesiones. Se conserva el tope de volatilidad del 5%, puntuación 85, stop a 1,5 ATR y objetivo a 3 ATR. El motor aplica sus reglas de entrada y salida, evita solapamiento por activo y exige hasta 60 barras disponibles para resolver cada candidata antes del corte. Los datos anteriores al desarrollo solo inicializan indicadores.
+
+El replay verificó el SHA-256 del artefacto #107. Se recortaron las series antes de calcular indicadores al 10 de octubre de 2023 a las 00:00 UTC, y la evaluación empezó el 11 de agosto de 2020. Los ocho escenarios eToro de la cartera con reserva neta admitieron 21 operaciones. Todos perdieron. El resultado más favorable fue −USD 25,93 con USD 1 por lado en acciones y 0 pb de spread. Con USD 2 por lado y 20 pb, perdió USD 71,04. La hipótesis se descarta para esta fase y los períodos de validación y prueba final quedan reservados.
+
 ## Evidencia operativa
 
 - El [contraste de costes de eToro](../PRICE_ADJUSTMENTS_AND_ETORO_COSTS.md#archived-etoro-opening-cost-evidence) amplió la evidencia a 48 estimaciones de apertura de cuatro fechas, con integridad del artefacto verificada. El componente de comisión reportado se repitió para el mismo nominal de USD 100. Ningún registro confirma el coste de ida y vuelta. Se reutilizaron informes existentes y no se cambió la elegibilidad económica.

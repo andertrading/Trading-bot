@@ -2076,7 +2076,7 @@ def _simulate_candidate(
 # BACKTEST
 # ---------------------------------------------------------
 
-def run_backtest(asset, ticker, interval):
+def run_backtest(asset, ticker, interval, *, history=None, signal_evaluator=None):
     """
     Diagnostica todas las candidatas de cada vela evaluable.
 
@@ -2087,11 +2087,12 @@ def run_backtest(asset, ticker, interval):
     if interval not in PERIODS:
         return [], "Temporalidad no admitida"
 
-    data = download_history(
+    data = history if history is not None else download_history(
         ticker,
         interval,
         asset=asset,
     )
+    evaluator = signal_evaluator or evaluate_signal_at
 
     if data is None:
         return [], DOWNLOAD_ERRORS.get(
@@ -2158,7 +2159,7 @@ def run_backtest(asset, ticker, interval):
     last_evaluable_index = len(df) - max_bars - 1
 
     for i in range(MIN_BARS - 1, last_evaluable_index + 1):
-        signal = evaluate_signal_at(
+        signal = evaluator(
             data=df,
             asset=asset,
             timeframe=interval,
