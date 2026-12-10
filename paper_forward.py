@@ -19,6 +19,7 @@ from config import (
     MIN_REMAINING_RISK_FRACTION,
 )
 from data_engine import is_last_intraday_session_bar
+from transaction_costs import estimate_verified_net_target_usd
 
 PAPER_SCHEMA_VERSION = 1
 DEFAULT_INITIAL_CAPITAL_USD = 1000.0
@@ -954,7 +955,26 @@ def process_signal_bar(
                                 float(cost_sizing["estimated_round_trip_costs_usd"])
                                 if cost_sizing else 0.0
                             )
-                            if reserved + risk_to_reserve > capital_base * max_portfolio_risk + 1e-9:
+                            net_target = None
+                            if cost_sizing:
+                                net_target = estimate_verified_net_target_usd(
+                                    str(signal.get("asset") or ""), fill, target, quantity,
+                                    cost_sizing["quote_to_usd"], registry=economic_registry,
+                                )
+                            if cost_sizing and net_target is None:
+                                trade.update({
+                                    "status": "REJECTED_COSTS_UNVERIFIED",
+                                    "costs_blockers": ["net_target_cost_unverified"],
+                                    "completed_at": timestamp.isoformat(),
+                                })
+                            elif net_target is not None and net_target <= 0:
+                                trade.update({
+                                    "status": "REJECTED_EXECUTION_RR",
+                                    "rejection_reason": "non_positive_net_target",
+                                    "estimated_net_target_usd": net_target,
+                                    "completed_at": timestamp.isoformat(),
+                                })
+                            elif reserved + risk_to_reserve > capital_base * max_portfolio_risk + 1e-9:
                                 trade.update({"status": "REJECTED_PORTFOLIO_RISK",
                                               "completed_at": timestamp.isoformat()})
                             elif cash_reserved_before + cash_reserved > capital_base + 1e-9:

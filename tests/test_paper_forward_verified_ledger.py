@@ -75,6 +75,26 @@ class VerifiedPaperLedgerTests(unittest.TestCase):
         self.assertAlmostEqual(trade["risk_reserved_usd"], 2.5, places=7)
         self.assertGreater(trade["estimated_stop_costs_usd"], 1.0)
 
+    def test_verified_entry_rejects_a_target_consumed_by_costs(self):
+        state = new_paper_state()
+        registry = complete_registry()
+        registry["assets"]["CSPX"]["fees"]["entry"]["value"] = 2.0
+        completed_bar = bar("2026-11-22T10:15:00+00:00", 99, 101, 98, 100)
+
+        process_signal_bar(
+            state, signal(), completed_bar,
+            require_verified_costs=True, economic_registry=registry,
+        )
+        trade = state["trades"]["verified"]
+        self.assertEqual(trade["status"], "REJECTED_EXECUTION_RR")
+        self.assertEqual(trade["rejection_reason"], "non_positive_net_target")
+        self.assertLess(trade["estimated_net_target_usd"], 0)
+        self.assertEqual(paper_summary(state)["open_risk_usd"], 0.0)
+
+        gross_only = new_paper_state()
+        process_signal_bar(gross_only, signal(), completed_bar)
+        self.assertEqual(gross_only["trades"]["verified"]["status"], "OPEN")
+
     def test_unverified_asset_cannot_open_in_verified_cost_mode(self):
         state = new_paper_state()
         process_signal_bar(

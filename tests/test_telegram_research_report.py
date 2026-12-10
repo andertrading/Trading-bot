@@ -91,10 +91,10 @@ class TestTelegramResearchReport(unittest.TestCase):
             "valid": True, "complete": True, "currency": "USD",
             "registry_status": "ELIGIBLE", "known_costs_total": 1.2,
         }
-        with patch.object(Bot, "estimate_verified_registry_trade_costs", return_value=costs) as estimate:
+        with patch("transaction_costs.estimate_verified_registry_trade_costs", return_value=costs) as estimate:
             report = Bot.build_telegram_messages(self.scan)[1]
 
-        estimate.assert_called_once_with("NVDA", 180.0, 183.6, 2.0)
+        estimate.assert_called_once_with("NVDA", 180.0, 183.6, 2.0, registry=None)
         self.assertIn("Riesgo neto estimado al stop: 4.00 USD", report)
         self.assertIn("Resultado neto estimado al objetivo: 6.00 USD", report)
         self.assertIn("Ratio beneficio/riesgo neto estimado: 1.50", report)

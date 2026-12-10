@@ -980,10 +980,17 @@ class TestBotValidation(unittest.TestCase):
             }),
             patch.object(Bot, "estimate_verified_registry_unit_costs", return_value=unit_costs) as estimate,
             patch.object(Bot, "calculate_position_size", return_value=sizing) as calculate,
+            patch.object(Bot, "estimate_verified_net_target_usd", side_effect=[10.0, -0.5]) as net_target,
         ):
             result = Bot.apply_validation_gate(candidate, portfolio)
             invalid_target = Bot.apply_validation_gate({**candidate, "target": None}, portfolio)
+            unprofitable = Bot.apply_validation_gate(candidate, portfolio)
 
+        self.assertEqual(unprofitable["validation_status"], "BLOCKED")
+        self.assertIn("El resultado neto estimado al objetivo no es positivo",
+                      unprofitable["validation_reasons"])
+        self.assertEqual(net_target.call_count, 2)
+        net_target.assert_called_with("AAPL", 100.0, 110.0, 1.25, 1.0)
         self.assertEqual(invalid_target["validation_status"], "BLOCKED")
         self.assertIn("El objetivo debe ser un precio válido y superior a la entrada",
                       invalid_target["validation_reasons"])
@@ -991,8 +998,10 @@ class TestBotValidation(unittest.TestCase):
         self.assertTrue(result["tradable"])
         self.assertEqual(result["sizing_result"], sizing)
         self.assertTrue(result["portfolio_admission"]["allowed"])
-        estimate.assert_called_once_with("AAPL", 100.0, 95.0)
-        calculate.assert_called_once_with(
+        self.assertEqual(estimate.call_count, 2)
+        self.assertEqual(calculate.call_count, 2)
+        estimate.assert_called_with("AAPL", 100.0, 95.0)
+        calculate.assert_called_with(
             entry=100.0,
             stop=95.0,
             score=85,
