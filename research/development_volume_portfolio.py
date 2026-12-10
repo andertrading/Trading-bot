@@ -62,7 +62,7 @@ def net_target_diagnostics(trades, model):
     }
 
 
-def audit(backtest_zip, *, all_daily=False):
+def audit(backtest_zip, *, all_daily=False, leave_one_asset_out=False):
     replayed, _ = load_replay(backtest_zip)
     daily = replayed.loc[replayed["timeframe"].eq("1d")]
     if not all_daily:
@@ -80,25 +80,34 @@ def audit(backtest_zip, *, all_daily=False):
     scenarios = {name: assumptions for name, assumptions, _ in _net_portfolio_cost_scenarios()}
     rows = []
     for strategy, strategy_trades in cohort.groupby("strategy"):
-        records = strategy_trades.to_dict("records")
-        for scenario in ETORO_SCENARIOS:
-            for spread in SPREADS:
-                model = {**scenarios[scenario], "spread_bps": spread}
-                for reserve_net_stop_risk in (False, True):
-                    portfolio = simulate_portfolio(
-                        records, capital_usd=CAPITAL_USD,
-                        max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03,
-                        execution_costs=model, reserve_net_stop_risk=reserve_net_stop_risk,
-                    )
-                    rows.append({
-                        "strategy": strategy,
-                        "evaluation_period": "DEVELOPMENT_ONLY",
-                        "costs_verified": False,
-                        "broker_scenario": scenario,
-                        **portfolio["summary"],
-                        **net_stop_exposure(portfolio["trades"], model),
-                        **net_target_diagnostics(portfolio["trades"], model),
-                    })
+        cohorts = [(None, strategy_trades)]
+        if leave_one_asset_out:
+            cohorts.extend([
+                (asset, strategy_trades.loc[strategy_trades["asset"].ne(asset)])
+                for asset in sorted(strategy_trades["asset"].unique())
+            ])
+        for omitted_asset, subset in cohorts:
+            records = subset.to_dict("records")
+            risk_modes = (True,) if leave_one_asset_out else (False, True)
+            for scenario in ETORO_SCENARIOS:
+                for spread in SPREADS:
+                    model = {**scenarios[scenario], "spread_bps": spread}
+                    for reserve_net_stop_risk in risk_modes:
+                        portfolio = simulate_portfolio(
+                            records, capital_usd=CAPITAL_USD,
+                            max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03,
+                            execution_costs=model, reserve_net_stop_risk=reserve_net_stop_risk,
+                        )
+                        rows.append({
+                            "strategy": strategy,
+                            **({"omitted_asset": omitted_asset} if leave_one_asset_out else {}),
+                            "evaluation_period": "DEVELOPMENT_ONLY",
+                            "costs_verified": False,
+                            "broker_scenario": scenario,
+                            **portfolio["summary"],
+                            **net_stop_exposure(portfolio["trades"], model),
+                            **net_target_diagnostics(portfolio["trades"], model),
+                        })
     return pd.DataFrame(rows)
 
 
@@ -106,9 +115,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backtest_zip", type=Path)
     parser.add_argument("summary_csv", type=Path)
-    parser.add_argument("--all-daily", action="store_true", help="Compare every archived daily strategy")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--all-daily", action="store_true", help="Compare every archived daily strategy")
+    scope.add_argument(
+        "--leave-one-asset-out", action="store_true",
+        help="Replay volume breakout with net stop risk, omitting each asset in turn",
+    )
     args = parser.parse_args()
-    audit(args.backtest_zip, all_daily=args.all_daily).to_csv(args.summary_csv, index=False)
+    audit(
+        args.backtest_zip, all_daily=args.all_daily,
+        leave_one_asset_out=args.leave_one_asset_out,
+    ).to_csv(args.summary_csv, index=False)
 
 
 if __name__ == "__main__":

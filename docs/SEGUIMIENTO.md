@@ -85,6 +85,14 @@ El informe mantiene las reglas de selección y las salidas archivadas. Modela el
 
 El simulador con costes comprueba el límite en USD con la tolerancia de dimensionamiento y admite el redondeo de la suma de posiciones abiertas. En los 112 escenarios de desarrollo, los avisos pasaron de 150 a cero y el resto de columnas coincidió con la ejecución anterior. Una prueba con un salto de precio comprueba que un exceso real tras una caída del equity sigue generando un aviso.
 
+### Sensibilidad de la ruptura por volumen al excluir un activo
+
+```sh
+python -m research.development_volume_portfolio resultados-backtest-v3.zip development_volume_concentration.csv --leave-one-asset-out
+```
+
+Con el artefacto #107, se repitieron los ocho escenarios de reserva neta usando la cohorte completa y excluyendo cada uno de los seis activos por turno. Cada cartera vuelve a calcular tamaños y efectivo desde USD 1.000. Con USD 1 por lado y 20 pb de spread, la cohorte completa ganó USD 7,58 en 22 operaciones. Sin AAPL perdió USD 7,96 en 17, y sin TSLA perdió USD 5,38 en 19. Sin AAPL fue negativa incluso con 0 pb de spread. Con USD 2 por lado, las siete carteras perdieron en los cuatro niveles de spread. No se usaron las exclusiones para elegir activos. Estos resultados no justifican promover la regla a validación y el período final reservado sigue intacto.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
