@@ -278,6 +278,26 @@ class ScheduledScanTests(unittest.TestCase):
         self.assertIn("paper_forward_15m", store.state)
         self.assertIn("paper_forward_15m_verified", store.state)
 
+    def test_summary_distinguishes_valid_data_from_unavailable_data(self):
+        results = [
+            {"asset": "TTWO", "timeframe": "1d", "action": "NO TRADE", "data_valid": False},
+            {"asset": "BTC", "timeframe": "1d", "action": "NO TRADE", "data_valid": True},
+            {"asset": "AAPL", "timeframe": "1d", "action": "NO TRADE", "market_closed": True},
+            {"asset": "MSFT", "timeframe": "1d", "action": "NO TRADE",
+             "market_closed": True, "data_valid": True},
+        ]
+        scan = {**self.scan, "analyses_completed": len(results), "results": results}
+        with patch.object(scheduled_scan, "UpstashSignalStateStore", MemoryStore), patch.object(
+            scheduled_scan.Bot, "run_scan", return_value=scan
+        ):
+            summary = scheduled_scan.run_scheduled_scan("1d")
+
+        self.assertEqual(summary["analyses_completed"], 4)
+        self.assertEqual(summary["data_valid_count"], 2)
+        self.assertEqual(summary["data_valid_assets"], ["BTC", "MSFT"])
+        self.assertEqual(summary["data_invalid_assets"], ["TTWO"])
+        self.assertEqual(summary["market_closed_without_data_assets"], ["AAPL"])
+
     def test_daily_scan_does_not_read_or_overwrite_intraday_paper_ledger(self):
         store = MemoryStore("url", "token")
         intraday_paper = new_paper_state()
