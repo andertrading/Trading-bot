@@ -88,14 +88,14 @@ def _nearest_rank(values: list[Decimal], percentile: Decimal) -> Decimal:
     return ordered[index]
 
 
-def _capture_session(symbol: str, captured_at: datetime) -> str:
-    """Classify a capture by the exchange calendar, independent of broker quotes."""
+def _market_session_at(symbol: str, instant: datetime) -> str:
+    """Classify an instant by the exchange calendar."""
     if _market_calendar_name(symbol) == "24/7":
         return "continuous"
     calendar = _exchange_calendar_for_asset(symbol)
     if calendar is None:
         return "unknown"
-    timestamp = pd.Timestamp(captured_at)
+    timestamp = pd.Timestamp(instant)
     date = timestamp.tz_convert("UTC").tz_localize(None).normalize()
     if not calendar.first_session <= date <= calendar.last_session:
         return "unknown"
@@ -105,6 +105,19 @@ def _capture_session(symbol: str, captured_at: datetime) -> str:
     ):
         return "regular"
     return "outside_regular"
+
+
+def _spread_statistics(quotes: dict[datetime, Decimal], min_samples: int) -> dict:
+    spreads = list(quotes.values())
+    count = len(spreads)
+    return {
+        "status": "READY_FOR_SPREAD_REVIEW" if count >= min_samples else "INSUFFICIENT_SAMPLE",
+        "fresh_realtime_samples": count,
+        "fresh_quote_days_utc": len({timestamp.date() for timestamp in quotes}),
+        "median_spread_bps": format(_median(spreads), "f") if spreads else None,
+        "p90_spread_bps": format(_nearest_rank(spreads, Decimal("0.90")), "f") if spreads else None,
+        "max_spread_bps": format(max(spreads), "f") if spreads else None,
+    }
 
 
 def summarize_quote_snapshots(
@@ -144,7 +157,7 @@ def summarize_quote_snapshots(
             })
             item["capture_count"] += 1
             session = item["coverage_by_capture_session"].setdefault(
-                _capture_session(symbol, captured_at),
+                _market_session_at(symbol, captured_at),
                 {"captures": 0, "fresh_realtime_captures": 0,
                  "last_session_not_executable": 0, "missing_or_rejected": 0},
             )
@@ -170,21 +183,29 @@ def summarize_quote_snapshots(
             for timestamp, quotes in by_timestamp.items()
             if len(quotes) == 1
         }
-        spreads = list(unambiguous_quotes.values())
-        count = len(spreads)
+        calendar_name = _market_calendar_name(symbol)
+        expected_session = (
+            "continuous" if calendar_name == "24/7"
+            else "regular" if calendar_name is not None
+            else "unknown"
+        )
+        quotes_by_session = {expected_session: {}}
+        for timestamp, spread in unambiguous_quotes.items():
+            session_name = _market_session_at(symbol, timestamp)
+            quotes_by_session.setdefault(session_name, {})[timestamp] = spread
+
         assets_report[symbol] = {
-            "status": "READY_FOR_SPREAD_REVIEW" if count >= min_samples else "INSUFFICIENT_SAMPLE",
-            "fresh_realtime_samples": count,
+            **_spread_statistics(unambiguous_quotes, min_samples),
             "fresh_realtime_captures": item["fresh_capture_count"],
-            "conflicting_quote_timestamps": len(by_timestamp) - count,
-            "fresh_quote_days_utc": len({timestamp.date() for timestamp in unambiguous_quotes}),
+            "conflicting_quote_timestamps": len(by_timestamp) - len(unambiguous_quotes),
             "capture_count": item["capture_count"],
             "coverage_by_capture_session": item["coverage_by_capture_session"],
+            "spread_statistics_by_quote_session": {
+                name: _spread_statistics(quotes, min_samples)
+                for name, quotes in sorted(quotes_by_session.items())
+            },
             "last_session_not_executable": item["last_session_count"],
             "missing_or_rejected": item["missing_or_rejected_count"],
-            "median_spread_bps": format(_median(spreads), "f") if spreads else None,
-            "p90_spread_bps": format(_nearest_rank(spreads, Decimal("0.90")), "f") if spreads else None,
-            "max_spread_bps": format(max(spreads), "f") if spreads else None,
         }
 
     ordered_times = sorted(captured_times)

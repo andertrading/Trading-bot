@@ -104,6 +104,30 @@ class QuoteTapeReportTests(unittest.TestCase):
         unknown = report["assets"]["UNKNOWN"]["coverage_by_capture_session"]
         self.assertEqual(unknown["unknown"]["captures"], 1)
 
+    def test_spread_stratification_uses_quote_time_and_its_own_sample_count(self):
+        quote = {
+            "status": "FRESH_REALTIME", "actionable_quote": True,
+            "quote_timestamp": "2026-11-27T17:59:59Z", "quote_age_seconds": 1,
+            "bid": "99.95", "ask": "100.05", "spread_bps": "10",
+        }
+        snapshots = [
+            make_snapshot("2026-11-27T18:00:00Z", {"AAPL": quote}),
+            make_snapshot("2026-11-27T18:00:02Z", {
+                "AAPL": {**quote, "quote_timestamp": "2026-11-27T18:00:01Z",
+                         "bid": "99.5", "ask": "100.5", "spread_bps": "100"},
+            }),
+        ]
+        asset = summarize_quote_snapshots(snapshots, min_samples=2)["assets"]["AAPL"]
+        self.assertEqual(asset["status"], "READY_FOR_SPREAD_REVIEW")
+        self.assertEqual(asset["median_spread_bps"], "55")
+        self.assertEqual(asset["coverage_by_capture_session"]["outside_regular"]["captures"], 2)
+
+        stats = asset["spread_statistics_by_quote_session"]
+        self.assertEqual(stats["regular"]["fresh_realtime_samples"], 1)
+        self.assertEqual(stats["regular"]["median_spread_bps"], "10")
+        self.assertEqual(stats["regular"]["status"], "INSUFFICIENT_SAMPLE")
+        self.assertEqual(stats["outside_regular"]["median_spread_bps"], "100")
+
     def test_snapshot_payload_tampering_is_rejected(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
             "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "5"},
