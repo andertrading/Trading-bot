@@ -41,6 +41,16 @@ Se mantuvo fijo el RR 1,5 y se auditaron ocho combinaciones eToro de comisión y
 
 Se remuestrearon las 166 semanas de desarrollo en bloques circulares compartidos entre activos, incluyendo semanas vacías y usando las mismas extracciones para la población filtrada y la referencia. Con bloques de cuatro semanas, el intervalo percentil descriptivo al 95% de la media filtrada fue [−3,11; +6,12] USD y el de su diferencia frente a la referencia [−2,09; +5,81] USD en el escenario anterior. Con ocho semanas ambos intervalos también cruzaron cero. La repetición por semanas conserva parte de la dependencia, pero no convierte este análisis exploratorio en una prueba confirmatoria ni determina cuántas operaciones son independientes. **No se promueve RR 1,5 a validación.**
 
+## Cribado de estrategias diarias sin umbral de RR neto
+
+```sh
+python -m research.development_daily_strategy_screen resultados-backtest-v3.zip development_daily_strategy_screen.csv
+```
+
+Se reutilizaron las operaciones cerradas en desarrollo del [backtest #107](https://github.com/andertrading/Trading-bot/actions/runs/48434548347) sin ajustar parámetros ni imponer el RR 1,5. El criterio exploratorio exige al menos 100 operaciones por estrategia y escenario, media neta positiva en ambas mitades del calendario y media positiva tras excluir individualmente cualquier activo. Debe cumplirse con USD 1 y USD 2 por lado en acciones, cripto al 1% por lado y spreads de 0, 5, 10 y 20 pb. El mínimo de 100 sirve como filtro de tamaño de muestra, sin implicar independencia estadística. Los resultados son escenarios hipotéticos calculados por operación y no incorporan asignación de cartera.
+
+Ninguna de las siete estrategias con operaciones cerradas pasó. Seis tuvieron media neta negativa en los ocho escenarios. La ruptura diaria confirmada por volumen tuvo media positiva en ambas mitades y en los ocho escenarios, pero solo registró **22 operaciones** en seis activos (14 en la primera mitad y 8 en la segunda). Con USD 2 por lado y 20 pb, la media global fue +0,43 USD, la de la segunda mitad fue +0,06 USD y la peor media al retirar un activo fue −0,89 USD. La estrategia queda como hipótesis de investigación. La muestra y la concentración impiden promoverla a validación confirmatoria.
+
 ## Evidencia operativa
 
 - El escáner y el libro PAPER con costes verificados comprueban que el objetivo deje un resultado neto positivo para el tamaño candidato. El libro vuelve a calcularlo con el precio de entrada simulado. Si faltan costes verificables, se bloquea por falta de evidencia. Si el resultado al objetivo es cero o negativo, se bloquea por economía de la operación. El diagnóstico bruto conserva su alcance y un objetivo positivo por sí solo no demuestra esperanza matemática positiva.
