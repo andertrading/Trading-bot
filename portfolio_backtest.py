@@ -716,6 +716,7 @@ def _simulate_portfolio_net(
     max_risk_per_trade_pct=None,
     economic_registry=None,
     execution_costs=None,
+    reserve_net_stop_risk=False,
 ):
     """Run a separate hypothetical net-equity allocation simulation.
 
@@ -809,6 +810,9 @@ def _simulate_portfolio_net(
     result = _empty_result(capital)
     result["summary"]["trades_considered"] = len(all_trades)
     result["summary"]["portfolio_risk_limit_pct"] = portfolio_pct * 100
+    result["summary"]["allocation_stop_risk_basis"] = (
+        "NET_INCLUDING_MODELED_COSTS" if reserve_net_stop_risk else "GROSS_BEFORE_COSTS"
+    )
     result["summary"]["gross_ending_equity_usd"] = gross["summary"]["ending_equity_usd"]
     result["summary"]["gross_pnl_usd"] = gross["summary"]["gross_pnl_usd"]
     result["summary"]["gross_trades_accepted"] = gross["summary"]["trades_accepted"]
@@ -884,62 +888,45 @@ def _simulate_portfolio_net(
             0.0, equity_for_limits * portfolio_pct - open_risk
         )
 
-        requests = []
-        for item in batch:
-            requested_risk = equity_for_limits * float(item["requested_risk_pct"])
-            requested_quantity = requested_risk / float(item["risk_per_unit"])
-            requested_notional = float(item["entry"]) * requested_quantity
-            requests.append((item, requested_risk, requested_notional))
-
-        total_requested_risk = sum(row[1] for row in requests)
+        requests = [
+            (item, equity_for_limits * float(item["requested_risk_pct"]))
+            for item in batch
+        ]
+        total_requested_risk = sum(requested_risk for _, requested_risk in requests)
         risk_factor = (
             min(1.0, available_risk / total_requested_risk)
             if total_requested_risk > 0 else 0.0
         )
 
-        def projected_costs(factor):
-            entry_cost = 0.0
-            exit_cost = 0.0
-            notional = 0.0
-            for item, requested_risk, _ in requests:
-                quantity = (
-                    requested_risk * factor / float(item["risk_per_unit"])
-                )
-                entry_notional = float(item["entry"]) * quantity
-                # The planned target is known at entry and bounds the exit
-                # price in this simulator. Reserve the closing side at that
-                # notional; fall back to entry only for legacy test/input rows.
-                exit_reference_price = (
-                    float(item["target"])
-                    if item.get("target") is not None
-                    else float(item["entry"])
-                )
-                exit_reference_notional = exit_reference_price * quantity
-                notional += entry_notional
-                entry_cost += _scenario_side_cost(
-                    item["asset"], entry_notional, execution_costs
-                )
-                exit_cost += _scenario_side_cost(
-                    item["asset"], exit_reference_notional, execution_costs
-                )
-            return notional, entry_cost, exit_cost
+        def project_allocation(item, gross_risk):
+            quantity = gross_risk / float(item["risk_per_unit"])
+            notional = float(item["entry"]) * quantity
+            entry_cost = _scenario_side_cost(item["asset"], notional, execution_costs)
+            # Cash covers the closing cost at the planned target. The target
+            # is known at entry and bounds exit prices in this simulator.
+            exit_reference = float(item["target"] or item["entry"])
+            exit_cost = _scenario_side_cost(item["asset"], exit_reference * quantity, execution_costs)
+            reserved_risk = gross_risk
+            if reserve_net_stop_risk:
+                stop_cost = _scenario_side_cost(item["asset"], float(item["stop"]) * quantity, execution_costs)
+                reserved_risk += entry_cost + stop_cost
+            return quantity, notional, entry_cost, exit_cost, reserved_risk
 
         def feasible(factor):
-            notional, entry_cost, exit_cost = projected_costs(factor)
-            post_entry_equity = equity - entry_cost
-            risk_after = open_risk + total_requested_risk * factor
-            cash_ok = (
-                notional + entry_cost + exit_cost <= available_cash + 1e-9
+            projected = [project_allocation(item, risk * factor) for item, risk in requests]
+            entry_cost = sum(row[2] for row in projected)
+            post_entry_equity = max(0.0, equity - entry_cost)
+            cash_required = sum(notional + opening + closing for _, notional, opening, closing, _ in projected)
+            risk_after = open_risk + sum(row[4] for row in projected)
+            if cash_required > available_cash + 1e-9 or risk_after > post_entry_equity * portfolio_pct + 1e-9:
+                return False
+            return all(
+                row[4] <= (
+                    min(requested, post_entry_equity * trade_pct) if reserve_net_stop_risk
+                    else post_entry_equity * trade_pct
+                ) + 1e-9
+                for (_, requested), row in zip(requests, projected)
             )
-            portfolio_risk_ok = (
-                risk_after <= max(0.0, post_entry_equity) * portfolio_pct + 1e-9
-            )
-            trade_risk_ok = all(
-                requested_risk * factor
-                <= max(0.0, post_entry_equity) * trade_pct + 1e-9
-                for _, requested_risk, _ in requests
-            )
-            return cash_ok and portfolio_risk_ok and trade_risk_ok
 
         low, high = 0.0, risk_factor
         if high > 0 and feasible(high):
@@ -954,9 +941,9 @@ def _simulate_portfolio_net(
             allocation_factor = low
 
         new_positions = []
-        for item, requested_risk, _ in requests:
-            allocated_risk = requested_risk * allocation_factor
-            if allocated_risk <= 1e-12:
+        for item, requested_risk in requests:
+            gross_risk = requested_risk * allocation_factor
+            if gross_risk <= 1e-12:
                 rejected.append({
                     "source_index": item["source_index"],
                     "asset": item["asset"],
@@ -964,24 +951,13 @@ def _simulate_portfolio_net(
                     "reason": "net_risk_or_cash_limit",
                 })
                 continue
-            quantity = allocated_risk / float(item["risk_per_unit"])
-            entry_notional = float(item["entry"]) * quantity
-            entry_cost = _scenario_side_cost(
-                item["asset"], entry_notional, execution_costs
-            )
-            # Reserve at the planned target, the maximum exit price in this
-            # simulator. The actual exit charge is recalculated at close.
-            exit_reference_price = (
-                float(item["target"])
-                if item.get("target") is not None
-                else float(item["entry"])
-            )
-            reserved_exit_cost = _scenario_side_cost(
-                item["asset"], exit_reference_price * quantity, execution_costs
+            quantity, entry_notional, entry_cost, reserved_exit_cost, allocated_risk = project_allocation(
+                item, gross_risk
             )
             position = {
                 **item,
                 "allocated_risk_usd": allocated_risk,
+                "gross_stop_risk_usd": gross_risk,
                 "quantity": quantity,
                 "notional_usd": entry_notional,
                 "allocation_factor": allocation_factor,
@@ -1038,7 +1014,7 @@ def _simulate_portfolio_net(
             position["realized_pnl_usd"] = net_trade_pnl
             position["status"] = "CLOSED"
             position["loss_beyond_planned_gross_stop_risk_usd"] = max(
-                0.0, -gross_pnl - position["allocated_risk_usd"]
+                0.0, -gross_pnl - position["gross_stop_risk_usd"]
             )
             position["exceeded_planned_gross_stop_risk"] = (
                 position["loss_beyond_planned_gross_stop_risk_usd"] > 1e-10
@@ -1093,6 +1069,7 @@ def _simulate_portfolio_net(
                     "exit_reason": position["exit_reason"],
                     "requested_risk_pct": position["requested_risk_pct"],
                     "allocated_risk_usd": round(position["allocated_risk_usd"], 8),
+                    "gross_stop_risk_usd": round(position["gross_stop_risk_usd"], 8),
                     "quantity": round(position["quantity"], 10),
                     "notional_usd": round(position["notional_usd"], 8),
                     "allocation_factor": round(position["allocation_factor"], 8),
@@ -1189,9 +1166,13 @@ def simulate_portfolio(
     max_risk_per_trade_pct=None,
     economic_registry=None,
     execution_costs=None,
+    *,
+    reserve_net_stop_risk=False,
 ):
     """Dispatch to gross reference or isolated net scenario allocator."""
     if execution_costs is None:
+        if reserve_net_stop_risk:
+            raise ValueError("Net stop risk requires an execution-cost scenario")
         return _simulate_portfolio_gross(
             trades,
             capital_usd=capital_usd,
@@ -1206,5 +1187,6 @@ def simulate_portfolio(
         max_risk_per_trade_pct=max_risk_per_trade_pct,
         economic_registry=economic_registry,
         execution_costs=execution_costs,
+        reserve_net_stop_risk=reserve_net_stop_risk,
     )
 
