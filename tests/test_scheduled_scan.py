@@ -1182,10 +1182,18 @@ class ScheduledScanTests(unittest.TestCase):
         send_message.assert_called_once()
 
 
-    def test_daily_alert_chart_and_expiry_use_same_signal_without_duplicate_sends(self):
+    def test_daily_alert_chart_and_terminal_notice_share_id_without_duplicates(self):
+        for advance, status, label in (
+            (timedelta(days=2, seconds=1), "EXPIRED", "SEÑAL CADUCADA"),
+            (timedelta(days=1), "INVALIDATED", "SEÑAL INVALIDADA"),
+        ):
+            with self.subTest(status=status):
+                self.check_daily_alert_and_terminal_notice(advance, status, label)
+
+    def check_daily_alert_and_terminal_notice(self, advance, status, label):
         store = MemoryStore("url", "token")
         now = self.now
-        expiry = now + timedelta(hours=1)
+        expiry = now + timedelta(days=2)
         candidate = make_approved_daily_candidate(now)
         candle = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         candidate["data_timestamp"] = candle.isoformat()
@@ -1214,24 +1222,28 @@ class ScheduledScanTests(unittest.TestCase):
             signal_id = next(iter(store.state["signals"]))
 
             candidate["action"] = "NO TRADE"
-            clock.now.return_value = expiry + timedelta(seconds=1)
-            expired = scheduled_scan.run_scheduled_scan("1d")
-            repeated_expiry = scheduled_scan.run_scheduled_scan("1d")
+            stale = scheduled_scan.run_scheduled_scan("1d")
+            self.assertEqual(stale["lifecycle_transitions"], 0)
+
+            candidate["data_timestamp"] = (candle + timedelta(days=1)).isoformat()
+            clock.now.return_value = now + advance
+            terminal = scheduled_scan.run_scheduled_scan("1d")
+            repeated_terminal = scheduled_scan.run_scheduled_scan("1d")
 
         self.assertEqual(first["alerts_sent"], 1)
         self.assertEqual(repeated["signals_created"], 0)
-        self.assertEqual(expired["lifecycle_transitions"], 1)
-        self.assertEqual(repeated_expiry["lifecycle_transitions"], 0)
-        self.assertEqual(store.state["signals"][signal_id]["status"], "EXPIRED")
+        self.assertEqual(terminal["lifecycle_transitions"], 1)
+        self.assertEqual(repeated_terminal["lifecycle_transitions"], 0)
+        self.assertEqual(store.state["signals"][signal_id]["status"], status)
         self.assertEqual(post.call_count, 3)
-        initial_text, photo, expiry_text = post.call_args_list
+        initial_text, photo, terminal_text = post.call_args_list
         self.assertTrue(initial_text.args[0].endswith("/sendMessage"))
         self.assertIn(signal_id[:12], initial_text.kwargs["json"]["text"])
         self.assertTrue(photo.args[0].endswith("/sendPhoto"))
         self.assertTrue(photo.kwargs["files"]["photo"][1].startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertTrue(expiry_text.args[0].endswith("/sendMessage"))
-        self.assertIn("SEÑAL CADUCADA", expiry_text.kwargs["json"]["text"])
-        self.assertIn(signal_id[:12], expiry_text.kwargs["json"]["text"])
+        self.assertTrue(terminal_text.args[0].endswith("/sendMessage"))
+        self.assertIn(label, terminal_text.kwargs["json"]["text"])
+        self.assertIn(signal_id[:12], terminal_text.kwargs["json"]["text"])
 
     def test_initial_alert_retry_only_sends_the_original_opportunity(self):
         midnight = self.now.replace(hour=0, minute=0, second=0, microsecond=0)
