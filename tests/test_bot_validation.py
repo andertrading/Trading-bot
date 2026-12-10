@@ -480,6 +480,9 @@ class TestBotValidation(unittest.TestCase):
         candidate = {
             **self.candidate,
             "sizing_result": fake_sizing,
+            "entry_reference": 100.0,
+            "stop": 96.0,
+            "target": 110.0,
             "data_valid": True,
             "data_timestamp": datetime.now(timezone.utc).isoformat(),
             "data_age_minutes": 1.0,
@@ -975,15 +978,20 @@ class TestBotValidation(unittest.TestCase):
             patch.object(Bot, "classify_asset_economic", return_value={
                 "status": "ELIGIBLE", "blockers": [],
             }),
-            patch.object(Bot, "estimate_verified_registry_unit_costs", return_value=unit_costs),
+            patch.object(Bot, "estimate_verified_registry_unit_costs", return_value=unit_costs) as estimate,
             patch.object(Bot, "calculate_position_size", return_value=sizing) as calculate,
         ):
             result = Bot.apply_validation_gate(candidate, portfolio)
+            invalid_target = Bot.apply_validation_gate({**candidate, "target": None}, portfolio)
 
+        self.assertEqual(invalid_target["validation_status"], "BLOCKED")
+        self.assertIn("El objetivo debe ser un precio válido y superior a la entrada",
+                      invalid_target["validation_reasons"])
         self.assertEqual(result["validation_status"], "APPROVED")
         self.assertTrue(result["tradable"])
         self.assertEqual(result["sizing_result"], sizing)
         self.assertTrue(result["portfolio_admission"]["allowed"])
+        estimate.assert_called_once_with("AAPL", 100.0, 95.0)
         calculate.assert_called_once_with(
             entry=100.0,
             stop=95.0,

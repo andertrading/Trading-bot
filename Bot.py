@@ -1388,15 +1388,27 @@ def apply_validation_gate(result, portfolio_status):
     result.pop("sizing_cost_evidence", None)
     sizing_result = None
     if not blockers:
+        entry_price = get_candidate_entry(result)
+        target_price = result.get("target")
+        reward_pct = _percentage_between(entry_price, target_price)
+        if (
+            isinstance(target_price, bool)
+            or reward_pct is None
+            or not math.isfinite(reward_pct)
+            or reward_pct <= 0
+        ):
+            blockers.append("El objetivo debe ser un precio válido y superior a la entrada")
+
+    if not blockers:
         # The sizing path is reachable only after every global, instrument,
         # market-data, strategy and paper-portfolio gate has passed.
         try:
-            entry_price = result.get("entry_reference") or result.get("entry")
-            target_price = result.get("target")
+            stop_price = result.get("stop")
+            # Reserve the round trip at the stop, as the PAPER ledger does.
             unit_costs = estimate_verified_registry_unit_costs(
                 result.get("asset"),
                 entry_price,
-                target_price,
+                stop_price,
             )
             result["sizing_cost_evidence"] = unit_costs
             if not unit_costs.get("complete"):
@@ -1410,7 +1422,7 @@ def apply_validation_gate(result, portfolio_status):
             else:
                 sizing_result = calculate_position_size(
                     entry=entry_price,
-                    stop=result.get("stop"),
+                    stop=stop_price,
                     score=score,
                     capital_usd=portfolio_status.get("capital_usd"),
                     available_capital_usd=portfolio_status.get("available_capital_usd"),
