@@ -17,6 +17,8 @@ python research/development_net_rr_summary.py strategy_research_net_rr_by_trade.
 
 El backtest #107 produjo 928 grupos por estrategia, activo, temporalidad, escenario de bróker y spread. Las 7.632 filas de desarrollo incluyen 7.544 diagnósticos con recompensa neta positiva y tasa de equilibrio calculable, y 88 filas de activos fuera de su escenario de costes. Las 5.376 filas de validación se excluyeron del resumen. Estos recuentos se repiten entre escenarios y no representan operaciones independientes. La mediana de las medianas de grupo de la tasa binaria pasó de 44,14% a 45,26% entre 0 y 20 puntos básicos, sobre los escenarios exportados. La tasa usa el riesgo neto a stop y el beneficio neto a objetivo; una salida real o simulada también puede producirse por tiempo o salto de precio. Todavía no se ha seleccionado un filtro.
 
+Una comprobación de enlace por estrategia, activo, temporalidad, hora de entrada, entrada, stop y objetivo encontró 477 entradas de desarrollo con diagnóstico disponible en al menos un escenario. Cada entrada coincidió con una única operación del CSV. De ellas, 465 cerraron estrictamente antes del inicio de validación del calendario sincronizado. Las otras 12 quedan fuera de cualquier ajuste basado en resultados de desarrollo. Esta comprobación solo usó la fecha de salida.
+
 ## Estado y puertas de aceptación
 
 | Frente | Estado y evidencia requerida |
