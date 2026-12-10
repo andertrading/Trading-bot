@@ -7,6 +7,9 @@ from decimal import Decimal, InvalidOperation
 import json
 import os
 
+import pandas as pd
+
+from data_engine import _exchange_calendar_for_asset, _market_calendar_name
 from etoro_quote_tape import (
     DEFAULT_MAX_RECORDS,
     UpstashEtoroQuoteTapeStore,
@@ -85,6 +88,25 @@ def _nearest_rank(values: list[Decimal], percentile: Decimal) -> Decimal:
     return ordered[index]
 
 
+def _capture_session(symbol: str, captured_at: datetime) -> str:
+    """Classify a capture by the exchange calendar, independent of broker quotes."""
+    if _market_calendar_name(symbol) == "24/7":
+        return "continuous"
+    calendar = _exchange_calendar_for_asset(symbol)
+    if calendar is None:
+        return "unknown"
+    timestamp = pd.Timestamp(captured_at)
+    date = timestamp.tz_convert("UTC").tz_localize(None).normalize()
+    if not calendar.first_session <= date <= calendar.last_session:
+        return "unknown"
+    if (
+        calendar.is_session(date)
+        and calendar.session_open(date) <= timestamp < calendar.session_close(date)
+    ):
+        return "regular"
+    return "outside_regular"
+
+
 def summarize_quote_snapshots(
     snapshots: list[dict],
     *,
@@ -118,17 +140,27 @@ def summarize_quote_snapshots(
                 "last_session_count": 0,
                 "missing_or_rejected_count": 0,
                 "capture_count": 0,
+                "coverage_by_capture_session": {},
             })
             item["capture_count"] += 1
+            session = item["coverage_by_capture_session"].setdefault(
+                _capture_session(symbol, captured_at),
+                {"captures": 0, "fresh_realtime_captures": 0,
+                 "last_session_not_executable": 0, "missing_or_rejected": 0},
+            )
+            session["captures"] += 1
             if record.get("status") == "FRESH_REALTIME" and record.get("actionable_quote") is True:
                 timestamp, bid, ask, spread = _validated_fresh_quote(record, symbol, captured_at)
                 quotes = item["fresh_quotes_by_timestamp"].setdefault(timestamp, set())
                 quotes.add((bid, ask, spread))
                 item["fresh_capture_count"] += 1
+                session["fresh_realtime_captures"] += 1
             elif record.get("status") == "LAST_SESSION_NOT_EXECUTABLE":
                 item["last_session_count"] += 1
+                session["last_session_not_executable"] += 1
             else:
                 item["missing_or_rejected_count"] += 1
+                session["missing_or_rejected"] += 1
 
     assets_report = {}
     for symbol, item in sorted(grouped.items()):
@@ -147,6 +179,7 @@ def summarize_quote_snapshots(
             "conflicting_quote_timestamps": len(by_timestamp) - count,
             "fresh_quote_days_utc": len({timestamp.date() for timestamp in unambiguous_quotes}),
             "capture_count": item["capture_count"],
+            "coverage_by_capture_session": item["coverage_by_capture_session"],
             "last_session_not_executable": item["last_session_count"],
             "missing_or_rejected": item["missing_or_rejected_count"],
             "median_spread_bps": format(_median(spreads), "f") if spreads else None,

@@ -83,6 +83,27 @@ class QuoteTapeReportTests(unittest.TestCase):
         self.assertEqual(asset["fresh_quote_days_utc"], 1)
         self.assertEqual(asset["median_spread_bps"], "10")
 
+    def test_session_coverage_distinguishes_early_close_holiday_and_continuous_assets(self):
+        missing = {"status": "MISSING_QUOTE", "actionable_quote": False}
+        fresh = {
+            "status": "FRESH_REALTIME", "actionable_quote": True,
+            "quote_timestamp": "2026-11-27T17:59:58Z", "quote_age_seconds": 1,
+            "bid": "99.95", "ask": "100.05", "spread_bps": "10",
+        }
+        snapshots = [
+            make_snapshot("2026-11-27T17:59:59Z", {"AAPL": fresh, "BTC": missing}),
+            make_snapshot("2026-11-27T18:00:00Z", {"AAPL": missing, "BTC": missing}),
+            make_snapshot("2026-12-25T16:00:00Z", {"AAPL": missing, "UNKNOWN": missing}),
+        ]
+        report = summarize_quote_snapshots(snapshots)
+        stock = report["assets"]["AAPL"]["coverage_by_capture_session"]
+        self.assertEqual(stock["regular"]["fresh_realtime_captures"], 1)
+        self.assertEqual(stock["outside_regular"]["missing_or_rejected"], 2)
+        crypto = report["assets"]["BTC"]["coverage_by_capture_session"]
+        self.assertEqual(crypto["continuous"]["missing_or_rejected"], 2)
+        unknown = report["assets"]["UNKNOWN"]["coverage_by_capture_session"]
+        self.assertEqual(unknown["unknown"]["captures"], 1)
+
     def test_snapshot_payload_tampering_is_rejected(self):
         snapshot = make_snapshot("2026-12-09T10:00:00+00:00", {
             "BTC": {"status": "FRESH_REALTIME", "actionable_quote": True, "spread_bps": "5"},
