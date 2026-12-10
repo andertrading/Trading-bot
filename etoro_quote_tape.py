@@ -155,7 +155,7 @@ def collect_forward_quote_snapshot(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Capture one timestamped bid/ask snapshot; never use historical bars."""
-    now = _utc(now_utc or datetime.now(timezone.utc))
+    now = _utc(now_utc) if now_utc is not None else None
     instruments = load_enabled_instruments(assets, registry)
     expected_by_id = {
         item["instrument_id"]: (symbol, item)
@@ -163,6 +163,9 @@ def collect_forward_quote_snapshot(
     }
     ids = sorted(expected_by_id)
     response = client.get_rates(ids)
+    if now is None:
+        # Age quotes at receipt. Request or retry latency is not provider clock skew.
+        now = datetime.now(timezone.utc)
     if response.status_code not in {200, 206}:
         raise EtoroAPIError(
             f"eToro rates request returned HTTP {response.status_code}"
