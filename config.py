@@ -70,6 +70,7 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_symbol_only": True,
         "twelvedata_daily_adjustment_verification": {
             "status": "INDEPENDENTLY_VERIFIED",
             "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
@@ -86,6 +87,7 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_symbol_only": True,
         "twelvedata_daily_adjustment_verification": {
             "status": "INDEPENDENTLY_VERIFIED",
             "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
@@ -102,6 +104,7 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_symbol_only": True,
         "twelvedata_daily_adjustment_verification": {
             "status": "INDEPENDENTLY_VERIFIED",
             "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
@@ -118,6 +121,7 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_symbol_only": True,
         "twelvedata_daily_adjustment_verification": {
             "status": "INDEPENDENTLY_VERIFIED",
             "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",
@@ -134,6 +138,7 @@ ASSETS = {
         "enabled": True,
         "twelvedata_exchange": "NASDAQ",
         "twelvedata_mic_code": "XNAS",
+        "twelvedata_daily_symbol_only": True,
         "twelvedata_daily_adjustment_verification": {
             "status": "INDEPENDENTLY_VERIFIED",
             "source": "https://github.com/andertrading/Trading-bot/actions/runs/48431743841",

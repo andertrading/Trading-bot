@@ -1710,12 +1710,20 @@ def _download_twelvedata(
         ),
         "apikey": api_key,
     }
-    # Ask Twelve Data for the configured listing rather than relying on
-    # symbol-only resolution when the exchange/MIC are known.
-    if config.get("twelvedata_exchange"):
-        params["exchange"] = config["twelvedata_exchange"]
-    if config.get("twelvedata_mic_code"):
-        params["mic_code"] = config["twelvedata_mic_code"]
+    # For verified listings that returned HTTP 404 with listing filters in
+    # the standard daily scan, use its successful symbol-only request first.
+    # Identity validation below still uses the configured exchange and MIC.
+    daily_symbol_only = (
+        interval == "1d"
+        and start_date is None and end_date is None
+        and not repair_only
+        and config.get("twelvedata_daily_symbol_only") is True
+    )
+    if not daily_symbol_only:
+        for field in ("exchange", "mic_code"):
+            configured_value = config.get(f"twelvedata_{field}")
+            if configured_value:
+                params[field] = configured_value
 
     if start_date is None and end_date is None:
         params["outputsize"] = 5000

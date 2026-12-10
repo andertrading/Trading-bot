@@ -1519,7 +1519,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
             )
         )
 
-    def test_stock_request_pins_verified_exchange_and_mic(self):
+    def test_daily_symbol_only_request_still_validates_nasdaq_listing(self):
         class Response:
             def __init__(self, payload):
                 self.payload = payload
@@ -1551,7 +1551,7 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                 "symbol": "TSLA",
                 "currency": "USD",
                 "exchange": "NASDAQ",
-                "mic_code": "XNAS",
+                "mic_code": "XNGS",
                 "type": "Common Stock",
                 "exchange_timezone": "America/New_York",
             },
@@ -1577,10 +1577,16 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                 engine.ASSETS["TSLA"],
                 "1d",
             )
+            request.assert_called_once()
+            params = request.call_args.args[0]
+            self.assertNotIn("exchange", params)
+            self.assertNotIn("mic_code", params)
+            self.assertEqual(params["adjust"], "splits")
+            payload["meta"]["mic_code"] = "XNDQ"
+            rejected = engine._download_twelvedata("TSLA", engine.ASSETS["TSLA"], "1d")
 
         self.assertIsNotNone(result)
-        self.assertEqual(request.call_args.args[0]["exchange"], "NASDAQ")
-        self.assertEqual(request.call_args.args[0]["mic_code"], "XNAS")
+        self.assertIsNone(rejected)
 
     def test_crypto_requests_raw_adjustment_for_daily_and_intraday(self):
         class Response:
@@ -1726,6 +1732,8 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
                 "TSLA",
                 engine.ASSETS["TSLA"],
                 "1d",
+                start_date="2026-01-01",
+                end_date="2026-08-08",
             )
 
         self.assertIsNotNone(result)
