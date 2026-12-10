@@ -7,6 +7,14 @@
 - El [PR #328](https://github.com/andertrading/Trading-bot/pull/328) acredita el ajuste por splits de cinco acciones en Twelve Data. La evidencia de ajuste histórico no acredita costes ni precios de ejecución.
 - La suite base pasó 1.213 pruebas y 237 subpruebas. El [endpoint de salud en Render](https://trading-bot-kjm4.onrender.com/health) respondió `healthy`, `PAPER_ONLY` y `telegram_alerts_enabled: true`. El indicador de Telegram confirma configuración declarada. La entrega efectiva y el ciclo de vida de mensajes requieren evidencia aparte.
 
+## Cobertura de Coinbase a 15 minutos
+
+El backtest #107 solo produjo calendario y diagnósticos diarios. Para revisar qué datos intradía se pueden reutilizar, se verificó el SHA-256 de los ZIP de [la captura del 23 de noviembre](https://github.com/andertrading/Trading-bot/actions/runs/45233527066) y [la del 8 de diciembre](https://github.com/andertrading/Trading-bot/actions/runs/48181316704).
+
+La comparación de calidad usó un tramo común del primer 50% de filas de cada serie, del 7 de enero de 2025 a las 22:45 UTC al 8 de diciembre de 2025 a las 23:15 UTC, ambos incluidos. Se cruzaron los CSV por activo y timestamp. Coincidieron los cinco campos OHLCV y el timestamp Unix de las 160.698 velas compartidas. En la captura reciente aparecieron 23 velas adicionales por activo entre las 15:15 y las 20:45 UTC del 25 de octubre de 2025. ETH también tenía dos velas adicionales el 25 de abril a las 07:30 y 07:45 UTC. Las 117 velas adicionales tenían volumen cero y sus cuatro precios eran iguales dentro de cada vela.
+
+La captura reciente aporta continuidad temporal para BTC, ETH, SOL, XLM y XRP en ese tramo. Para cualquier replay posterior, las velas de volumen cero deben conservarse al medir la cobertura y distinguirse de velas con actividad al evaluar entradas y ejecuciones. La comparación no evalúa rentabilidad ni acredita ejecución en eToro. No se hicieron nuevas consultas a proveedores ni se evaluaron resultados de validación o prueba final.
+
 ## Diagnóstico de entradas en desarrollo
 
 Ejecutar desde la raíz con el CSV del artefacto:
