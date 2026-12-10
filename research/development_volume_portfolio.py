@@ -1,4 +1,4 @@
-"""Replay the frozen volume breakout as a hypothetical development portfolio."""
+"""Replay daily strategies as separate hypothetical development portfolios."""
 
 import argparse
 from collections import defaultdict
@@ -62,14 +62,14 @@ def net_target_diagnostics(trades, model):
     }
 
 
-def audit(backtest_zip):
+def audit(backtest_zip, *, all_daily=False):
     replayed, _ = load_replay(backtest_zip)
-    closed = replayed.loc[
-        replayed["strategy"].eq(STRATEGY) & replayed["timeframe"].eq("1d"),
-        TRADE_KEY,
-    ].drop_duplicates()
+    daily = replayed.loc[replayed["timeframe"].eq("1d")]
+    if not all_daily:
+        daily = daily.loc[daily["strategy"].eq(STRATEGY)]
+    closed = daily[TRADE_KEY].drop_duplicates()
     if closed.empty:
-        raise ValueError("The frozen daily strategy has no closed development trades")
+        raise ValueError("No matching closed daily development trades")
     with ZipFile(backtest_zip) as archive, archive.open("strategy_research_trades.csv") as handle:
         trades = pd.read_csv(handle, usecols=[
             *TRADE_KEY, "exit_time", "exit", "score", "result_R", "exit_reason",
@@ -77,27 +77,28 @@ def audit(backtest_zip):
     cohort = closed.merge(trades, on=TRADE_KEY, validate="one_to_one", how="left")
     if cohort[["exit", "exit_time", "result_R"]].isna().any().any():
         raise ValueError("Development cohort does not reconcile to the trade archive")
-    trade_records = cohort.to_dict("records")
     scenarios = {name: assumptions for name, assumptions, _ in _net_portfolio_cost_scenarios()}
     rows = []
-    for scenario in ETORO_SCENARIOS:
-        for spread in SPREADS:
-            model = {**scenarios[scenario], "spread_bps": spread}
-            for reserve_net_stop_risk in (False, True):
-                portfolio = simulate_portfolio(
-                    trade_records, capital_usd=CAPITAL_USD,
-                    max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03,
-                    execution_costs=model, reserve_net_stop_risk=reserve_net_stop_risk,
-                )
-                rows.append({
-                    "strategy": STRATEGY,
-                    "evaluation_period": "DEVELOPMENT_ONLY",
-                    "costs_verified": False,
-                    "broker_scenario": scenario,
-                    **portfolio["summary"],
-                    **net_stop_exposure(portfolio["trades"], model),
-                    **net_target_diagnostics(portfolio["trades"], model),
-                })
+    for strategy, strategy_trades in cohort.groupby("strategy"):
+        records = strategy_trades.to_dict("records")
+        for scenario in ETORO_SCENARIOS:
+            for spread in SPREADS:
+                model = {**scenarios[scenario], "spread_bps": spread}
+                for reserve_net_stop_risk in (False, True):
+                    portfolio = simulate_portfolio(
+                        records, capital_usd=CAPITAL_USD,
+                        max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03,
+                        execution_costs=model, reserve_net_stop_risk=reserve_net_stop_risk,
+                    )
+                    rows.append({
+                        "strategy": strategy,
+                        "evaluation_period": "DEVELOPMENT_ONLY",
+                        "costs_verified": False,
+                        "broker_scenario": scenario,
+                        **portfolio["summary"],
+                        **net_stop_exposure(portfolio["trades"], model),
+                        **net_target_diagnostics(portfolio["trades"], model),
+                    })
     return pd.DataFrame(rows)
 
 
@@ -105,8 +106,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backtest_zip", type=Path)
     parser.add_argument("summary_csv", type=Path)
+    parser.add_argument("--all-daily", action="store_true", help="Compare every archived daily strategy")
     args = parser.parse_args()
-    audit(args.backtest_zip).to_csv(args.summary_csv, index=False)
+    audit(args.backtest_zip, all_daily=args.all_daily).to_csv(args.summary_csv, index=False)
 
 
 if __name__ == "__main__":
