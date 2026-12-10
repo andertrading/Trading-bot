@@ -51,6 +51,8 @@ Se reutilizaron las operaciones cerradas en desarrollo del [backtest #107](https
 
 Ninguna de las siete estrategias con operaciones cerradas pasó. Seis tuvieron media neta negativa en los ocho escenarios. La ruptura diaria confirmada por volumen tuvo media positiva en ambas mitades y en los ocho escenarios, pero solo registró **22 operaciones** en seis activos (14 en la primera mitad y 8 en la segunda). Con USD 2 por lado y 20 pb, la media global fue +0,43 USD, la de la segunda mitad fue +0,06 USD y la peor media al retirar un activo fue −0,89 USD. La estrategia queda como hipótesis de investigación. La muestra y la concentración impiden promoverla a validación confirmatoria.
 
+El [protocolo prospectivo](VALIDACION_PROSPECTIVA.md) congela las reglas de la ruptura por volumen, fija un corte por recuento y documenta el solapamiento y la incertidumbre observados. La captura específica de la hipótesis queda pendiente.
+
 ## Evidencia operativa
 
 - El escáner y el libro PAPER con costes verificados comprueban que el objetivo deje un resultado neto positivo para el tamaño candidato. El libro vuelve a calcularlo con el precio de entrada simulado. Si faltan costes verificables, se bloquea por falta de evidencia. Si el resultado al objetivo es cero o negativo, se bloquea por economía de la operación. El diagnóstico bruto conserva su alcance y un objetivo positivo por sí solo no demuestra esperanza matemática positiva.
