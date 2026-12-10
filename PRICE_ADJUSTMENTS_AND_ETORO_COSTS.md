@@ -15,6 +15,20 @@ The adjustment metadata is attached to live DataFrames and saved in backtest sna
 
 **Important limitation:** consistent split treatment does not make different vendors' OHLC identical, nor does it guarantee eToro execution-price parity. Exchange venue, auction prints, timestamps, corporate-action corrections and bid/ask execution can still differ.
 
+## Archived eToro opening-cost evidence
+
+The [December 9 market-evidence run](https://github.com/andertrading/Trading-bot/actions/runs/48333762028) resolved 12 instruments and retrieved hypothetical USD 100 opening-cost estimates for all 12. Artifact `16300298080` was verified against its published SHA-256 `3fe15b435709e38c04ee79727ea6513f1528af52b38de58bcb1fefa3fa6ede11`. The report records market-only access.
+
+| Assets | Reported transaction fee component | Reported total hypothetical opening cost |
+| --- | ---: | ---: |
+| AAPL, MSFT, NVDA, TSLA, TTWO | USD 1.00 each | USD 1.01–1.21 |
+| BTC, ETH, SOL, XLM, XRP | USD 0.99 each | USD 0.99–1.03 |
+| CNDX, CSPX | Omitted | USD 0.01 each |
+
+AAPL and NVDA returned total estimates of USD 1.04 and USD 1.02, respectively. All entries described hypothetical openings and left round-trip cost unconfirmed. Eleven returned a market-spread cost component with unconfirmed execution semantics. BTC omitted this component. The artifact supplies a point-in-time check on opening assumptions. Applicable account fees, closing commission and historical execution-price basis still require separate evidence.
+
+TTWO showed a 20.93 bp quoted spread in the market-evidence artifact and 65.48 bp in a later [forward capture](https://github.com/andertrading/Trading-bot/actions/runs/48434119604). These point observations support stress testing beyond 20 bp. They are insufficient to estimate a stable historical spread distribution.
+
 ## eToro fee model
 
 The code uses public eToro fee information as a **baseline estimate**, not as proof of the fees on an individual account or instrument:
