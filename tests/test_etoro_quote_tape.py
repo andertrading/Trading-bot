@@ -1,8 +1,8 @@
 import hashlib
 import json
 import unittest
-from datetime import datetime, timezone
-from unittest.mock import Mock
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from config import ASSETS
@@ -189,6 +189,26 @@ class QuoteTapeTests(unittest.TestCase):
         self.assertEqual(diagnostic["rejection_reason"], "OUTSIDE_LAST_SESSION")
         self.assertIsNone(diagnostic["spread_bps"])
         self.assertNotIn("error", diagnostic)
+
+    def test_capture_time_is_measured_after_rates_response(self):
+        assets, registry = fixture_inputs()
+        quote_time = NOW + timedelta(seconds=8)
+        client = FakeRatesClient(EtoroResponse({
+            "rates": [self._rate(1001, date=quote_time.isoformat())],
+        }, 200, {}))
+
+        class ReceiptClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                instant = NOW + timedelta(seconds=9) if client.requested_ids else NOW
+                return cls.fromtimestamp(instant.timestamp(), tz)
+
+        with patch("etoro_quote_tape.datetime", ReceiptClock):
+            snapshot = collect_forward_quote_snapshot(client, assets=assets, registry=registry)
+
+        self.assertEqual(snapshot["captured_at"], (NOW + timedelta(seconds=9)).isoformat())
+        self.assertEqual(snapshot["assets"]["AAPL"]["status"], "FRESH_REALTIME")
+        self.assertEqual(snapshot["assets"]["AAPL"]["quote_age_seconds"], 1.0)
 
     def test_upstash_store_uses_a_separate_bounded_append_only_key(self):
         session = Mock()
