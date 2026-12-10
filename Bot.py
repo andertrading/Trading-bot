@@ -618,8 +618,49 @@ def _percentage_between(start, end):
         return None
 
 
+def _format_sized_net_payoff(candidate, entry, target):
+    """Report the modeled net payoff for an admitted PAPER position."""
+    sizing = candidate.get("sizing_result")
+    if not is_operational_alert_candidate(candidate) or not isinstance(sizing, dict):
+        return None
+
+    try:
+        quantity = float(sizing["position_size"])
+        rate = float(sizing["quote_to_usd"])
+        stop_risk_usd = float(sizing["total_reserved_risk_usd"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(value) and value > 0 for value in (quantity, rate, stop_risk_usd)):
+        return None
+
+    estimate = estimate_verified_registry_trade_costs(candidate.get("asset"), entry, target, quantity)
+    if not (
+        isinstance(estimate, dict)
+        and estimate.get("valid") is True
+        and estimate.get("complete") is True
+        and estimate.get("currency") == "USD"
+        and estimate.get("registry_status") == "ELIGIBLE"
+    ):
+        return None
+    try:
+        costs_usd = float(estimate["known_costs_total"])
+        reward_usd = (target - entry) * quantity * rate - costs_usd
+        net_rr = reward_usd / stop_risk_usd
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if costs_usd < 0 or not all(math.isfinite(value) for value in (costs_usd, reward_usd, net_rr)):
+        return None
+
+    return [
+        f"Tamaño simulado: {quantity:.8g} unidades.",
+        f"Riesgo neto estimado al stop: {stop_risk_usd:.2f} USD.",
+        f"Resultado neto estimado al objetivo: {reward_usd:.2f} USD.",
+        f"Ratio beneficio/riesgo neto estimado: {net_rr:.2f}.",
+    ]
+
+
 def _format_cost_readiness(candidate):
-    """Report missing cost inputs without presenting a false net return."""
+    """Report a sized net estimate or explain which cost inputs are missing."""
     entry = get_candidate_entry(candidate)
     target = candidate.get("target")
     try:
@@ -632,6 +673,10 @@ def _format_cost_readiness(candidate):
             "Estado: INCOMPLETO — rentabilidad neta no calculable.",
             "• Faltan niveles de entrada u objetivo válidos para auditar costes.",
         ]
+
+    sized_payoff = _format_sized_net_payoff(candidate, entry_value, target_value)
+    if sized_payoff is not None:
+        return sized_payoff
 
     estimate = estimate_verified_registry_trade_costs(
         candidate.get("asset"), entry_value, target_value, 1.0
@@ -678,8 +723,8 @@ def build_telegram_messages(scan_result):
     """
     Construye un resumen y un informe por candidata técnica.
 
-    Las cifras de rentabilidad/riesgo son movimientos brutos entre niveles:
-    no incluyen spread, slippage, comisiones ni financiación.
+    Los movimientos entre niveles se muestran en bruto. La sección de costes
+    incluye una estimación neta cuando hay tamaño y costes verificados.
     """
 
     timestamp = scan_result.get(
