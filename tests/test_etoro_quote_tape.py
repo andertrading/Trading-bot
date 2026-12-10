@@ -12,6 +12,7 @@ from etoro_quote_tape import (
     UpstashEtoroQuoteTapeStore,
     collect_forward_quote_snapshot,
     load_enabled_instruments,
+    summarize_quote_capture_assets,
 )
 from etoro_read_only import EtoroResponse
 
@@ -172,7 +173,22 @@ class QuoteTapeTests(unittest.TestCase):
         client = FakeRatesClient(EtoroResponse({"rates": [self._rate(100000, date=old.isoformat())]}, 200, {}))
         snapshot = collect_forward_quote_snapshot(client, assets=assets, registry=registry, now_utc=NOW)
         self.assertEqual(snapshot["assets"]["BTC"]["status"], "QUOTE_REJECTED")
+        self.assertEqual(snapshot["assets"]["BTC"]["rejection_reason"], "STALE")
+        self.assertIsNone(snapshot["assets"]["BTC"]["error"])
         self.assertFalse(snapshot["assets"]["BTC"]["actionable_quote"])
+
+    def test_off_session_quote_with_wrong_session_has_a_safe_reason(self):
+        assets, registry = fixture_inputs()
+        closed = datetime(2026, 12, 9, 23, 0, tzinfo=timezone.utc)
+        client = FakeRatesClient(EtoroResponse({
+            "rates": [self._rate(1001, date="2026-12-08T21:00:00Z")],
+        }, 200, {}))
+        snapshot = collect_forward_quote_snapshot(client, assets=assets, registry=registry, now_utc=closed)
+        diagnostic = summarize_quote_capture_assets(snapshot)["AAPL"]
+        self.assertEqual(diagnostic["status"], "QUOTE_REJECTED")
+        self.assertEqual(diagnostic["rejection_reason"], "OUTSIDE_LAST_SESSION")
+        self.assertIsNone(diagnostic["spread_bps"])
+        self.assertNotIn("error", diagnostic)
 
     def test_upstash_store_uses_a_separate_bounded_append_only_key(self):
         session = Mock()

@@ -52,6 +52,14 @@ class EtoroAPIError(RuntimeError):
     """Raised when an eToro API response is unusable or unsuccessful."""
 
 
+class EtoroQuoteError(EtoroAPIError):
+    """Quote validation failure with a cause safe to summarize."""
+
+    def __init__(self, message: str, reason: str):
+        super().__init__(message)
+        self.reason = reason
+
+
 class EtoroConfigurationError(RuntimeError):
     """Raised when read-only API credentials are unavailable."""
 
@@ -414,31 +422,43 @@ def normalize_realtime_quotes(
         if instrument_id in quotes:
             raise EtoroAPIError(f"Cotización duplicada para instrumento {instrument_id}")
         if not is_v1_rates and item.get("quoteType") != "realtime":
-            raise EtoroAPIError(f"El instrumento {instrument_id} tiene cotización retrasada")
+            raise EtoroQuoteError(
+                f"El instrumento {instrument_id} tiene cotización retrasada", "DELAYED"
+            )
 
-        bid = _decimal(item.get("bid"), f"rates[{index}].bid")
-        ask = _decimal(item.get("ask"), f"rates[{index}].ask")
+        try:
+            bid = _decimal(item.get("bid"), f"rates[{index}].bid")
+            ask = _decimal(item.get("ask"), f"rates[{index}].ask")
+        except EtoroAPIError as exc:
+            raise EtoroQuoteError(str(exc), "INVALID_BID_ASK") from None
         if bid <= 0 or ask <= 0 or ask < bid:
-            raise EtoroAPIError(f"Bid/ask inválido o cruzado para instrumento {instrument_id}")
+            raise EtoroQuoteError(
+                f"Bid/ask inválido o cruzado para instrumento {instrument_id}", "INVALID_BID_ASK"
+            )
 
         timestamp_fields = ("date", "timestamp")
         present_timestamps = [field for field in timestamp_fields if field in item]
         if len(present_timestamps) != 1:
-            raise EtoroAPIError(
-                f"Se esperaba exactamente un campo date/timestamp en cotización {instrument_id}"
+            raise EtoroQuoteError(
+                f"Se esperaba exactamente un campo date/timestamp en cotización {instrument_id}",
+                "INVALID_TIMESTAMP"
             )
         date_value = item[present_timestamps[0]]
         if not isinstance(date_value, str):
-            raise EtoroAPIError(f"Fecha ausente o inválida en cotización {instrument_id}")
+            raise EtoroQuoteError(
+                f"Fecha ausente o inválida en cotización {instrument_id}", "INVALID_TIMESTAMP"
+            )
         try:
             quote_time = datetime.fromisoformat(
                 date_value[:-1] + "+00:00" if date_value.endswith("Z") else date_value
             )
         except ValueError:
-            raise EtoroAPIError(f"Fecha inválida en cotización {instrument_id}") from None
+            raise EtoroQuoteError(
+                f"Fecha inválida en cotización {instrument_id}", "INVALID_TIMESTAMP"
+            ) from None
         if quote_time.tzinfo is None or quote_time.utcoffset() is None:
-            raise EtoroAPIError(
-                f"La fecha de cotización {instrument_id} no incluye zona horaria"
+            raise EtoroQuoteError(
+                f"La fecha de cotización {instrument_id} no incluye zona horaria", "INVALID_TIMESTAMP"
             )
         # Any explicit UTC offset identifies an unambiguous instant. Normalize
         # it to UTC instead of rejecting equivalent timestamps such as +01:00.
@@ -447,10 +467,10 @@ def normalize_realtime_quotes(
         age_seconds = (now_utc - quote_time).total_seconds()
         quote_type = "realtime"
         if age_seconds < -5:
-            raise EtoroAPIError(
+            raise EtoroQuoteError(
                 f"Cotización futura para instrumento {instrument_id}: "
                 f"timestamp={quote_time.isoformat()}, "
-                f"adelantada_segundos={-age_seconds:.3f}"
+                f"adelantada_segundos={-age_seconds:.3f}", "FUTURE_TIMESTAMP"
             )
         if age_seconds > max_age_seconds:
             quote_age_context = (
@@ -460,25 +480,26 @@ def normalize_realtime_quotes(
             )
             calendar_name = (asset_calendars or {}).get(instrument_id)
             if not calendar_name or calendar_name == "24/7":
-                raise EtoroAPIError(
+                raise EtoroQuoteError(
                     f"Cotización obsoleta para instrumento {instrument_id} "
-                    f"({quote_age_context}, calendar={calendar_name or 'unknown'})"
+                    f"({quote_age_context}, calendar={calendar_name or 'unknown'})", "STALE"
                 )
             market_is_open, last_session_open, last_session_close = (
                 _last_completed_exchange_session(calendar_name, now_utc)
             )
             if market_is_open:
-                raise EtoroAPIError(
+                raise EtoroQuoteError(
                     f"Cotización obsoleta con mercado abierto para instrumento {instrument_id} "
-                    f"({quote_age_context}, calendar={calendar_name})"
+                    f"({quote_age_context}, calendar={calendar_name})", "STALE_OPEN_SESSION"
                 )
             if (
                 quote_time < last_session_open
                 or quote_time > last_session_close + timedelta(seconds=5)
                 or age_seconds > max_closed_age_seconds
             ):
-                raise EtoroAPIError(
-                    f"Cotización fuera de la última sesión para instrumento {instrument_id}"
+                raise EtoroQuoteError(
+                    f"Cotización fuera de la última sesión para instrumento {instrument_id}",
+                    "OUTSIDE_LAST_SESSION"
                 )
             quote_type = "last_session"
 
