@@ -83,7 +83,7 @@ La comparación se extendió a las siete estrategias con operaciones diarias cer
 
 El informe mantiene las reglas de selección y las salidas archivadas. Modela el tamaño y los costes hipotéticos. La columna de exceso de riesgo registra eventos sobre el equity observado, incluidos cambios posteriores al cierre de otras posiciones, y requiere mantención de su contexto para interpretarla. No se usó validación ni el período final reservado.
 
-Al aplicar la misma tolerancia en USD al dimensionamiento y a los avisos del simulador con costes, la repetición de los 112 escenarios de desarrollo redujo los eventos registrados de 150 a 61. El contador de las carteras que reservan costes en el stop pasó de 88 a 35. El resto de columnas del informe coincidió con la ejecución anterior.
+El simulador con costes comprueba el límite en USD con la tolerancia de dimensionamiento y admite el redondeo de la suma de posiciones abiertas. En los 112 escenarios de desarrollo, los avisos pasaron de 150 a cero y el resto de columnas coincidió con la ejecución anterior. Una prueba con un salto de precio comprueba que un exceso real tras una caída del equity sigue generando un aviso.
 
 ## Hipótesis semanal de retroceso en tendencia
 
