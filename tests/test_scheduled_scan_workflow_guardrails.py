@@ -59,6 +59,13 @@ class ScheduledScanWorkflowGuardrailsTests(unittest.TestCase):
         )
         self.assertLess(credit_gate_position, dispatch_position)
 
+    def test_skipped_scan_status_has_no_provider_or_telegram_credentials(self):
+        _, status = self.workflow.split("  skipped_scan_status:", maxsplit=1)
+        self.assertIn("needs.scan.result == 'skipped'", status)
+        self.assertIn("GITHUB_STEP_SUMMARY", status)
+        self.assertNotIn("secrets.", status)
+        self.assertNotIn("uses:", status)
+
     def test_workflow_keeps_read_only_repository_permissions(self):
         self.assertIn("permissions:\n  contents: read", self.workflow)
 

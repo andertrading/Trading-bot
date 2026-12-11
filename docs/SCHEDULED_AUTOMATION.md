@@ -18,6 +18,8 @@ All cron times are UTC.
 
 GitHub scheduled workflows have a five-minute minimum interval, but GitHub documents that scheduled runs can be delayed or dropped under high load. This is periodic polling, not a guaranteed real-time feed.
 
+If GitHub triggers a run but skips the scan, its summary names the blocked permissions and records that no market data was queried or Telegram alert sent. A successful status job only records the skip.
+
 ## Indicative data-provider budget
 
 For the scheduled daily scan, budget up to ten Twelve Data symbol requests and two EODHD ETF requests before retries. Manual M15 lab runs and diagnostics add their own usage. The scanner spaces Twelve Data requests to respect its configured rate limits. Check provider usage and actual routing before authorizing recurring scans.
