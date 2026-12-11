@@ -7,6 +7,12 @@
 - El [PR #328](https://github.com/andertrading/Trading-bot/pull/328) acredita el ajuste por splits de cinco acciones en Twelve Data. La evidencia de ajuste histórico no acredita costes ni precios de ejecución.
 - La suite base pasó 1.213 pruebas y 237 subpruebas. El [endpoint de salud en Render](https://trading-bot-kjm4.onrender.com/health) respondió `healthy`, `PAPER_ONLY` y `telegram_alerts_enabled: true`. El indicador de Telegram confirma configuración declarada. La entrega efectiva y el ciclo de vida de mensajes requieren evidencia aparte.
 
+## Recuperación de diagnósticos de spread
+
+De 19 capturas exitosas revisadas en GitHub se recuperaron cuatro resúmenes con detalle por activo. Esos registros se capturaron entre el 10 de diciembre de 2026 a las 00:50 y el 11 de diciembre a las 01:55, hora de Madrid. Cada cripto tuvo cuatro observaciones recientes. Las observaciones de acciones recuperadas se tomaron fuera de su sesión regular. Son recuentos de capturas disponibles, sin deduplicar cotizaciones, y no completan la muestra para estimar spread por sesión.
+
+El workflow conserva durante siete días el JSON depurado que ya muestra en el log. El archivo ayuda a reconstruir la cobertura sin volver a consultar eToro. El análisis de spread con timestamps de cotización y cruces bid/ask sigue usando el registro de Upstash. La comisión de cierre y el historial de precios ejecutables siguen pendientes en [la incidencia #222](https://github.com/andertrading/Trading-bot/issues/222).
+
 ## Cobertura de Coinbase a 15 minutos
 
 El backtest #107 solo produjo calendario y diagnósticos diarios. Para revisar qué datos intradía se pueden reutilizar, se verificó el SHA-256 de los ZIP de [la captura del 23 de noviembre](https://github.com/andertrading/Trading-bot/actions/runs/45233527066) y [la del 8 de diciembre](https://github.com/andertrading/Trading-bot/actions/runs/48181316704).
