@@ -292,6 +292,16 @@ Antes de ejecutar se fijó una variante que solo genera señal al tercer cierre 
 
 La variante perdió en los ocho escenarios. Con USD 2 por lado y 20 pb, la pérdida total aumentó de USD 176,33 a USD 205,85. Las nueve filas de control coincidieron con el análisis anterior. El experimento cambió simultáneamente la frecuencia de señal y el objetivo, por lo que no aísla sus efectos. Se mantuvo reservado el período final.
 
+## Prueba acotada del cruce alcista de EMA200
+
+```sh
+python -m research.ema200_cross_development resultados-backtest-v3.zip development_ema200_cross.csv
+```
+
+Antes de ejecutar se fijó la entrada tras un primer cierre por encima de EMA200, con stop a 1,5 ATR y objetivo a 6 ATR. El criterio de parada exige al menos 30 operaciones cerradas y P&L neto positivo en ambos escenarios de comisión a 20 pb. Solo si se supera esa primera fase se evalúa la estabilidad en ambas mitades de desarrollo.
+
+La prueba admitió 45 operaciones y ganó USD 117,96 sin costes. Con 20 pb y cripto al 1% por lado, perdió USD 4,49 con USD 1 por lado en acciones y USD 62,79 con USD 2. Se activó el criterio de parada, no se evaluaron las mitades y no se ajustó la regla. Validación y prueba final siguen reservadas.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
