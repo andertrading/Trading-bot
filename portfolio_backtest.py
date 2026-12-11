@@ -704,6 +704,9 @@ def _validate_execution_costs(execution_costs):
     minimum = execution_costs.get("minimum_order_usd", 0.0)
     if not _finite(minimum) or float(minimum) < 0:
         raise ValueError("minimum_order_usd inválido")
+    cost_limit = execution_costs.get("max_flat_cost_fraction_of_stop_risk")
+    if cost_limit is not None and (not _finite(cost_limit) or not 0 <= float(cost_limit) <= 1):
+        raise ValueError("max_flat_cost_fraction_of_stop_risk inválido")
     rates = execution_costs.get("crypto_rate_by_asset", {})
     if not isinstance(rates, dict):
         raise ValueError("crypto_rate_by_asset debe ser un objeto")
@@ -737,6 +740,11 @@ def _simulate_portfolio_net(
     """
     _validate_execution_costs(execution_costs)
     minimum_order_usd = float(execution_costs.get("minimum_order_usd", 0.0))
+    cost_limit = execution_costs.get("max_flat_cost_fraction_of_stop_risk")
+    if cost_limit is not None:
+        if not reserve_net_stop_risk:
+            raise ValueError("The cost screen requires reserving net stop risk")
+        cost_limit = float(cost_limit)
     all_trades = list(trades or [])
     scenario_trades = []
     scenario_exclusions = []
@@ -975,6 +983,15 @@ def _simulate_portfolio_net(
                     "asset": item["asset"],
                     "timeframe": item["timeframe"],
                     "reason": "below_minimum_order_usd",
+                })
+                continue
+            # A flat exit has the same notional and modeled side costs as entry.
+            if cost_limit is not None and 2 * entry_cost > cost_limit * allocated_risk:
+                rejected.append({
+                    "source_index": item["source_index"],
+                    "asset": item["asset"],
+                    "timeframe": item["timeframe"],
+                    "reason": "flat_cost_exceeds_stop_risk_fraction",
                 })
                 continue
             position = {

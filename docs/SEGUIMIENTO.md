@@ -185,6 +185,18 @@ Antes de ejecutar se fijó un umbral de RR neto de 1,5 para la variante semanal 
 
 Las métricas coincidieron exactamente con las de la variante sin filtro en los nueve escenarios, incluida la referencia sin costes. En el escenario de costes usado para el filtro se admitieron 164 operaciones y se perdieron USD 275,61. El umbral probado no cambió el resultado y la variante sigue fuera de validación. No se buscaron umbrales alternativos tras ver este resultado. La prueba final sigue reservada.
 
+### Coste por orden dimensionada y universo de cinco acciones
+
+```sh
+python -m research.weekly_allocated_cost_screen resultados-backtest-v3.zip development_weekly_allocated_cost.csv
+```
+
+Antes de ejecutar se fijaron el universo de cinco acciones estadounidenses (AAPL, MSFT, NVDA, TSLA y TTWO), el mínimo de USD 10 y un filtro que descarta una orden si el coste estimado de abrir y cerrar al mismo precio supera el 25% de su riesgo neto reservado al stop. El filtro usa el tamaño calculado con saldo, efectivo y riesgo de la cartera antes de la entrada, sin consultar el precio futuro de salida. Los descartes no redistribuyen el riesgo de la tanda. Se comparó con la misma regla semanal de 6 ATR sin el filtro en ambos universos y en los ocho escenarios de costes hipotéticos.
+
+Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, el universo completo sin filtro admitió 223 operaciones, tuvo un tamaño mediano de USD 48,47 y perdió USD 230,15. Las cinco acciones admitieron 149, tuvieron un tamaño mediano de USD 50,56 y perdieron USD 218,41. La subida mediana para cubrir costes pasó del 2,37% al 4,16%. Cambia la composición de activos y de tarifas. Esta comparación no aísla un efecto causal de concentración.
+
+Con el filtro, la cartera completa admitió 45 operaciones y perdió USD 45,27 en ese escenario. La cartera de solo acciones no admitió ninguna operación en los ocho escenarios. La puntuación 85 asigna el 0,5% de riesgo (USD 5 al inicio), de modo que el presupuesto inicial del filtro es como máximo USD 1,25, inferior a los USD 2 de comisión de ida y vuelta del escenario más barato para acciones. El criterio elegido es un supuesto de desarrollo y no está calibrado para producción. Ninguna variante operada terminó en positivo. La prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
