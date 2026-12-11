@@ -206,6 +206,12 @@ python -m research.weekly_allocated_cost_screen resultados-backtest-v3.zip devel
 
 El mínimo descarta las órdenes cuyo tamaño calculado es inferior al importe indicado. Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, el universo completo sin el filtro adicional de costes pasó de 223 operaciones y −USD 230,15 con mínimo USD 10 a 14 y −USD 28,05 con mínimo USD 100, y a dos y −USD 9,97 con mínimo USD 150. Con USD 2 por lado en acciones, a 0, 5 y 10 pb el mínimo USD 100 dejó dos operaciones en el universo completo y ganancias entre USD 4,63 y USD 4,93. A 20 pb no admitió ninguna. La cartera de cinco acciones con mínimo USD 100 no obtuvo un resultado positivo en ningún escenario. El tamaño de muestra no justifica adoptar estos mínimos. El valor predeterminado de USD 10 reprodujo el CSV anterior byte por byte.
 
+### Riesgo por operación con mínimo de USD 100
+
+Sobre el mismo tramo de desarrollo y la misma cohorte semanal, se mantuvieron las puntuaciones, USD 1.000 iniciales, la reserva neta y el tope agregado del 3%. Para comparar tamaños se sustituyó únicamente la fracción de riesgo solicitada por operación en el replay por 0,5%, 0,75% y 1%. El 1% es el tope absoluto, por encima del 0,75% del nivel A configurado. No se modificó la política operativa.
+
+Con USD 1 por lado en acciones, cripto al 1% por lado y 20 pb de spread, las variantes admitieron respectivamente 14, 93 y 109 operaciones. El tamaño mediano pasó de USD 114,30 a USD 127,82 y USD 143,40. La pérdida subió de USD 28,05 a USD 100,73 y USD 173,43, y el drawdown máximo realizado pasó de 3,78% a 18,82% y 28,14%. Con USD 2 por lado y 20 pb se admitieron 0, 39 y 97 operaciones. Las dos variantes con riesgo superior al 0,5% perdieron en los ocho escenarios. Aumentar el presupuesto facilitó órdenes de USD 100 y no justificó promover la estrategia. Se mantuvo reservado el período final.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
