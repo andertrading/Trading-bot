@@ -1,6 +1,8 @@
 
 import math
 
+import numpy as np
+
 from indicators import add_indicators
 
 
@@ -59,6 +61,18 @@ def _valid_number(value):
         return math.isfinite(float(value))
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+def _retained_volume_is_valid(volume):
+    if volume is None:
+        return False
+
+    dtype = volume.dtype
+    if isinstance(dtype, np.dtype) and dtype.kind in "iuf":
+        values = volume.to_numpy(dtype=float, copy=False)
+        return bool(np.isfinite(values).all() and (values >= 0).all())
+
+    return all(_valid_number(value) and float(value) >= 0 for value in volume.tolist())
 
 
 def evaluate_signal_at(data, asset, timeframe, index=-1):
@@ -286,18 +300,11 @@ def evaluate_signal_at(data, asset, timeframe, index=-1):
         and (volume_quality == "available") == (volume_zero_count == 0)
     )
     retained_volume = data["Volume"] if "Volume" in data.columns else None
-    retained_volume_valid = (
-        retained_volume is not None
-        and all(
-            _valid_number(value) and float(value) >= 0
-            for value in retained_volume.tolist()
-        )
-    )
     volume_provenance_valid = (
         volume_quality in {"available", "contains_zero_bars"}
         and volume_column_present is True
         and volume_counts_valid
-        and retained_volume_valid
+        and _retained_volume_is_valid(retained_volume)
     )
 
     relative_volume = row.get(
