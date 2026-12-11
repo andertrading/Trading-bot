@@ -282,6 +282,16 @@ Antes de ejecutar se fijó una compra tras tres cierres consecutivos a la baja m
 
 La referencia sin costes ganó USD 70,55 en 45 operaciones. Las ocho carteras con costes admitieron 45 operaciones y perdieron en todos los escenarios. Con USD 1 por lado en acciones, la pérdida pasó de USD 52,05 sin spread a USD 61,51 con 20 pb. Con USD 2 por lado y 20 pb llegó a USD 176,33. La hipótesis queda fuera de validación y la prueba final sigue reservada.
 
+### Primera entrada de la racha con objetivo más amplio
+
+```sh
+python -m research.three_day_pullback resultados-backtest-v3.zip development_fewer_pullbacks.csv --compare-fewer-entries
+```
+
+Antes de ejecutar se fijó una variante que solo genera señal al tercer cierre consecutivo a la baja y amplía el objetivo de 3 a 6 ATR. Se conservó el stop a 1,5 ATR. Con USD 1 por lado y 20 pb de spread, la pérdida media pasó de USD 1,37 a USD 0,49 y el neto pasó de −USD 61,51 a −USD 27,79. La variante generó menos candidatas (114 frente a 166) y tuvo menos rechazos por RR (1 frente a 102), por lo que acabó ejecutando más operaciones (57 frente a 45). Generar menos señales no garantizó menos ejecuciones.
+
+La variante perdió en los ocho escenarios. Con USD 2 por lado y 20 pb, la pérdida total aumentó de USD 176,33 a USD 205,85. Las nueve filas de control coincidieron con el análisis anterior. El experimento cambió simultáneamente la frecuencia de señal y el objetivo, por lo que no aísla sus efectos. Se mantuvo reservado el período final.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
