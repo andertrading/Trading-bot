@@ -224,6 +224,15 @@ def summarize_quote_snapshots(
     }
 
 
+def quote_report_cutoff(value: str | None) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    cutoff = datetime.fromisoformat(value)
+    if cutoff.tzinfo is None or cutoff.utcoffset() is None:
+        raise ValueError("QUOTE_REPORT_AS_OF_UTC must include a timezone")
+    return cutoff.astimezone(timezone.utc)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days", type=int, default=30)
@@ -231,14 +240,16 @@ def main() -> int:
     args = parser.parse_args()
     if not 1 <= args.days <= 100:
         parser.error("--days must be between 1 and 100")
-    now = datetime.now(timezone.utc)
+    now = quote_report_cutoff(os.getenv("QUOTE_REPORT_AS_OF_UTC"))
     store = UpstashEtoroQuoteTapeStore(
         os.getenv("UPSTASH_REDIS_REST_URL", ""),
         os.getenv("UPSTASH_REDIS_REST_TOKEN", ""),
         max_records=DEFAULT_MAX_RECORDS,
     )
-    snapshots = store.read_window(now - timedelta(days=args.days), now)
+    start = now - timedelta(days=args.days)
+    snapshots = store.read_window(start, now)
     report = summarize_quote_snapshots(snapshots, min_samples=args.min_samples)
+    report.update(quote_window_start_utc=start.isoformat(), quote_window_end_utc=now.isoformat())
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 
