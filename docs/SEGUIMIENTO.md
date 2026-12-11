@@ -13,6 +13,8 @@ De 19 capturas exitosas revisadas en GitHub se recuperaron cuatro resúmenes con
 
 El workflow conserva durante siete días el JSON depurado que ya muestra en el log. El archivo ayuda a reconstruir la cobertura sin volver a consultar eToro. El análisis de spread con timestamps de cotización y cruces bid/ask sigue usando el registro de Upstash. La comisión de cierre y el historial de precios ejecutables siguen pendientes en [la incidencia #222](https://github.com/andertrading/Trading-bot/issues/222).
 
+El [informe de solo lectura](https://github.com/andertrading/Trading-bot/actions/runs/48690674829) recuperó desde Upstash las 19 capturas completas sin consultar eToro. Se verificó el SHA-256 del artefacto `16476716913`. AAPL, MSFT, NVDA, TSLA y TTWO aportaron cuatro cotizaciones únicas por activo dentro de sesión regular. Sus medianas de spread oscilaron entre 1,45 y 9,95 pb. Cripto aportó entre 14 y 19 cotizaciones únicas por activo. Ningún activo alcanzó el umbral de 100 muestras en su sesión pertinente. El informe de alineación leyó las mismas 19 capturas y encontró cero señales almacenadas que cruzar. La muestra sirve para medir cobertura y todavía no confirma el coste de ejecución.
+
 ## Cobertura de Coinbase a 15 minutos
 
 El backtest #107 solo produjo calendario y diagnósticos diarios. Para revisar qué datos intradía se pueden reutilizar, se verificó el SHA-256 de los ZIP de [la captura del 23 de noviembre](https://github.com/andertrading/Trading-bot/actions/runs/45233527066) y [la del 8 de diciembre](https://github.com/andertrading/Trading-bot/actions/runs/48181316704).
