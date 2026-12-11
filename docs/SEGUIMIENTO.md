@@ -129,6 +129,16 @@ python -m research.development_volume_portfolio resultados-backtest-v3.zip devel
 
 Con el artefacto #107, se repitieron los ocho escenarios de reserva neta usando la cohorte completa y excluyendo cada uno de los seis activos por turno. Cada cartera vuelve a calcular tamaños y efectivo desde USD 1.000. Con USD 1 por lado y 20 pb de spread, la cohorte completa ganó USD 7,58 en 22 operaciones. Sin AAPL perdió USD 7,96 en 17, y sin TSLA perdió USD 5,38 en 19. Sin AAPL fue negativa incluso con 0 pb de spread. Con USD 2 por lado, las siete carteras perdieron en los cuatro niveles de spread. No se usaron las exclusiones para elegir activos. Estos resultados no justifican promover la regla a validación y el período final reservado sigue intacto.
 
+## Hipótesis mensual de momentum
+
+```sh
+python -m research.monthly_momentum resultados-backtest-v3.zip development_monthly_momentum.csv
+```
+
+El commit de la hipótesis se creó antes de ejecutar el replay. En el primer cierre diario del mes UTC, la regla exige cierre por encima de EMA200 y del cierre de hace 126 velas del activo. El control usa el mismo calendario sin esos filtros. Ambos mantienen los límites de volatilidad y riesgo y las reglas de ejecución del replay semanal. Se usó únicamente el tramo de desarrollo del artefacto #107.
+
+El filtro admitió 54 operaciones en cada escenario y perdió en los ocho. Con USD 1 por lado en acciones, cripto al 1% por lado y 20 pb de spread, perdió USD 117,91 en 54 operaciones (USD 2,18 por operación), frente a USD 209,89 en 90 (USD 2,33 por operación) del control. Con USD 2 por lado y el mismo spread, la media de la hipótesis fue −USD 3,38 y la del control −USD 3,29. Reducir la frecuencia de decisión y exigir momentum a 126 velas no produjo una candidata apta para validación con estas reglas de salida. Se mantuvieron reservados validación y prueba final.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
