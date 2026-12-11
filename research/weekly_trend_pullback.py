@@ -95,31 +95,35 @@ def audit(backtest_zip, *, include_calendar_control=False):
     return audit_rules(backtest_zip, evaluators)
 
 
-def audit_rules(backtest_zip, evaluators):
+def audit_rules(backtest_zip, evaluators, *, include_zero_cost=False):
     with backtest_zip.open("rb") as handle:
         digest = file_digest(handle, "sha256").hexdigest()
     if digest != ARCHIVE_SHA256:
         raise ValueError("Expected the immutable backtest #107 artifact")
     costs = {name: assumptions for name, assumptions, _ in _net_portfolio_cost_scenarios()}
+    scenarios = [(name, costs[name], spread) for name in ETORO_SCENARIOS for spread in SPREADS]
+    if include_zero_cost:
+        zero_cost = {**costs[ETORO_SCENARIOS[0]], "stock_fee_per_side_usd": 0.0, "crypto_rate_per_side": 0.0}
+        scenarios.insert(0, ("ZERO_COST_REFERENCE", zero_cost, 0))
+
     rows = []
     with ZipFile(backtest_zip) as archive:
         for strategy, evaluator in evaluators.items():
             trades = replay_development(archive, evaluator)
-            for scenario in ETORO_SCENARIOS:
-                for spread in SPREADS:
-                    result = bt.simulate_portfolio(
-                        trades, capital_usd=1_000.0, max_risk_per_trade_pct=0.01,
-                        max_portfolio_risk_pct=0.03,
-                        execution_costs={**costs[scenario], "spread_bps": spread},
-                        reserve_net_stop_risk=True,
-                    )
-                    rows.append({
-                        "strategy": strategy,
-                        "evaluation_period": "DEVELOPMENT_ONLY",
-                        "costs_verified": False,
-                        "broker_scenario": scenario,
-                        **result["summary"],
-                    })
+            for scenario, model, spread in scenarios:
+                result = bt.simulate_portfolio(
+                    trades, capital_usd=1_000.0, max_risk_per_trade_pct=0.01,
+                    max_portfolio_risk_pct=0.03,
+                    execution_costs={**model, "spread_bps": spread},
+                    reserve_net_stop_risk=True,
+                )
+                rows.append({
+                    "strategy": strategy,
+                    "evaluation_period": "DEVELOPMENT_ONLY",
+                    "costs_verified": False,
+                    "broker_scenario": scenario,
+                    **result["summary"],
+                })
     return pd.DataFrame(rows)
 
 

@@ -139,6 +139,16 @@ El commit de la hipótesis se creó antes de ejecutar el replay. En el primer ci
 
 El filtro admitió 54 operaciones en cada escenario y perdió en los ocho. Con USD 1 por lado en acciones, cripto al 1% por lado y 20 pb de spread, perdió USD 117,91 en 54 operaciones (USD 2,18 por operación), frente a USD 209,89 en 90 (USD 2,33 por operación) del control. Con USD 2 por lado y el mismo spread, la media de la hipótesis fue −USD 3,38 y la del control −USD 3,29. Reducir la frecuencia de decisión y exigir momentum a 126 velas no produjo una candidata apta para validación con estas reglas de salida. Se mantuvieron reservados validación y prueba final.
 
+### Atribución de costes en las reglas de baja rotación
+
+```sh
+python -m research.low_turnover_cost_attribution resultados-backtest-v3.zip low-turnover-cost-attribution.csv
+```
+
+El informe añade una referencia sin costes a las dos reglas y sus controles, sin ajustar parámetros ni usar validación. La referencia usa el mismo simulador y vuelve a dimensionar con costes cero. Los 32 resultados de los escenarios anteriores coincidieron exactamente.
+
+El momentum mensual perdió USD 28,02 incluso sin costes (54 operaciones). El retroceso semanal ganó USD 20,99 sin costes (21 operaciones). Con el escenario de USD 1 por lado en acciones, cripto al 1% por lado y 0 pb de spread, las posiciones realmente admitidas por ese escenario generaron USD 12,56 brutos y consumieron USD 38,49 en costes, para un neto de −USD 25,93. El control semanal ganó USD 237,27 sin costes (249 operaciones). En el mismo escenario con costes, generó USD 89,30 brutos en 233 operaciones y consumió USD 374,39 en costes. El beneficio bruto de la referencia sin costes y el bruto de las posiciones del escenario tienen tamaños distintos. El descarte de las reglas se mantiene. El resultado orienta la búsqueda hacia reglas con margen bruto suficiente para el coste de sus órdenes.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
