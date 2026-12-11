@@ -216,6 +216,16 @@ Sobre el mismo tramo de desarrollo y la misma cohorte semanal, se mantuvieron la
 
 Con USD 1 por lado en acciones, cripto al 1% por lado y 20 pb de spread, las variantes admitieron respectivamente 14, 93 y 109 operaciones. El tamaño mediano pasó de USD 114,30 a USD 127,82 y USD 143,40. La pérdida subió de USD 28,05 a USD 100,73 y USD 173,43, y el drawdown máximo realizado pasó de 3,78% a 18,82% y 28,14%. Con USD 2 por lado y 20 pb se admitieron 0, 39 y 97 operaciones. Las dos variantes con riesgo superior al 0,5% perdieron en los ocho escenarios. Aumentar el presupuesto facilitó órdenes de USD 100 y no justificó promover la estrategia. Se mantuvo reservado el período final.
 
+### Filtro semanal de tendencia sin retroceso
+
+```sh
+python -m research.weekly_trend_only resultados-backtest-v3.zip development_weekly_trend_only.csv
+```
+
+Antes de ejecutar se fijó un único filtro para el calendario semanal de 6 ATR. Exige que el cierre y EMA50 estén por encima de EMA200. El stop, las reglas de ejecución y la reserva de riesgo son los del control. El artefacto #107 se comprobó por SHA-256 y solo se evaluó el tramo de desarrollo. Las nueve filas del control coincidieron exactamente con el informe anterior.
+
+Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, el filtro perdió USD 195,32 en 163 operaciones, frente a USD 248,47 en 229 del control. La pérdida media pasó de USD 1,09 a USD 1,20 por operación. La referencia sin costes ganó USD 174,84 con el filtro y USD 220,61 sin él. El filtro perdió en los ocho escenarios de costes y queda fuera de validación. La prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
