@@ -159,6 +159,16 @@ Antes de ejecutar el replay se fijó un objetivo alternativo de 6 ATR, frente a 
 
 El objetivo de 6 ATR redujo la pérdida en los ocho escenarios de costes y perdió en todos. Con USD 1 por lado en acciones, cripto al 1% por lado y 20 pb de spread, perdió USD 248,47 en 229 operaciones. El objetivo de 3 ATR perdió USD 314,60 en 233 operaciones. En la referencia sin costes, la ganancia bajó de USD 237,27 a USD 220,61 al ampliar el objetivo. Se mantiene el descarte de ambas variantes para validación. El período final queda reservado.
 
+### Filtro previo por recompensa y riesgo después de costes
+
+```sh
+python -m research.weekly_cost_screen resultados-backtest-v3.zip development_weekly_cost_screen.csv
+```
+
+Antes de ejecutar se fijó un umbral de RR neto de 1,5 para la variante semanal de 6 ATR. Se calcula al cierre que genera la señal, con el precio de referencia, stop y objetivo de la candidata, sobre USD 1.000 de capital de referencia y bajo el escenario fijo de USD 2 por lado en acciones, 1% por lado en cripto y 20 pb de spread. La misma selección se evalúa en todos los escenarios y la cartera vuelve a calcular tamaños con la reserva neta. El RR estimado describe los dos precios previstos y no la probabilidad de alcanzarlos.
+
+Las métricas coincidieron exactamente con las de la variante sin filtro en los nueve escenarios, incluida la referencia sin costes. En el escenario de costes usado para el filtro se admitieron 164 operaciones y se perdieron USD 275,61. El umbral probado no cambió el resultado y la variante sigue fuera de validación. No se buscaron umbrales alternativos tras ver este resultado. La prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
