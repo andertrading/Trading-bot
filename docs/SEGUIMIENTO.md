@@ -27,6 +27,12 @@ Se inspeccionó el artefacto `16235766006` del [replay de universo completo](htt
 
 `python -m asset_economic_registry` agrupa los bloqueos por tipo y muestra qué activos afecta cada uno. En el registro actual, los 12 activos carecen de confirmación de comisión de ida y vuelta, tratamiento del spread, modelo histórico de spread y correspondencia con precios ejecutables. El mínimo no es un bloqueo del registro. La [captura de elegibilidad](https://github.com/andertrading/Trading-bot/actions/runs/45195086845) ya documenta USD 10 y cantidad fraccionaria para los 12 activos en el contexto observado.
 
+### Comisión de cripto indicada por el asistente de eToro
+
+Una captura facilitada el 11 de diciembre de 2026 del asistente de atención al cliente de eToro indica una comisión Bronze para compras manuales de cripto real x1 de BTC, ETH, SOL, XLM y XRP. Indica un 1% sobre el importe de apertura y un 1% sobre el valor de cierre. Para USD 100 al abrir y USD 110 al cerrar, el ejemplo de eToro es USD 1,00 y USD 1,10, respectivamente. La respuesta describe el spread como incorporado en los precios de compra y venta y separado de la comisión. La posible conversión es otro coste. No especifica un mínimo de comisión ni verifica el tramo mensual.
+
+Se adopta el 1% por lado como supuesto de trabajo respaldado por esta respuesta para el caso manual Bronze. La captura no acredita un cargo ejecutado, no resuelve el spread histórico ni la correspondencia con los precios de ejecución y no cambia la habilitación de PAPER. El replay existente de ruptura de 55 velas en cripto a esa tarifa y 20 pb de spread perdió USD 2,42 en 41 operaciones de desarrollo. Las tarifas inferiores siguen siendo sensibilidades y la regla queda fuera de validación.
+
 ## Cobertura de Coinbase a 15 minutos
 
 El backtest #107 solo produjo calendario y diagnósticos diarios. Para revisar qué datos intradía se pueden reutilizar, se verificó el SHA-256 de los ZIP de [la captura del 23 de noviembre](https://github.com/andertrading/Trading-bot/actions/runs/45233527066) y [la del 8 de diciembre](https://github.com/andertrading/Trading-bot/actions/runs/48181316704).
