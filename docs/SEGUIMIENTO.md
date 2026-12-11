@@ -236,6 +236,12 @@ Antes de ejecutar se fijó la primera ruptura al cierre sobre el máximo de las 
 
 La variante de 55 velas ganó USD 301,66 en la referencia sin costes (102 operaciones). A USD 1 por lado en acciones, 1% por lado en cripto y 0 pb de spread generó USD 167,96 brutos y consumió USD 175,84 en costes, para un neto de −USD 7,88 en 101 operaciones. Con 20 pb, esos importes fueron USD 157,19, USD 188,65 y −USD 31,46, respectivamente. La variante de 20 velas perdió USD 43,63 en 144 operaciones en ese segundo escenario. Las dos perdieron en los ocho escenarios de costes y quedan fuera de validación. El período final sigue reservado.
 
+### Atribución de la ruptura de 55 velas por clase de activo
+
+Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, las acciones aportaron −USD 30,22 y cripto −USD 1,24 al neto de −USD 31,46 de la cartera mixta. Esas cifras conservan el tamaño y las operaciones de la cartera mixta. Al recalcular cada clase como una cartera separada de USD 1.000, acciones perdió USD 30,53 en 62 operaciones y cripto perdió USD 2,42 en 41.
+
+La cartera separada de cripto ganó USD 3,47 a 0 pb, USD 1,96 a 5 pb y USD 0,48 a 10 pb. Las acciones perdieron en los ocho escenarios. El resultado cripto depende del spread y usa solo 41 operaciones de desarrollo. Esta atribución no selecciona activos para validación ni modifica la regla. La prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
