@@ -23,6 +23,12 @@ La [verificación en GitHub](https://github.com/andertrading/Trading-bot/actions
 
 Se inspeccionó el artefacto `16235766006` del [replay de universo completo](https://github.com/andertrading/Trading-bot/actions/runs/48198667949) tras verificar el SHA-256. Los dos ETF, CNDX y CSPX, figuran como `MISSING` en cobertura diaria y `MISSING_HISTORY_BOUNDS` en el calendario. El ZIP no contiene sus series diarias. Por eso esta ejecución no amplía la cobertura del backtest #107. Se mantiene la exigencia de un histórico OHLC cuya calidad y correspondencia con el proveedor operativo estén comprobadas antes de probar una regla basada en ATR o en stops y objetivos. No se consultaron proveedores ni se leyeron resultados del período reservado.
 
+## Cobertura de eToro en el tramo de desarrollo
+
+Se comprobó el SHA-256 del archivo de velas `16400175973` del [workflow histórico de eToro](https://github.com/andertrading/Trading-bot/actions/runs/48532632143). Antes del corte de desarrollo del 10 de octubre de 2023, ninguna cripto ni CSPX tiene velas. CNDX tiene 218 velas y cada una de las cinco acciones tiene 224. Para la regla diaria actual, el replay requiere 220 velas para inicializar indicadores y reserva hasta 60 para resolver las salidas. Esa cobertura no alcanza para repetir la regla en eToro usando solo desarrollo.
+
+El archivo contiene OHLC de gráfico, con sesiones esperadas ausentes y sin histórico bid/ask. Los datos posteriores al corte se dejaron fuera del replay y se conservan para el uso ya previsto. Esta comprobación solo usó metadatos y fechas, sin evaluar precios ni resultados del tramo reservado.
+
 ## Evidencia pendiente para PAPER
 
 `python -m asset_economic_registry` agrupa los bloqueos por tipo y muestra qué activos afecta cada uno. En el registro actual, los 12 activos carecen de confirmación de comisión de ida y vuelta, tratamiento del spread, modelo histórico de spread y correspondencia con precios ejecutables. El mínimo no es un bloqueo del registro. La [captura de elegibilidad](https://github.com/andertrading/Trading-bot/actions/runs/45195086845) ya documenta USD 10 y cantidad fraccionaria para los 12 activos en el contexto observado.
