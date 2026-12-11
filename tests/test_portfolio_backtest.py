@@ -518,6 +518,23 @@ class TestPortfolioBacktest(unittest.TestCase):
         self.assertGreater(result["summary"]["peak_open_risk_pct_of_equity"], 3.0)
         self.assertGreater(result["summary"]["risk_limit_breach_events"], 0)
 
+    def test_net_scenario_does_not_charge_fees_for_orders_below_minimum(self):
+        trade = self.make_trade(exit_price=110.0)
+        costs = {
+            "venue": "ETORO_REAL",
+            "stock_fee_per_side_usd": 1.0,
+            "crypto_rate_per_side": 0.01,
+            "spread_bps": 0,
+        }
+        baseline = simulate_portfolio([trade], execution_costs=costs)
+        rejected = simulate_portfolio(
+            [trade], execution_costs={**costs, "minimum_order_usd": 1000.0},
+        )
+        self.assertEqual(len(baseline["trades"]), 1)
+        self.assertEqual(rejected["trades"], [])
+        self.assertEqual(rejected["rejections"][0]["reason"], "below_minimum_order_usd")
+        self.assertEqual(rejected["summary"]["net_costs_total_usd"], 0)
+
     def test_net_scenario_reports_gross_stop_gap_overruns(self):
         # Stop-gap excess is measured on gross execution loss, before fees.
         trade = self.make_trade(
