@@ -11,6 +11,7 @@ import json
 import os
 
 from etoro_quote_tape import UpstashEtoroQuoteTapeStore, _validate_snapshot_payload
+from etoro_quote_tape_report import quote_report_cutoff
 from signal_lifecycle import UpstashSignalStateStore, _entry_zone_is_valid
 
 
@@ -353,16 +354,19 @@ def main() -> int:
         parser.error("--days must be between 1 and 100")
     url = os.getenv("UPSTASH_REDIS_REST_URL", "")
     token = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
-    now = datetime.now(timezone.utc)
+    now = quote_report_cutoff(os.getenv("QUOTE_REPORT_AS_OF_UTC"))
+    start = now - timedelta(days=args.days)
     quote_store = UpstashEtoroQuoteTapeStore(url, token)
     signal_store = UpstashSignalStateStore(url, token)
-    snapshots = quote_store.read_window(now - timedelta(days=args.days), now)
+    snapshots = quote_store.read_window(start, now)
     state = signal_store.load()
     signals = list(state.get("signals", {}).values())
     report = align_signal_quote_evidence(signals, snapshots)
     report["capture_window_days"] = args.days
     report["quote_snapshots_read"] = len(snapshots)
-    report["generated_at"] = now.isoformat()
+    report["quote_window_start_utc"] = start.isoformat()
+    report["quote_window_end_utc"] = now.isoformat()
+    report["generated_at"] = datetime.now(timezone.utc).isoformat()
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 

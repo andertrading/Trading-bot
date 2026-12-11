@@ -65,6 +65,8 @@ jobs:
               raise SystemExit("Missing required GitHub Actions secrets: " + ", ".join(missing))
           print("Read-only Upstash credentials and report inputs are valid; values are hidden.")
           PY
+      - name: Freeze the quote window for both reports
+        run: echo "QUOTE_REPORT_AS_OF_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Build forward spread distribution report
         run: python etoro_quote_tape_report.py --days "${REPORT_DAYS}" > quote_spread_report.json
         env:
