@@ -242,6 +242,12 @@ Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, las acc
 
 La cartera separada de cripto ganó USD 3,47 a 0 pb, USD 1,96 a 5 pb y USD 0,48 a 10 pb. Las acciones perdieron en los ocho escenarios. El resultado cripto depende del spread y usa solo 41 operaciones de desarrollo. Esta atribución no selecciona activos para validación ni modifica la regla. La prueba final sigue reservada.
 
+### Sensibilidad a la comisión de cripto
+
+Con la misma ruptura de 55 velas y la cartera de cripto, se variaron solo la comisión hipotética por lado (1%, 0,75% y 0,5%) y los cuatro spreads ya definidos. Se volvió a dimensionar con reserva neta en todos los casos y se verificó el SHA-256 del artefacto #107. Se mantuvieron 41 operaciones en todos los escenarios.
+
+A 20 pb de spread, el neto fue −USD 2,42 al 1%, +USD 13,07 al 0,75% y +USD 31,50 al 0,5%. Las dos tarifas inferiores produjeron ganancias en los cuatro spreads probados. Son supuestos, y sigue pendiente verificar la tarifa real aplicable. La muestra y el carácter exploratorio de esta comprobación no justifican promover la regla a validación. La prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
