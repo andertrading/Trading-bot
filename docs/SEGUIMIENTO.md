@@ -248,6 +248,12 @@ Con la misma ruptura de 55 velas y la cartera de cripto, se variaron solo la com
 
 A 20 pb de spread, el neto fue −USD 2,42 al 1%, +USD 13,07 al 0,75% y +USD 31,50 al 0,5%. Las dos tarifas inferiores produjeron ganancias en los cuatro spreads probados. Son supuestos, y sigue pendiente verificar la tarifa real aplicable. La muestra y el carácter exploratorio de esta comprobación no justifican promover la regla a validación. La prueba final sigue reservada.
 
+### Dependencia por activo con comisiones cripto hipotéticas
+
+Se volvió a dimensionar la cartera de ruptura de 55 velas excluyendo por turno cada cripto con operaciones cerradas en desarrollo (BTC, ETH, XLM y XRP). Se conservaron los USD 1.000, el spread de 20 pb y las comisiones ya probadas. Con 0,75% por lado, la cartera completa ganó USD 13,07 en 41 operaciones. Sin XRP perdió USD 7,35 en 38 operaciones. Con 0,5% por lado, las cuatro exclusiones terminaron en positivo, con entre 20 y 38 operaciones. Las exclusiones son un diagnóstico de concentración y no se usaron para seleccionar el universo de validación.
+
+Las estimaciones archivadas de apertura de cripto a USD 100 registran USD 0,99 de comisión para los cinco activos. La comisión aplicable de cierre y cualquier descuento de la cuenta siguen sin verificarse. La evidencia disponible no permite adoptar el supuesto del 0,75% ni del 0,5%. Se conservó el período final.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
