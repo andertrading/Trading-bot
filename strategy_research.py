@@ -112,7 +112,7 @@ def _net_rr_trade_diagnostic_rows(
     return rows
 
 
-def _candidate(data, asset, timeframe, index, reasons):
+def _candidate(data, asset, timeframe, index, reasons, *, target_atr=None):
     row = data.iloc[index]
     price = _number(row, "Close")
     atr = _number(row, "ATR")
@@ -120,7 +120,7 @@ def _candidate(data, asset, timeframe, index, reasons):
         return {"action": "NO TRADE"}
 
     stop = price - strategies.STOP_ATR * atr
-    target = price + strategies.TARGET_ATR * atr
+    target = price + (strategies.TARGET_ATR if target_atr is None else target_atr) * atr
     if stop <= 0 or target <= price:
         return {"action": "NO TRADE"}
 

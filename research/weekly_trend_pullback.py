@@ -30,12 +30,12 @@ def _weekly_decision(data, timeframe, index):
     )
 
 
-def weekly_calendar_control(data, asset, timeframe, index):
+def weekly_calendar_control(data, asset, timeframe, index, *, target_atr=None):
     if not _weekly_decision(data, timeframe, index):
         return {"action": "NO TRADE"}
     return _candidate(data, asset, timeframe, index, [
         "Control de calendario: primer cierre diario de la semana UTC",
-    ])
+    ], target_atr=target_atr)
 
 
 def weekly_trend_pullback(data, asset, timeframe, index):
