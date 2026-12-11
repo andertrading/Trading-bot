@@ -272,6 +272,16 @@ Se dividió el tramo de desarrollo por su punto medio de calendario, el 11 de ma
 
 La primera mitad ganó entre USD 28,41 y USD 32,76 en los escenarios de 0 a 20 pb. La segunda perdió entre USD 28,36 y USD 29,98 en los mismos escenarios. El cambio de signo se observa en los cuatro spreads. Los importes de las mitades no se suman para reconciliar la cartera completa porque se reinició el saldo al corte. La regla sigue fuera de validación y la prueba final sigue reservada.
 
+## Retroceso de tres sesiones en acciones
+
+```sh
+python -m research.three_day_pullback resultados-backtest-v3.zip development_three_day_pullback.csv
+```
+
+Antes de ejecutar se fijó una compra tras tres cierres consecutivos a la baja mientras el último siga por encima de EMA200. Se probó en AAPL, MSFT, NVDA, TSLA y TTWO. El stop se mantuvo en 1,5 ATR, el objetivo en 3 ATR y se aplicó la reserva neta. El replay usó exclusivamente el desarrollo del artefacto #107 verificado.
+
+La referencia sin costes ganó USD 70,55 en 45 operaciones. Las ocho carteras con costes admitieron 45 operaciones y perdieron en todos los escenarios. Con USD 1 por lado en acciones, la pérdida pasó de USD 52,05 sin spread a USD 61,51 con 20 pb. Con USD 2 por lado y 20 pb llegó a USD 176,33. La hipótesis queda fuera de validación y la prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
