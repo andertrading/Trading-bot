@@ -71,6 +71,35 @@ jobs:
         run: python etoro_quote_tape_report.py --days "${REPORT_DAYS}" > quote_spread_report.json
         env:
           REPORT_DAYS: ${{ inputs.days }}
+      - name: Summarize spread coverage by session
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path("quote_spread_report.json").read_text(encoding="utf-8"))
+          minimum = report["minimum_samples_for_review"]
+          lines = [
+              "## Cobertura de cotizaciones para revisar el spread",
+              "",
+              f"Capturas leídas: {report['snapshot_count']}. Umbral por activo y sesión: {minimum}.",
+              "",
+              "| Activo | Sesión | Muestras únicas | Faltan para el umbral |",
+              "| --- | --- | ---: | ---: |",
+          ]
+          for asset, details in sorted(report["assets"].items()):
+              sessions = details["spread_statistics_by_quote_session"]
+              session = "regular" if "regular" in sessions else "continuous"
+              if session not in sessions:
+                  lines.append(f"| {asset} | Sin calendario reconocido | — | — |")
+                  continue
+              count = sessions[session]["fresh_realtime_samples"]
+              label = "Regular" if session == "regular" else "Continua"
+              lines.append(f"| {asset} | {label} | {count} | {max(0, minimum - count)} |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          PY
       - name: Align forward quotes with stored signals
         run: python etoro_quote_tape_signal_alignment.py --days "${REPORT_DAYS}" > signal_alignment_report.json
         env:
