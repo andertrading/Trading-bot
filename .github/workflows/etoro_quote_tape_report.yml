@@ -12,7 +12,7 @@ on:
         description: "Quote capture window in days (1-100)"
         required: true
         type: number
-        default: 30
+        default: 60
 
 permissions:
   contents: read
