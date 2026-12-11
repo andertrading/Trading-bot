@@ -58,4 +58,14 @@ jobs:
           print("Read-only eToro and dedicated Upstash credentials are present; values are hidden.")
           PY
       - name: Capture and append fresh bid/ask quotes
-        run: python etoro_quote_tape.py
+        run: |
+          set -o pipefail
+          python etoro_quote_tape.py | tee quote-capture-diagnostics.json
+
+      - name: Retain sanitized capture diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: etoro-quote-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: quote-capture-diagnostics.json
+          retention-days: 7
+          if-no-files-found: error

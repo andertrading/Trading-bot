@@ -19,6 +19,14 @@ class EtoroQuoteTapeWorkflowTests(unittest.TestCase):
         self.assertIn("default: false", content)
         self.assertIn("inputs.confirm_read_only_capture == true", content)
 
+    def test_quote_tape_retains_only_the_sanitized_capture_summary(self):
+        path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "etoro_quote_tape.yml"
+        content = path.read_text(encoding="utf-8")
+        self.assertIn("set -o pipefail", content)
+        self.assertIn("python etoro_quote_tape.py | tee quote-capture-diagnostics.json", content)
+        self.assertIn("path: quote-capture-diagnostics.json", content)
+        self.assertIn("retention-days: 7", content)
+
     def test_manual_report_workflow_is_read_only_and_requires_confirmation(self):
         path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "etoro_quote_tape_report.yml"
         content = path.read_text(encoding="utf-8")
