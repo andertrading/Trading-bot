@@ -197,6 +197,15 @@ Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, el univ
 
 Con el filtro, la cartera completa admitió 45 operaciones y perdió USD 45,27 en ese escenario. La cartera de solo acciones no admitió ninguna operación en los ocho escenarios. La puntuación 85 asigna el 0,5% de riesgo (USD 5 al inicio), de modo que el presupuesto inicial del filtro es como máximo USD 1,25, inferior a los USD 2 de comisión de ida y vuelta del escenario más barato para acciones. El criterio elegido es un supuesto de desarrollo y no está calibrado para producción. Ninguna variante operada terminó en positivo. La prueba final sigue reservada.
 
+### Mínimos de USD 100 y USD 150
+
+```sh
+python -m research.weekly_allocated_cost_screen resultados-backtest-v3.zip development_weekly_minimum_100.csv --minimum-order-usd 100
+python -m research.weekly_allocated_cost_screen resultados-backtest-v3.zip development_weekly_minimum_150.csv --minimum-order-usd 150
+```
+
+El mínimo descarta las órdenes cuyo tamaño calculado es inferior al importe indicado. Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, el universo completo sin el filtro adicional de costes pasó de 223 operaciones y −USD 230,15 con mínimo USD 10 a 14 y −USD 28,05 con mínimo USD 100, y a dos y −USD 9,97 con mínimo USD 150. Con USD 2 por lado en acciones, a 0, 5 y 10 pb el mínimo USD 100 dejó dos operaciones en el universo completo y ganancias entre USD 4,63 y USD 4,93. A 20 pb no admitió ninguna. La cartera de cinco acciones con mínimo USD 100 no obtuvo un resultado positivo en ningún escenario. El tamaño de muestra no justifica adoptar estos mínimos. El valor predeterminado de USD 10 reprodujo el CSV anterior byte por byte.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh

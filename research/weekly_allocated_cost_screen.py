@@ -26,7 +26,7 @@ def breakeven_pct(trade, costs):
     return 100 * 2 * opening_cost / (notional - extra_cost_per_notional)
 
 
-def audit(snapshot):
+def audit(snapshot, *, minimum_order_usd=10.0):
     with snapshot.open("rb") as handle:
         if file_digest(handle, "sha256").hexdigest() != ARCHIVE_SHA256:
             raise ValueError("Expected the immutable backtest #107 artifact")
@@ -39,7 +39,7 @@ def audit(snapshot):
     for cohort, candidates in cohorts.items():
         for scenario in ETORO_SCENARIOS:
             for spread in SPREADS:
-                costs = {**models[scenario], "spread_bps": spread, "minimum_order_usd": 10.0}
+                costs = {**models[scenario], "spread_bps": spread, "minimum_order_usd": minimum_order_usd}
                 for screened in (False, True):
                     model = {**costs, "max_flat_cost_fraction_of_stop_risk": COST_LIMIT} if screened else costs
                     portfolio = simulate_portfolio(
@@ -68,8 +68,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("summary_csv", type=Path)
+    parser.add_argument("--minimum-order-usd", type=float, default=10.0)
     args = parser.parse_args()
-    audit(args.archive).to_csv(args.summary_csv, index=False)
+    audit(args.archive, minimum_order_usd=args.minimum_order_usd).to_csv(args.summary_csv, index=False)
 
 
 if __name__ == "__main__":
