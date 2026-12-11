@@ -1841,6 +1841,7 @@ def _simulate_candidate(
     candidate,
     max_bars,
     asset_type,
+    require_positive_exit_volume=False,
 ):
     index = candidate["index"]
     entry_index = candidate["entry_index"]
@@ -1859,7 +1860,8 @@ def _simulate_candidate(
     exit_reason = None
     exit_index = last_index
 
-    for j in range(entry_index, last_index + 1):
+    execution_stop = len(df) if require_positive_exit_volume else last_index + 1
+    for j in range(entry_index, execution_stop):
         if j > entry_index:
             gap_error = _validate_execution_gaps(
                 df,
@@ -1879,6 +1881,11 @@ def _simulate_candidate(
                 return None, gap_error
 
         candle = df.iloc[j]
+
+        if require_positive_exit_volume:
+            volume = pd.to_numeric(candle.get("Volume"), errors="coerce")
+            if not np.isfinite(volume) or volume <= 0:
+                continue
 
         try:
             candle_open = float(candle["Open"])
@@ -1926,6 +1933,12 @@ def _simulate_candidate(
             exit_index = j
             break
 
+        if j > last_index:
+            exit_price = candle_open
+            exit_reason = "MAX_HOLD"
+            exit_index = j
+            break
+
         if candle_open >= target:
             exit_price = target
             exit_reason = "TARGET_GAP"
@@ -1965,7 +1978,17 @@ def _simulate_candidate(
             exit_index = j
             break
 
+        if j == last_index:
+            break
+
     if exit_price is None:
+        if require_positive_exit_volume and not (
+            j == last_index and np.isfinite(volume) and volume > 0
+        ):
+            error = "No hay una vela con volumen positivo para cerrar antes del corte"
+            _finish_signal_diagnostic(diagnostic, "EXIT_VOLUME_UNAVAILABLE", error)
+            return None, error
+
         try:
             exit_price = float(
                 df.iloc[last_index]["Close"]
@@ -2049,6 +2072,7 @@ def _simulate_candidate(
         "execution_rr": round(actual_rr, 6),
         "exit": round(exit_price, 6),
         "exit_reason": exit_reason,
+        **({"exit_delayed_bars": exit_index - last_index} if exit_index > last_index else {}),
         "duration_bars": duration_bars,
         "pnl_per_unit": round(pnl_per_unit, 6),
         "result_R": round(result_r, 4),
@@ -2089,7 +2113,7 @@ def _simulate_candidate(
 
 def run_backtest(
     asset, ticker, interval, *, history=None, signal_evaluator=None,
-    require_positive_entry_volume=False,
+    require_positive_entry_volume=False, require_positive_exit_volume=False,
 ):
     """
     Diagnostica todas las candidatas de cada vela evaluable.
@@ -2100,6 +2124,11 @@ def run_backtest(
 
     if interval not in PERIODS:
         return [], "Temporalidad no admitida"
+
+    if require_positive_exit_volume and (
+        interval != "15m" or _get_asset_type(asset) != "CRYPTO"
+    ):
+        return [], "La comprobación de volumen de salida requiere cripto a 15m"
 
     data = history if history is not None else download_history(
         ticker,
@@ -2248,6 +2277,7 @@ def run_backtest(
             candidate=candidate,
             max_bars=max_bars,
             asset_type=asset_type,
+            require_positive_exit_volume=require_positive_exit_volume,
         )
 
         if error:
