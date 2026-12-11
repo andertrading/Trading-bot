@@ -104,6 +104,19 @@ jobs:
         run: python etoro_quote_tape_signal_alignment.py --days "${REPORT_DAYS}" > signal_alignment_report.json
         env:
           REPORT_DAYS: ${{ inputs.days }}
+      - name: Verify the two reports used identical quote snapshots
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          spread = json.loads(Path("quote_spread_report.json").read_text(encoding="utf-8"))
+          alignment = json.loads(Path("signal_alignment_report.json").read_text(encoding="utf-8"))
+          fields = ("quote_window_start_utc", "quote_window_end_utc", "quote_snapshots_sha256")
+          if any(spread[field] != alignment[field] for field in fields):
+              raise SystemExit("Quote report inputs differ. Review the run before using the exports.")
+          print("Both reports used the same quote window and snapshot contents.")
+          PY
       - name: Upload read-only reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -3,7 +3,7 @@ import json
 import unittest
 from datetime import datetime, timezone
 
-from etoro_quote_tape_report import summarize_quote_snapshots
+from etoro_quote_tape_report import quote_snapshot_digest, summarize_quote_snapshots
 
 
 def make_snapshot(captured_at, assets):
@@ -18,6 +18,15 @@ def make_snapshot(captured_at, assets):
     canonical = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     snapshot["snapshot_id"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return snapshot
+
+
+class QuoteSnapshotDigestTests(unittest.TestCase):
+    def test_digest_ignores_order_and_detects_changes_at_the_same_count(self):
+        first = {"bid": "99.95", "ask": "100.05"}
+        second = {"bid": "100.0", "ask": "100.10"}
+        digest = quote_snapshot_digest([first, second])
+        self.assertEqual(digest, quote_snapshot_digest([second, first]))
+        self.assertNotEqual(digest, quote_snapshot_digest([first, {**second, "bid": "100.01"}]))
 
 
 class QuoteTapeReportTests(unittest.TestCase):
