@@ -11,7 +11,7 @@ import json
 import os
 
 from etoro_quote_tape import UpstashEtoroQuoteTapeStore, _validate_snapshot_payload
-from etoro_quote_tape_report import quote_report_cutoff
+from etoro_quote_tape_report import quote_report_cutoff, quote_snapshot_digest
 from signal_lifecycle import UpstashSignalStateStore, _entry_zone_is_valid
 
 
@@ -364,6 +364,7 @@ def main() -> int:
     report = align_signal_quote_evidence(signals, snapshots)
     report["capture_window_days"] = args.days
     report["quote_snapshots_read"] = len(snapshots)
+    report["quote_snapshots_sha256"] = quote_snapshot_digest(snapshots)
     report["quote_window_start_utc"] = start.isoformat()
     report["quote_window_end_utc"] = now.isoformat()
     report["generated_at"] = datetime.now(timezone.utc).isoformat()

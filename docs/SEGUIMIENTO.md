@@ -21,6 +21,8 @@ La [verificación en GitHub](https://github.com/andertrading/Trading-bot/actions
 
 La ventana predeterminada del informe manual se amplió de 30 a 60 días. Como referencia, las ventanas terminadas el 11 de diciembre de 2026 contienen 21 y 43 sesiones regulares de Nueva York, respectivamente. Al ritmo observado de 3,5–4 cotizaciones por sesión y activo, 30 días reunirían aproximadamente 74–84 muestras. Con 60 días habría margen para alcanzar 100 si el ritmo se sostiene. El cálculo usa solo dos sesiones observadas y no garantiza la cobertura futura. La ventana de 60 días cabe bajo la retención de 10.000 capturas aun con una captura cada 15 minutos. El cambio amplía la lectura del historial guardado y no cambia la frecuencia de captura.
 
+Los dos informes exportan también la huella SHA-256 del contenido de las capturas leídas, independiente del orden. GitHub verifica la coincidencia de esa huella y de los límites temporales. Si difieren, la ejecución queda marcada como fallida para revisión.
+
 ## Cobertura archivada para investigar ETF
 
 Se inspeccionó el artefacto `16235766006` del [replay de universo completo](https://github.com/andertrading/Trading-bot/actions/runs/48198667949) tras verificar el SHA-256. Los dos ETF, CNDX y CSPX, figuran como `MISSING` en cobertura diaria y `MISSING_HISTORY_BOUNDS` en el calendario. El ZIP no contiene sus series diarias. Por eso esta ejecución no amplía la cobertura del backtest #107. Se mantiene la exigencia de un histórico OHLC cuya calidad y correspondencia con el proveedor operativo estén comprobadas antes de probar una regla basada en ATR o en stops y objetivos. No se consultaron proveedores ni se leyeron resultados del período reservado.

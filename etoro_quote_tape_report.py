@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 import json
 import os
 
@@ -224,6 +225,12 @@ def summarize_quote_snapshots(
     }
 
 
+def quote_snapshot_digest(snapshots: list[dict]) -> str:
+    """Fingerprint the exact snapshot contents independently of read order."""
+    records = sorted(json.dumps(row, sort_keys=True, separators=(",", ":")) for row in snapshots)
+    return sha256("\n".join(records).encode("utf-8")).hexdigest()
+
+
 def quote_report_cutoff(value: str | None) -> datetime:
     if value is None:
         return datetime.now(timezone.utc)
@@ -249,7 +256,11 @@ def main() -> int:
     start = now - timedelta(days=args.days)
     snapshots = store.read_window(start, now)
     report = summarize_quote_snapshots(snapshots, min_samples=args.min_samples)
-    report.update(quote_window_start_utc=start.isoformat(), quote_window_end_utc=now.isoformat())
+    report.update(
+        quote_window_start_utc=start.isoformat(),
+        quote_window_end_utc=now.isoformat(),
+        quote_snapshots_sha256=quote_snapshot_digest(snapshots),
+    )
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return 0
 
