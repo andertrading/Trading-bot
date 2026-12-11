@@ -21,9 +21,19 @@ La comprobación opcional `require_positive_exit_volume=True` para cripto a 15m 
 
 La repetición del mismo tramo con ambas comprobaciones descontó los mismos candidatos y conservó el número de operaciones. El cierre de ETH pasó de las 18:15 a las 23:00 en Madrid el 25 de octubre de 2025, un retraso de 19 velas. Su resultado bruto pasó de −0,1333 R a −0,0606 R. Sirve para comprobar el supuesto de ejecución, sin inferir una ventaja ni justificar promoción.
 
+### Cartera de desarrollo con los supuestos de eToro
+
+```sh
+python -m research.coinbase_development_net coinbase-only-ohlcv-48181316704.zip coinbase-development-net.csv
+```
+
+La estrategia base de 15m se descarta para esta fase. Con ambas comprobaciones de volumen, la referencia sin costes perdió 19,33% y admitió 2.612 operaciones. Con el supuesto de comisión del 1% por lado y 0–20 pb de spread, las cuatro carteras con reserva neta perdieron más de USD 999,99 de los USD 1.000 iniciales. El profit factor neto osciló entre 0,030 y 0,039. No hubo avisos de exceso del límite agregado del 3%. El número de operaciones (3.445 con costes) incluye tamaños decrecientes que pueden ser inferiores al mínimo real de negociación. La referencia sin costes recalcula su propia asignación y se usa como referencia descriptiva.
+
+Se usó la captura archivada de Coinbase, con costes hipotéticos de eToro y sin deslizamiento adicional. El resultado mide sensibilidad bajo esos supuestos. No verifica precios ejecutables ni costes aplicables a la cuenta. Los períodos de validación y prueba final siguen reservados.
+
 ### Pasos para promover una estrategia intradía
 
-1. Repetir el desarrollo con entradas y salidas sujetas a volumen, y con reserva de costes al stop. Revisar esperanza neta, tamaño efectivo de muestra, drawdown y dependencia de activos.
+1. Evaluar nuevas candidatas en desarrollo con entradas y salidas sujetas a volumen, y con reserva de costes al stop. Revisar esperanza neta, tamaño efectivo de muestra, drawdown y dependencia de activos.
 2. Antes de promover una candidata, cerrar la evidencia de precios ejecutables y costes de ida y vuelta aplicables al instrumento en [la incidencia #222](https://github.com/andertrading/Trading-bot/issues/222). Congelar reglas, costes y criterios antes de evaluar la validación cronológica.
 3. Reservar la prueba final para la evaluación definitiva. Las alertas operativas requieren superar los criterios de estrategia y comprobar el envío de una oportunidad en PAPER.
 
