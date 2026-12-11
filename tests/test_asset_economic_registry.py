@@ -24,6 +24,16 @@ class AssetEconomicRegistryTests(unittest.TestCase):
         self.assertFalse(report["account_portfolio_data_accessed"])
 
 
+    def test_report_grouped_blockers_match_each_assets_evidence(self):
+        report = build_registry_report(self.registry)
+        grouped = report["assets_by_blocker"]
+        for asset in report["assets"]:
+            self.assertEqual(
+                set(asset["blockers"]),
+                {blocker for blocker, assets in grouped.items() if asset["asset"] in assets},
+            )
+        self.assertNotIn("minimum_order_rules_evidence_missing", grouped)
+
     def test_etoro_symbol_mapping_does_not_overwrite_data_provider_listing(self):
         item = self.registry["assets"]["CSPX"]["instrument"]
         self.assertEqual(item["listing"], "CSPX.LSE")
