@@ -19,6 +19,10 @@ Las ejecuciones posteriores fijan una única hora de corte para el informe de sp
 
 La [verificación en GitHub](https://github.com/andertrading/Trading-bot/actions/runs/48695358422) confirmó que ambos archivos usan la misma ventana de siete días, del 4 al 11 de diciembre de 2026 a las 02:05:41 UTC. Se comprobó el SHA-256 del ZIP y la coincidencia del recuento de 19 capturas. El informe de alineación registró cero señales. Para las 19 ejecuciones exitosas observadas, la separación mediana entre inicios fue de 93,7 minutos (rango de 54,5 a 134,3), frente al cron configurado cada 15 minutos. Esta medición describe la frecuencia observada en ese tramo y no permite predecir cuándo se alcanzarán 100 muestras por sesión.
 
+## Cobertura archivada para investigar ETF
+
+Se inspeccionó el artefacto `16235766006` del [replay de universo completo](https://github.com/andertrading/Trading-bot/actions/runs/48198667949) tras verificar el SHA-256. Los dos ETF, CNDX y CSPX, figuran como `MISSING` en cobertura diaria y `MISSING_HISTORY_BOUNDS` en el calendario. El ZIP no contiene sus series diarias. Por eso esta ejecución no amplía la cobertura del backtest #107. Se mantiene la exigencia de un histórico OHLC cuya calidad y correspondencia con el proveedor operativo estén comprobadas antes de probar una regla basada en ATR o en stops y objetivos. No se consultaron proveedores ni se leyeron resultados del período reservado.
+
 ## Evidencia pendiente para PAPER
 
 `python -m asset_economic_registry` agrupa los bloqueos por tipo y muestra qué activos afecta cada uno. En el registro actual, los 12 activos carecen de confirmación de comisión de ida y vuelta, tratamiento del spread, modelo histórico de spread y correspondencia con precios ejecutables. El mínimo no es un bloqueo del registro. La [captura de elegibilidad](https://github.com/andertrading/Trading-bot/actions/runs/45195086845) ya documenta USD 10 y cantidad fraccionaria para los 12 activos en el contexto observado.
