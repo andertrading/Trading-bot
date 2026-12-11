@@ -226,6 +226,16 @@ Antes de ejecutar se fijó un único filtro para el calendario semanal de 6 ATR.
 
 Con USD 1 por lado en acciones, 1% por lado en cripto y 20 pb de spread, el filtro perdió USD 195,32 en 163 operaciones, frente a USD 248,47 en 229 del control. La pérdida media pasó de USD 1,09 a USD 1,20 por operación. La referencia sin costes ganó USD 174,84 con el filtro y USD 220,61 sin él. El filtro perdió en los ocho escenarios de costes y queda fuera de validación. La prueba final sigue reservada.
 
+## Rupturas de 20 y 55 velas con objetivo de 6 ATR
+
+```sh
+python -m research.donchian_development resultados-backtest-v3.zip development_donchian_20_55.csv
+```
+
+Antes de ejecutar se fijó la primera ruptura al cierre sobre el máximo de las 20 o 55 velas anteriores, con el cierre previo por debajo o igual a su propio umbral. Ambas variantes mantienen stop a 1,5 ATR, objetivo a 6 ATR, el filtro de volatilidad y el mismo dimensionamiento con reserva de costes. La comparación usa solo desarrollo del artefacto #107 verificado.
+
+La variante de 55 velas ganó USD 301,66 en la referencia sin costes (102 operaciones). A USD 1 por lado en acciones, 1% por lado en cripto y 0 pb de spread generó USD 167,96 brutos y consumió USD 175,84 en costes, para un neto de −USD 7,88 en 101 operaciones. Con 20 pb, esos importes fueron USD 157,19, USD 188,65 y −USD 31,46, respectivamente. La variante de 20 velas perdió USD 43,63 en 144 operaciones en ese segundo escenario. Las dos perdieron en los ocho escenarios de costes y quedan fuera de validación. El período final sigue reservado.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
