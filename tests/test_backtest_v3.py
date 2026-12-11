@@ -188,6 +188,8 @@ class TestBacktestV3(unittest.TestCase):
         target=109.0,
         max_bars=3,
         require_positive_entry_volume=False,
+        require_positive_exit_volume=False,
+        asset="AAPL",
     ):
         signals = set(signal_indexes)
 
@@ -236,10 +238,11 @@ class TestBacktestV3(unittest.TestCase):
             ),
         ):
             return backtest_v3.run_backtest(
-                "AAPL",
-                "AAPL",
+                asset,
+                asset,
                 "15m",
                 require_positive_entry_volume=require_positive_entry_volume,
+                require_positive_exit_volume=require_positive_exit_volume,
             )
 
     # ---------------------------------------------------------
@@ -1411,6 +1414,28 @@ class TestBacktestV3(unittest.TestCase):
                         )
                     else:
                         self.assertEqual(trades[0]["entry_time"], str(data.index[5]))
+
+    def test_max_hold_waits_for_positive_volume_or_reports_unresolved_exit(self):
+        for resumed in (True, False):
+            with self.subTest(resumed=resumed):
+                data = self.make_execution_data()
+                data.loc[data.index[7]:, "Volume"] = 0
+                if resumed:
+                    data.loc[data.index[8], ["Volume", "Open"]] = [1000, 100.5]
+
+                trades, error = self.run_execution_test(
+                    data, asset="BTC", require_positive_exit_volume=True,
+                )
+                if resumed:
+                    self.assertIsNone(error)
+                    self.assertEqual(len(trades), 1)
+                    self.assertEqual(trades[0]["exit_reason"], "MAX_HOLD")
+                    self.assertEqual(trades[0]["exit_delayed_bars"], 1)
+                    self.assertEqual(trades[0]["exit_time"], str(data.index[8]))
+                    self.assertEqual(trades[0]["exit"], 100.5)
+                else:
+                    self.assertEqual(trades, [])
+                    self.assertIn("volumen positivo", error)
 
     def test_stop_and_target_preserve_original_signal_levels(self):
         data = self.make_execution_data()

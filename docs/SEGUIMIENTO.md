@@ -17,6 +17,16 @@ La captura reciente aporta continuidad temporal para BTC, ETH, SOL, XLM y XRP en
 
 El motor de backtest permite exigir volumen positivo en la vela de entrada con `run_backtest(..., require_positive_entry_volume=True)`. Conserva la vela en el calendario y registra `ENTRY_VOLUME_UNAVAILABLE` si la entrada prevista coincide con volumen cero o no disponible. La candidata se descarta sin desplazar su entrada. La regla usa el volumen de la vela cerrada como comprobación retrospectiva de ejecución, no como dato disponible al abrirla. Se probó con velas sintéticas. El replay de este tramo, con 32.163 velas por activo y procedencia de volumen de Coinbase, ejecutó la estrategia base de `backtest_v3.py` con y sin la comprobación. El registro de 3.445 operaciones coincidió íntegramente (BTC 745, ETH 729, SOL 706, XLM 593 y XRP 672). Hubo dos rechazos por volumen en ETH que en la ejecución de referencia ya quedaban fuera, uno por RR y otro por solapamiento. Tres operaciones atravesaron velas sin volumen. Una posición de ETH cerró por tiempo máximo a las 16:15 UTC del 25 de octubre de 2025 en una vela de volumen cero y registró −0,1333 R simulado. Esa salida requiere una regla de ejecución explícita antes de usar este replay como evidencia de rentabilidad. Se verificaron los datos de volumen numéricos con NumPy para reducir el coste del replay y se conservó la validación por valor para otros tipos.
 
+La comprobación opcional `require_positive_exit_volume=True` para cripto a 15m ignora ejecuciones en velas sin volumen positivo sin quitarlas del calendario. Si vence el tiempo de tenencia en una de esas velas, mantiene la posición hasta la apertura de la siguiente vela con actividad. Si esa apertura está en el stop o por debajo, registra `STOP_GAP`. Para las salidas demoradas, `exit_delayed_bars` indica el retraso. Si el tramo termina sin una salida posible, el replay devuelve un error y no publica un registro parcial. El volumen se comprueba retrospectivamente y no acredita que el precio de apertura hubiera estado disponible en eToro.
+
+La repetición del mismo tramo con ambas comprobaciones descontó los mismos candidatos y conservó el número de operaciones. El cierre de ETH pasó de las 18:15 a las 23:00 en Madrid el 25 de octubre de 2025, un retraso de 19 velas. Su resultado bruto pasó de −0,1333 R a −0,0606 R. Sirve para comprobar el supuesto de ejecución, sin inferir una ventaja ni justificar promoción.
+
+### Pasos para promover una estrategia intradía
+
+1. Repetir el desarrollo con entradas y salidas sujetas a volumen, y con reserva de costes al stop. Revisar esperanza neta, tamaño efectivo de muestra, drawdown y dependencia de activos.
+2. Antes de promover una candidata, cerrar la evidencia de precios ejecutables y costes de ida y vuelta aplicables al instrumento en [la incidencia #222](https://github.com/andertrading/Trading-bot/issues/222). Congelar reglas, costes y criterios antes de evaluar la validación cronológica.
+3. Reservar la prueba final para la evaluación definitiva. Las alertas operativas requieren superar los criterios de estrategia y comprobar el envío de una oportunidad en PAPER.
+
 ## Diagnóstico de entradas en desarrollo
 
 Ejecutar desde la raíz con el CSV del artefacto:
