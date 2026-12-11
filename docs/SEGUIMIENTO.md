@@ -266,6 +266,12 @@ Se volvió a dimensionar la cartera de ruptura de 55 velas excluyendo por turno 
 
 Las estimaciones archivadas de apertura de cripto a USD 100 registran USD 0,99 de comisión para los cinco activos. La comisión aplicable de cierre y cualquier descuento de la cuenta siguen sin verificarse. La evidencia disponible no permite adoptar el supuesto del 0,75% ni del 0,5%. Se conservó el período final.
 
+### Estabilidad temporal de la ruptura de 55 velas en cripto
+
+Se dividió el tramo de desarrollo por su punto medio de calendario, el 11 de marzo de 2022 a las 00:00 UTC. Se contaron operaciones con entrada y salida dentro de cada mitad, sin usar filas posteriores al final de desarrollo. Las 41 operaciones quedaron repartidas en 25 y 16. Cada mitad inició una cartera independiente de USD 1.000 con la misma reserva neta y el supuesto Bronze de 1% por lado.
+
+La primera mitad ganó entre USD 28,41 y USD 32,76 en los escenarios de 0 a 20 pb. La segunda perdió entre USD 28,36 y USD 29,98 en los mismos escenarios. El cambio de signo se observa en los cuatro spreads. Los importes de las mitades no se suman para reconciliar la cartera completa porque se reinició el saldo al corte. La regla sigue fuera de validación y la prueba final sigue reservada.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
