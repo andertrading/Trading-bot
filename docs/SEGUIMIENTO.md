@@ -149,6 +149,16 @@ El informe añade una referencia sin costes a las dos reglas y sus controles, si
 
 El momentum mensual perdió USD 28,02 incluso sin costes (54 operaciones). El retroceso semanal ganó USD 20,99 sin costes (21 operaciones). Con el escenario de USD 1 por lado en acciones, cripto al 1% por lado y 0 pb de spread, las posiciones realmente admitidas por ese escenario generaron USD 12,56 brutos y consumieron USD 38,49 en costes, para un neto de −USD 25,93. El control semanal ganó USD 237,27 sin costes (249 operaciones). En el mismo escenario con costes, generó USD 89,30 brutos en 233 operaciones y consumió USD 374,39 en costes. El beneficio bruto de la referencia sin costes y el bruto de las posiciones del escenario tienen tamaños distintos. El descarte de las reglas se mantiene. El resultado orienta la búsqueda hacia reglas con margen bruto suficiente para el coste de sus órdenes.
 
+### Sensibilidad al ampliar el objetivo semanal
+
+```sh
+python -m research.weekly_wider_target resultados-backtest-v3.zip development_weekly_wider_target.csv
+```
+
+Antes de ejecutar el replay se fijó un objetivo alternativo de 6 ATR, frente a los 3 ATR del control semanal. Ambas reglas generan candidatas en el primer cierre diario de la semana y comparten el stop a 1,5 ATR, el filtro de volatilidad y el tiempo máximo. Los precios de entrada y las operaciones admitidas pueden diferir por el filtro de RR y los solapamientos, que dependen de la salida. El control de 3 ATR reprodujo sus nueve resultados anteriores.
+
+El objetivo de 6 ATR redujo la pérdida en los ocho escenarios de costes y perdió en todos. Con USD 1 por lado en acciones, cripto al 1% por lado y 20 pb de spread, perdió USD 248,47 en 229 operaciones. El objetivo de 3 ATR perdió USD 314,60 en 233 operaciones. En la referencia sin costes, la ganancia bajó de USD 237,27 a USD 220,61 al ampliar el objetivo. Se mantiene el descarte de ambas variantes para validación. El período final queda reservado.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
