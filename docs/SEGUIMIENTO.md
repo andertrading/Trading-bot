@@ -17,6 +17,8 @@ El [informe de solo lectura](https://github.com/andertrading/Trading-bot/actions
 
 Las ejecuciones posteriores fijan una única hora de corte para el informe de spread y el de alineación con señales. Los JSON incluyen los dos límites de la consulta. Así, una captura con un timestamp posterior al corte queda fuera de ambos informes aunque entre en Upstash mientras se están generando.
 
+La [verificación en GitHub](https://github.com/andertrading/Trading-bot/actions/runs/48695358422) confirmó que ambos archivos usan la misma ventana de siete días, del 4 al 11 de diciembre de 2026 a las 02:05:41 UTC. Se comprobó el SHA-256 del ZIP y la coincidencia del recuento de 19 capturas. El informe de alineación registró cero señales. Para las 19 ejecuciones exitosas observadas, la separación mediana entre inicios fue de 93,7 minutos (rango de 54,5 a 134,3), frente al cron configurado cada 15 minutos. Esta medición describe la frecuencia observada en ese tramo y no permite predecir cuándo se alcanzarán 100 muestras por sesión.
+
 ## Cobertura de Coinbase a 15 minutos
 
 El backtest #107 solo produjo calendario y diagnósticos diarios. Para revisar qué datos intradía se pueden reutilizar, se verificó el SHA-256 de los ZIP de [la captura del 23 de noviembre](https://github.com/andertrading/Trading-bot/actions/runs/45233527066) y [la del 8 de diciembre](https://github.com/andertrading/Trading-bot/actions/runs/48181316704).
