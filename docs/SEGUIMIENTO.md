@@ -31,6 +31,12 @@ La estrategia base de 15m se descarta para esta fase. Con ambas comprobaciones d
 
 Se usó la captura archivada de Coinbase, con costes hipotéticos de eToro y sin deslizamiento adicional. El resultado mide sensibilidad bajo esos supuestos. No verifica precios ejecutables ni costes aplicables a la cuenta. Los períodos de validación y prueba final siguen reservados.
 
+### Sensibilidad al importe mínimo de una orden
+
+El mismo comando compara mínimos hipotéticos de USD 0, 10, 25 y 50. El simulador aplica el mínimo al importe de entrada calculado y descarta las órdenes pequeñas antes de cobrar costes o abrir exposición. El remanente no se redistribuye entre candidatas de la misma tanda. Las tandas posteriores usan el saldo resultante. Con mínimo cero, las métricas anteriores se reprodujeron exactamente.
+
+Con 20 pb de spread y 1% de comisión por lado, USD 10 dejó 878 operaciones y una pérdida de USD 968,91. USD 25 dejó 616 operaciones y una pérdida de USD 922,28. USD 50 dejó 414 operaciones y una pérdida de USD 844,65. Los doce escenarios con mínimo positivo terminaron en pérdidas. Los umbrales son supuestos de sensibilidad y el análisis no verifica el mínimo aplicable en eToro. Se mantiene el descarte de esta estrategia base y la reserva de validación y prueba final.
+
 ### Pasos para promover una estrategia intradía
 
 1. Evaluar nuevas candidatas en desarrollo con entradas y salidas sujetas a volumen, y con reserva de costes al stop. Revisar esperanza neta, tamaño efectivo de muestra, drawdown y dependencia de activos.

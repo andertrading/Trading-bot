@@ -701,6 +701,9 @@ def _validate_execution_costs(execution_costs):
         raise ValueError("crypto_rate_per_side inválido")
     if not _finite(spread_bps) or not 0 <= float(spread_bps) <= 10000:
         raise ValueError("spread_bps inválido")
+    minimum = execution_costs.get("minimum_order_usd", 0.0)
+    if not _finite(minimum) or float(minimum) < 0:
+        raise ValueError("minimum_order_usd inválido")
     rates = execution_costs.get("crypto_rate_by_asset", {})
     if not isinstance(rates, dict):
         raise ValueError("crypto_rate_by_asset debe ser un objeto")
@@ -733,6 +736,7 @@ def _simulate_portfolio_net(
     exit, and never marks hypothetical assumptions as verified performance.
     """
     _validate_execution_costs(execution_costs)
+    minimum_order_usd = float(execution_costs.get("minimum_order_usd", 0.0))
     all_trades = list(trades or [])
     scenario_trades = []
     scenario_exclusions = []
@@ -964,6 +968,15 @@ def _simulate_portfolio_net(
             quantity, entry_notional, entry_cost, reserved_exit_cost, allocated_risk = project_allocation(
                 item, gross_risk
             )
+            # Skip undersized orders without redistributing the batch allocation.
+            if entry_notional < minimum_order_usd:
+                rejected.append({
+                    "source_index": item["source_index"],
+                    "asset": item["asset"],
+                    "timeframe": item["timeframe"],
+                    "reason": "below_minimum_order_usd",
+                })
+                continue
             position = {
                 **item,
                 "allocated_risk_usd": allocated_risk,

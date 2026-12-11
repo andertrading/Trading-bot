@@ -58,22 +58,27 @@ def audit(snapshot):
     risk_limits = dict(capital_usd=1000.0, max_risk_per_trade_pct=0.01, max_portfolio_risk_pct=0.03)
     gross = simulate_portfolio(trades, **risk_limits)
     rows = []
-    for spread in SPREADS:
-        net = simulate_portfolio(
-            trades, **risk_limits, execution_costs={**etoro, "spread_bps": spread},
-            reserve_net_stop_risk=True,
-        )
-        summary = net["summary"]
-        accepted = summary["trades_accepted"]
-        rows.append({
-            **summary,
-            "evaluation_period": "DEVELOPMENT_ONLY",
-            "source_venue": "Coinbase Exchange",
-            "crypto_fee_per_side": etoro["crypto_rate_per_side"],
-            "net_expectancy_usd": summary["net_pnl_usd"] / accepted if accepted else None,
-            "zero_cost_portfolio_return_pct": gross["summary"]["return_pct"],
-            "zero_cost_portfolio_trades": gross["summary"]["trades_accepted"],
-        })
+    for minimum in (0.0, 10.0, 25.0, 50.0):
+        for spread in SPREADS:
+            net = simulate_portfolio(
+                trades, **risk_limits, execution_costs={**etoro, "spread_bps": spread, "minimum_order_usd": minimum},
+                reserve_net_stop_risk=True,
+            )
+            summary = net["summary"]
+            accepted = summary["trades_accepted"]
+            rows.append({
+                **summary,
+                "minimum_order_usd": minimum,
+                "minimum_order_rejections": sum(
+                    row["reason"] == "below_minimum_order_usd" for row in net["rejections"]
+                ),
+                "evaluation_period": "DEVELOPMENT_ONLY",
+                "source_venue": "Coinbase Exchange",
+                "crypto_fee_per_side": etoro["crypto_rate_per_side"],
+                "net_expectancy_usd": summary["net_pnl_usd"] / accepted if accepted else None,
+                "zero_cost_portfolio_return_pct": gross["summary"]["return_pct"],
+                "zero_cost_portfolio_trades": gross["summary"]["trades_accepted"],
+            })
     return pd.DataFrame(rows)
 
 
