@@ -72,8 +72,32 @@ jobs:
               raise SystemExit("Faltan GitHub Actions secrets: " + ", ".join(missing))
           print("Credenciales requeridas presentes; valores ocultos.")
           print("Temporalidad:", os.environ["SCAN_TIMEFRAME"])
-          print("Alertas Telegram activas:", os.getenv("SIGNAL_ALERTS_ENABLED", "false").lower() == "true")
+          print("Envío de alertas solicitado por configuración:", os.getenv("SIGNAL_ALERTS_ENABLED", "false").lower() == "true")
           PY
 
       - name: Ejecutar escaneo y seguimiento
         run: python scheduled_scan.py --timeframe "$SCAN_TIMEFRAME"
+
+  skipped_scan_status:
+    name: Explicar por qué no se analizó el mercado
+    needs: scan
+    if: ${{ always() && needs.scan.result == 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CREDITS_AUTHORIZED: ${{ vars.MARKET_DATA_CREDITS_AUTHORIZED == 'true' }}
+      AUTOMATION_ENABLED: ${{ vars.SIGNAL_AUTOMATION_ENABLED == 'true' }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Publicar estado del escaneo
+        run: |
+          {
+            echo '## Escaneo omitido'
+            if [[ "$CREDITS_AUTHORIZED" != true ]]; then
+              echo '- Falta la autorización para consumir créditos de datos de mercado.'
+            fi
+            if [[ "$EVENT_NAME" == schedule && "$AUTOMATION_ENABLED" != true ]]; then
+              echo '- El escaneo automático está desactivado.'
+            fi
+            echo '- Este workflow no consultó el mercado ni envió avisos a Telegram.'
+          } >> "$GITHUB_STEP_SUMMARY"
