@@ -89,13 +89,17 @@ def replay_development(archive, evaluator=weekly_trend_pullback):
 
 
 def audit(backtest_zip, *, include_calendar_control=False):
+    evaluators = {"weekly_trend_pullback": weekly_trend_pullback}
+    if include_calendar_control:
+        evaluators["weekly_calendar_control"] = weekly_calendar_control
+    return audit_rules(backtest_zip, evaluators)
+
+
+def audit_rules(backtest_zip, evaluators):
     with backtest_zip.open("rb") as handle:
         digest = file_digest(handle, "sha256").hexdigest()
     if digest != ARCHIVE_SHA256:
         raise ValueError("Expected the immutable backtest #107 artifact")
-    evaluators = {"weekly_trend_pullback": weekly_trend_pullback}
-    if include_calendar_control:
-        evaluators["weekly_calendar_control"] = weekly_calendar_control
     costs = {name: assumptions for name, assumptions, _ in _net_portfolio_cost_scenarios()}
     rows = []
     with ZipFile(backtest_zip) as archive:
