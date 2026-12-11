@@ -203,6 +203,10 @@ def build_registry_report(registry: dict | None = None) -> dict:
     registry = registry if registry is not None else load_registry()
     validate_registry(registry)
     results = [classify_registry_asset(symbol, registry) for symbol in sorted(registry["assets"])]
+    assets_by_blocker = {}
+    for row in results:
+        for blocker in row["blockers"]:
+            assets_by_blocker.setdefault(blocker, []).append(row["asset"])
     return {
         "schema_version": 1,
         "policy": registry["policy"],
@@ -211,6 +215,7 @@ def build_registry_report(registry: dict | None = None) -> dict:
             status: sum(row["status"] == status for row in results)
             for status in ("ELIGIBLE", "INELIGIBLE", "COSTS_UNVERIFIED")
         },
+        "assets_by_blocker": dict(sorted(assets_by_blocker.items())),
         "assets": results,
     }
 
