@@ -57,3 +57,18 @@ El primer archivo reproducible, del 12 de diciembre de 2026 a las 04:28 en
 España peninsular, dio 50,74 y 50,94 puntos básicos para BTC-EUR (100 y 200 EUR)
 y 50,07 para ambos tamaños en ETH-EUR. La lectura anterior cae en la misma hora,
 así que estas observaciones no justifican reducir el coste de estrés.
+
+### Recogida horaria
+
+En Linux, `bash trading_bot_4/collect_hourly.sh DIRECTORIO` toma una muestra
+al arrancar y otra al inicio de cada hora UTC durante un máximo de siete
+días. Cada captura publica un archivo por hora con los dos libros públicos.
+Tras una interrupción puede retomarse usando el mismo directorio. Las horas
+perdidas quedan visibles en el archivo y no se rellenan con datos posteriores.
+La continuidad depende de que el equipo que ejecuta el proceso siga activo.
+
+Para analizar el archivo local junto con las muestras del repositorio:
+
+```bash
+python -m trading_bot_4.book_costs --summary trading_bot_4/book_samples/*.json DIRECTORIO/*.json
+```
