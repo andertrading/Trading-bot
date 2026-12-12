@@ -130,3 +130,37 @@ intermediario. No se probó rentabilidad ni se evaluó el tramo reservado.
 - [Tarifas de IBKR en Alemania](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php)
 - [Tarifas de plaza de Stuttgart](https://www.interactivebrokers.com/en/accounts/fees/SWBStkFees.php?nhf=T)
 - [Serie Yahoo EWG2.SG acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/EWG2.SG?period1=1514764800&period2=1696896000&interval=1d&events=div%2Csplits)
+
+## Costes de entrada y salida en los documentos PRIIPs
+
+Se contrastó la ficha comercial de ambos productos con la sección 4
+del documento oficial de datos fundamentales (KID). Para un ejemplo
+de EUR 10.000 y salida al año, los emisores publican:
+
+| Producto | Entrada incluida en el precio | Salida del ejemplo | Coste total ilustrado |
+| --- | ---: | ---: | ---: |
+| EUWAX Gold II | EUR 59 | EUR 30 (0,30%) | EUR 89 (impacto anual 0,90%) |
+| Xetra-Gold | EUR 4 | EUR 0 en composición de costes | EUR 7 (impacto anual 0,07%) |
+
+En Xetra-Gold, las cifras desglosadas del documento no suman el total
+ilustrativo. Además, el KID señala EUR 0,02 por título cuando procede un
+reembolso en efectivo por impedimento legal para recibir el oro. Esa
+cláusula corresponde al reembolso, sin establecer la comisión de venta
+en bolsa. Para EUWAX Gold II el documento publica EUR 59 de entrada y
+0,30% de salida en el ejemplo. El 0,90% es el impacto anual ilustrado
+por el emisor, no la comisión del broker ni un spread medido.
+
+La ausencia de un cargo recurrente del emisor para EUWAX Gold II
+convive con costes de entrada y salida. Las cifras del KID no se
+extrapolan a EUR 446,43 como cotización ejecutable. Una futura
+simulación que use bid/ask observados evitará sumar de nuevo los costes
+ya incluidos en esos precios. Custodia del intermediario y corretaje
+se tratan aparte.
+
+**Decisión.** Los costes ilustrados refuerzan la prioridad de 4GLD para
+la siguiente comprobación de ejecución. Quedan por verificar spread,
+tarifa de negociación y custodia efectiva del intermediario. No se
+evaluó una estrategia de oro.
+
+- [KID de EUWAX Gold II, sección 4](https://bscommodities.de/files/2026/10/bib_ewg_ii.pdf)
+- [KID de Xetra-Gold, sección 4](https://www.xetra-gold.com/fileadmin/backup/en/DE000A0S9GB0.pdf)
