@@ -127,3 +127,40 @@ escenario de costes inferiores dio la misma decisión. La regla ejecutó
 Decisión `STOP_HYPOTHESIS`. No se ajusta la ventana de media ni se abre la
 prueba final. Los resultados son de una simulación con precios diarios y
 unidades continuas, sin verificación de ejecución por lotes.
+
+## Contraste independiente de escala por participación
+
+El histórico de Yahoo para SPYI está expresado en unidades posteriores al
+desdoblamiento 25:1 del 23 de febrero de 2026. El archivo oficial de State
+Street confirma que el número de participaciones en circulación se
+multiplicó exactamente por 25 entre el 20 y el 23 de febrero, junto con
+una reducción del NAV por participación en torno a ese factor. La fecha
+coincide con el evento corporativo de Yahoo. Se consultó ese evento para
+reconstruir unidades, sin evaluar rentabilidades en el tramo reservado.
+
+Para el contraste de desarrollo se convirtieron los NAV diarios en USD de
+SPYI a EUR con el cambio de referencia del BCE del mismo día. En 1.461
+sesiones comunes del 2 de enero de 2018 al 9 de octubre de 2023, la mediana
+del cociente cierre Yahoo / NAV fue 0,04006. Tras multiplicar el cierre
+Yahoo por 25, la mediana queda en 1,00155. Ejemplo del 9 de octubre de
+2023: el cierre de EUR 6,9752 equivale a EUR 174,38 por participación de
+entonces, frente a un NAV convertido de EUR 175,04.
+
+Para EUNA se comparó el NAV publicado en EUR por iShares con el cierre de
+Yahoo en 1.443 sesiones comunes del mismo periodo. El cociente mediano fue
+1,00086. El 9 de octubre de 2023 se observó un cierre de EUR 4,4776 y un
+NAV de EUR 4,45725. No apareció un evento de desdoblamiento posterior al
+periodo en la consulta de Yahoo de EUNA.
+
+**Consecuencia para una futura prueba con lotes:** en un tramo de EUR
+446,43, el cierre de SPYI de ese día equivale a dos participaciones enteras
+antes de comisiones. Tratar EUR 6,9752 como precio histórico unitario
+permitiría simular 64 y distorsionaría el efectivo remanente. Las series
+quedan contrastadas en escala, con NAV y FX diario como referencias. Esto
+no verifica aperturas ejecutables, spreads ni profundidad de Xetra. El
+desdoblamiento no cambia la decisión del replay descartado con unidades
+continuas.
+
+- [Histórico oficial de NAV de SPYI en USD](https://www.ssga.com/library-content/products/fund-data/etfs/emea/navhist-emea-en-spyi-gy.xlsx)
+- [Histórico de NAV de EUNA en la ficha de iShares](https://www.ishares.com/uk/individual/en/products/291770/ishares-core-global-aggregate-bond-ucits-etf)
+- [Serie de referencia diaria EUR/USD del BCE](https://data.ecb.europa.eu/data/datasets/EXR/EXR.D.USD.EUR.SP00.A)
