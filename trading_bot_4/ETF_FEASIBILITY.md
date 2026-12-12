@@ -64,3 +64,34 @@ regla, el tratamiento de dividendos y efectivo, el benchmark pasivo con
 los mismos ETF y el criterio de mejora neta en varios tramos. La futura
 regla de avisos también tendrá que reconciliar la exposición por tramos
 con los límites de riesgo operativo del bot.
+
+## Regla de estudio congelada antes del replay
+
+- Capital inicial EUR 892,86 (USD 1.000 a la paridad de investigación de
+  1,12), dos tramos de igual tamaño inicial, sin transferencias entre ellos.
+  Sin apalancamiento ni interés en efectivo. Usar unidades continuas
+  ajustadas para este estudio preliminar. La comprobación de lotes enteros
+  se pospone hasta disponer de precios históricos de ejecución verificados.
+- Para cada ETF, invertir su tramo si el cierre ajustado del último mes
+  completo supera su media simple de 10 cierres mensuales, incluido ese
+  último cierre. Si no, conservar el tramo en efectivo. Ejecutar solo
+  cambios de estado, a la apertura de la primera sesión del mes siguiente.
+  Aproximar apertura ajustada como apertura por cierre ajustado / cierre.
+- Referencia pasiva con los mismos tramos y el mismo capital, sin rebalanceo.
+  Compra en la apertura inicial. Ambas carteras arrancan en efectivo al
+  comienzo de cada tramo y liquidan al cierre final con costes. Valorar
+  ambas a cierre diario, incluyendo capital inicial y liquidación.
+- Los dos tramos se fijan en 1-ene-2019 a 31-dic-2020 y 1-ene-2021 a
+  9-oct-2023. El año 2018 inicializa la media. El 10-oct-2023 marca el
+  inicio del histórico reservado.
+- Escenario de estrés por lado: comisión de 0,05% con mínimo EUR 1,25,
+  EUR 0,90 de plaza, EUR 0,02 de compensación más 0,0008% del nominal y
+  10 puntos básicos de fricción adicional. Comparar también el escenario
+  inferior con la misma comisión y 5 puntos básicos de fricción, sin
+  cargos adicionales de plaza ni compensación. Ambos son supuestos.
+- Para avanzar, la caída máxima bajo estrés debe ser al menos 20% menor
+  que la pasiva en cada mitad, y la rentabilidad anualizada de cada mitad
+  debe quedar a no más de 2 puntos porcentuales por debajo de la pasiva.
+  Si falla alguno de los dos requisitos en cualquiera de los tramos,
+  se cierra la regla. El estudio de exposición no constituye una señal
+  operativa ni certifica los límites de riesgo por operación del Bot 4.
