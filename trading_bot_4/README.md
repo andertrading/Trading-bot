@@ -175,3 +175,9 @@ de separar desarrollo de una prueba cronológica reservada.
 El [estudio de viabilidad](ETF_FEASIBILITY.md) documenta la comprobación
 de instrumentos, histórico de desarrollo y costes orientativos de IBKR
 para una prueba mensual con SPYI y EUNA.
+
+## Señales públicas como fuente de hipótesis
+
+La [auditoría exploratoria de Telegram](TELEGRAM_SIGNAL_AUDIT.md) contrastó
+niveles y precios independientes. Las muestras revisadas no justificaron
+incorporar una regla externa a Trading Bot 4.
