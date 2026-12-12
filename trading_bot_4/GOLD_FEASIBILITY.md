@@ -55,3 +55,36 @@ ejecutable. No se formuló ni evaluó una regla nueva con oro.
 - [Serie Yahoo 4GLD.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/4GLD.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
 - [Ficha del iShares Physical Gold ETC](https://www.ishares.com/uk/individual/en/products/258441/ishares-physical-gold-etc-fund)
 - [Serie Yahoo PPFB.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/PPFB.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
+
+## Alternativa con cargo anual publicado
+
+Invesco Physical Gold ETC (8PSG.DE, ISIN **IE00B579F325**) es un certificado
+respaldado por oro físico que cotiza en EUR en Xetra. La ficha del emisor
+indica un cargo fijo **del 0,12% anual**, deducido del valor del certificado.
+Si un estudio emplea los precios históricos de este producto, ese cargo
+del emisor no se resta una segunda vez. Falta verificar si una cuenta
+concreta aplica cargos adicionales y cuáles serían los costes efectivos
+de negociación y el spread.
+
+La serie de desarrollo reporta **1.467 sesiones comunes** con IUSQ, EUNA
+y 4GLD. La correlación diaria entre 8PSG y 4GLD fue 0,90 usando los cierres
+ajustados, una comprobación de exposición y no de precios de ejecución.
+Las consultas de acciones corporativas de Yahoo no devolvieron
+desdoblamientos de 8PSG en las ventanas consultadas.
+
+El coste del emisor es explícito, pero el precio por participación
+empeora la granularidad histórica. Con EUR 446,43 y el mismo escenario de
+estrés de entrada, en las 58 primeras aperturas mensuales de desarrollo
+se compraban **2–4 títulos**, frente a 7–12 de 4GLD. La mediana de efectivo
+restante fue **24,56%**, frente a **5,83%** de 4GLD. En 45 de las 58
+aperturas quedaba más del 10% en efectivo, frente a 7 en 4GLD.
+
+**Decisión.** Conservar 8PSG como alternativa investigable por la
+transparencia del cargo del emisor. Para simulaciones con EUR 446,43 por
+tramo, 4GLD ofrece mejor granularidad, condicionado a verificar su
+custodia y negociación. 8PSG no resuelve a la vez el problema de costes
+verificados y el de lotes pequeños. La comparación no evalúa una
+estrategia ni usa el tramo final para medir rentabilidad.
+
+- [Ficha oficial de Invesco](https://www.invesco.com/content/dam/invesco/emea/en/product-documents/etf/share-class/factsheet/IE00B579F325_factsheet_en.pdf)
+- [Serie Yahoo 8PSG.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/8PSG.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
