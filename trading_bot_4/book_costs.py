@@ -1,8 +1,12 @@
 """Estimate a simulated taker round trip against one public Bitvavo book."""
 
+import argparse
+from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
+from pathlib import Path
+from statistics import median
 from urllib.request import urlopen
 
 
@@ -62,19 +66,72 @@ def round_trip(book, notional):
     }
 
 
-def main():
+def capture():
+    snapshots = []
     for market in ("BTC-EUR", "ETH-EUR"):
         with urlopen(f"https://api.bitvavo.com/v2/{market}/book?depth=25", timeout=15) as response:
             book = json.load(response)
-        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        snapshots.append({
+            "retrieved_utc": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+            "market": market,
+            "book": book,
+        })
+    return snapshots
+
+
+def observations(snapshots):
+    for snapshot in snapshots:
         for notional in (Decimal(100), Decimal(200)):
-            costs = round_trip(book, notional)
-            print(json.dumps({
-                "retrieved_utc": timestamp,
-                "market": market,
+            yield {
+                "retrieved_utc": snapshot["retrieved_utc"],
+                "market": snapshot["market"],
                 "notional_eur": str(notional),
-                **{key: format(value, ".6f") for key, value in costs.items()},
-            }))
+                **round_trip(snapshot["book"], notional),
+            }
+
+
+def summarize(snapshots):
+    groups = defaultdict(dict)
+    for row in observations(snapshots):
+        group = groups[row["market"], row["notional_eur"]]
+        timestamp = datetime.fromisoformat(row["retrieved_utc"]).astimezone(timezone.utc)
+        cost = row["total_bps"]
+        if group.setdefault(timestamp, cost) != cost:
+            raise ValueError("Conflicting costs for the same market, size and timestamp")
+
+    for (market, notional), samples in sorted(groups.items()):
+        costs = list(samples.values())
+        yield {
+            "market": market,
+            "notional_eur": notional,
+            "samples": len(samples),
+            "distinct_hours_utc": len({time.replace(minute=0, second=0, microsecond=0) for time in samples}),
+            "first_utc": min(samples).isoformat(),
+            "last_utc": max(samples).isoformat(),
+            "min_bps": min(costs),
+            "median_bps": median(costs),
+            "max_bps": max(costs),
+        }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--save", type=Path, help="Save the public books to a new JSON file")
+    source.add_argument("--summary", nargs="+", type=Path, help="Summarize saved books offline")
+    args = parser.parse_args()
+    if args.summary:
+        snapshots = [sample for path in args.summary for sample in json.loads(path.read_text())]
+        rows = list(summarize(snapshots))
+    else:
+        snapshots = capture()
+        rows = list(observations(snapshots))
+        if args.save:
+            with args.save.open("x", encoding="utf-8") as file:
+                json.dump(snapshots, file)
+                file.write("\n")
+    for row in rows:
+        print(json.dumps(row, default=lambda value: format(value, ".6f")))
 
 
 if __name__ == "__main__":

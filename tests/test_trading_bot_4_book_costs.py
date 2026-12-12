@@ -1,22 +1,42 @@
 from decimal import Decimal
+import unittest
 
-import pytest
-
-from trading_bot_4.book_costs import round_trip
-
-
-def test_round_trip_walks_both_sides_and_charges_on_each_fill_value():
-    book = {"asks": [["10", "1"], ["12", "5"]], "bids": [["9", "2"], ["8", "5"]]}
-    costs = round_trip(book, Decimal(34))
-    assert costs["book_cost_eur"] == Decimal(8)
-    assert costs["commission_eur"] == Decimal("0.15")
-    assert costs["total_cost_eur"] == Decimal("8.15")
+from trading_bot_4.book_costs import round_trip, summarize
 
 
-@pytest.mark.parametrize(
-    ("asks", "bids", "side"),
-    [([["10", "1"]], [["9", "10"]], "ask"), ([["10", "10"]], [["9", "1"]], "bid")],
-)
-def test_round_trip_rejects_insufficient_depth(asks, bids, side):
-    with pytest.raises(ValueError, match=f"Insufficient {side} depth"):
-        round_trip({"asks": asks, "bids": bids}, Decimal(20))
+class BookCostTests(unittest.TestCase):
+    def test_round_trip_walks_both_sides_and_charges_on_each_fill_value(self):
+        book = {"asks": [["10", "1"], ["12", "5"]], "bids": [["9", "2"], ["8", "5"]]}
+        costs = round_trip(book, Decimal(34))
+        self.assertEqual(costs["book_cost_eur"], Decimal(8))
+        self.assertEqual(costs["commission_eur"], Decimal("0.15"))
+        self.assertEqual(costs["total_cost_eur"], Decimal("8.15"))
+
+    def test_round_trip_rejects_insufficient_depth(self):
+        cases = [
+            ([["10", "1"]], [["9", "10"]], "ask"),
+            ([["10", "10"]], [["9", "1"]], "bid"),
+        ]
+        for asks, bids, side in cases:
+            with self.subTest(side=side):
+                with self.assertRaisesRegex(ValueError, f"Insufficient {side} depth"):
+                    round_trip({"asks": asks, "bids": bids}, Decimal(20))
+
+    def test_summary_deduplicates_files_and_reports_time_coverage(self):
+        first = {
+            "market": "BTC-EUR",
+            "retrieved_utc": "2026-12-12T08:15:00+00:00",
+            "book": {"asks": [["100", "3"]], "bids": [["99", "3"]]},
+        }
+        later = {
+            **first,
+            "retrieved_utc": "2026-12-12T09:00:00+00:00",
+            "book": {"asks": [["100", "3"]], "bids": [["98", "3"]]},
+        }
+        rows = list(summarize([first, later, first]))
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["samples"], 2)
+            self.assertEqual(row["distinct_hours_utc"], 2)
+            self.assertLess(row["min_bps"], row["median_bps"])
+            self.assertLess(row["median_bps"], row["max_bps"])

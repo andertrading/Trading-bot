@@ -34,3 +34,24 @@ básicos de ida y vuelta en BTC-EUR y 51,04 en ETH-EUR, en ambos tamaños.
 La comisión explica casi todo el coste de esta muestra. Mantener el
 escenario de estrés hasta contar con observaciones en distintos horarios
 y condiciones de liquidez. Conservar el tramo final reservado.
+
+### Archivo de muestras y cobertura
+
+Guardar el libro público completo permite recalcular los costes sin consultar la
+API otra vez. Desde la raíz del repositorio:
+
+```bash
+python -m trading_bot_4.book_costs --save "trading_bot_4/book_samples/$(date -u +%Y%m%dT%H%M%SZ).json"
+python -m trading_bot_4.book_costs --summary trading_bot_4/book_samples/*.json
+```
+
+El resumen informa mínimo, mediana, máximo y número de horas UTC distintas.
+Antes de reconsiderar el supuesto de costes, recoger muestras en tres franjas
+horarias (00–08, 08–16 y 16–24 UTC), tanto entre semana como en fin de semana.
+Esta cobertura exploratoria sirve para detectar variación del libro visible.
+La latencia y los movimientos entre entrada y salida siguen fuera de la medición.
+
+El primer archivo reproducible, del 12 de diciembre de 2026 a las 04:28 en
+España peninsular, dio 50,74 y 50,94 puntos básicos para BTC-EUR (100 y 200 EUR)
+y 50,07 para ambos tamaños en ETH-EUR. La lectura anterior cae en la misma hora,
+así que estas observaciones no justifican reducir el coste de estrés.
