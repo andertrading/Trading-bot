@@ -88,3 +88,45 @@ estrategia ni usa el tramo final para medir rentabilidad.
 
 - [Ficha oficial de Invesco](https://www.invesco.com/content/dam/invesco/emea/en/product-documents/etf/share-class/factsheet/IE00B579F325_factsheet_en.pdf)
 - [Serie Yahoo 8PSG.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/8PSG.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
+
+## Alternativa sin cargo recurrente del emisor
+
+EUWAX Gold II (EWG2.SG, ISIN **DE000EWG2LD7**) es un título de deuda
+respaldado por oro físico. Se negocia en Stuttgart en EUR y representa
+un gramo de oro por título. Su emisor publica que no cobra gastos
+recurrentes del producto, custodia propia ni seguro. El intermediario
+puede cobrar por negociar o mantener el valor. El emisor advierte que
+la entrada y el spread pueden ser mayores que en EUWAX Gold Core.
+
+Yahoo identificó Stuttgart y EUR y devolvió 1.467 sesiones de desarrollo
+con las mismas fechas que 4GLD. Todas presentan apertura y cierre. Se
+detectaron 24 sesiones con volumen reportado igual a cero. La mediana
+del cociente de cierres EWG2/4GLD fue 1,01456; esa diferencia de nivel
+entre dos productos no mide el spread de ninguno.
+
+Con EUR 446,43 y el mismo supuesto de estrés usado para comparar lotes
+(se aplica aquí solo como control común), se podían comprar 7–12 títulos
+y quedaba una mediana del **6,74%** en efectivo en las 58 aperturas
+mensuales. La cifra comparable fue 5,83% para 4GLD y 24,56% para 8PSG.
+
+IBKR publica condiciones diferenciadas para Stuttgart. El mínimo del
+plan fijo con enrutamiento directo a esa plaza es EUR 6,00 por orden en
+la tabla alemana. Dos mínimos suman EUR 12,00, o 2,69% sobre EUR 446,43,
+antes del spread. La tarifa de plaza distingue categorías, entre ellas
+productos de inversión y Easy Euwax. No se verificó la categoría
+efectiva del instrumento, la disponibilidad en IBKR para una cuenta
+concreta ni una cotización bid/ask ejecutable en sesión. El coste fijo
+directo sirve para identificar una ruta cara, no como tarifa confirmada
+para EWG2.
+
+**Decisión.** EWG2 queda como candidato alternativo de oro para investigar:
+tiene buena granularidad y elimina la incertidumbre sobre cargos
+recurrentes del emisor. La prioridad para decidir entre EWG2 y 4GLD es
+verificar los costes de entrada y salida por plaza y la custodia del
+intermediario. No se probó rentabilidad ni se evaluó el tramo reservado.
+
+- [Ficha del emisor de EUWAX Gold II](https://bscommodities.de/ewg2ld/)
+- [Ficha de Börse Stuttgart](https://www.boerse-stuttgart.de/de-de/produkte/etps/etcs/stuttgart/ewg2ld-euwax-gold-ii)
+- [Tarifas de IBKR en Alemania](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php)
+- [Tarifas de plaza de Stuttgart](https://www.interactivebrokers.com/en/accounts/fees/SWBStkFees.php?nhf=T)
+- [Serie Yahoo EWG2.SG acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/EWG2.SG?period1=1514764800&period2=1696896000&interval=1d&events=div%2Csplits)
