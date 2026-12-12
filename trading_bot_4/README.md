@@ -169,3 +169,9 @@ universo con motores de retorno distintos y evaluar, antes de probar reglas,
 la disponibilidad de histórico con ajustes corporativos cuando procedan,
 la cobertura de regímenes, los costes al tamaño simulado y la posibilidad
 de separar desarrollo de una prueba cronológica reservada.
+
+## Universo alternativo de ETF UCITS
+
+El [estudio de viabilidad](ETF_FEASIBILITY.md) documenta la comprobación
+de instrumentos, histórico de desarrollo y costes orientativos de IBKR
+para una prueba mensual con SPYI y EUNA.
