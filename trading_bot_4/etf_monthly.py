@@ -42,6 +42,7 @@ def load_quotes(path, symbol):
     return pd.DataFrame({
         "open": prices["open"] * prices["adjusted"] / prices["close"],
         "close": prices["adjusted"],
+        "reported_open": prices["open"],
     })
 
 

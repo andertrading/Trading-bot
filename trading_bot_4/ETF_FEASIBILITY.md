@@ -164,3 +164,26 @@ continuas.
 - [Histórico oficial de NAV de SPYI en USD](https://www.ssga.com/library-content/products/fund-data/etfs/emea/navhist-emea-en-spyi-gy.xlsx)
 - [Histórico de NAV de EUNA en la ficha de iShares](https://www.ishares.com/uk/individual/en/products/291770/ishares-core-global-aggregate-bond-ucits-etf)
 - [Serie de referencia diaria EUR/USD del BCE](https://data.ecb.europa.eu/data/datasets/EXR/EXR.D.USD.EUR.SP00.A)
+
+## Efecto de los lotes con USD 1.000 virtuales
+
+`python -m trading_bot_4.etf_lot_diagnostics etf-archive` dimensiona compras
+hipotéticas en la primera apertura de los 58 meses de desarrollo entre
+enero de 2019 y octubre de 2023. Cada apertura se calcula por separado con
+EUR 446,43 por activo, unidades enteras y el coste de entrada de estrés
+ya documentado. Se usa el precio de apertura reportado por Yahoo y se
+restaura el factor 25 para SPYI. No es un replay de una regla de inversión.
+
+| ETF | Participaciones asequibles | Mediana del efectivo sobrante | Máximo | Meses con más de 10% en efectivo |
+| --- | ---: | ---: | ---: | ---: |
+| SPYI | 2–4 | 20,74% | 32,44% | 51 de 58 |
+| EUNA | 82–98 | 0,57% | 1,17% | 0 de 58 |
+
+Con ese presupuesto, simular unidades continuas en SPYI puede sobrestimar
+de forma material la exposición históricamente asequible. Cualquier futura
+prueba con estos tramos deberá aplicar el lote real y el efectivo sobrante a
+la regla y a su referencia. Se trata de fricción histórica, no de un
+pronóstico sobre el tamaño de lote después del desdoblamiento. Las aperturas
+del proveedor y los costes de estrés siguen siendo aproximaciones de
+ejecución. El diagnóstico conserva el tramo reservado y no vuelve a evaluar
+la media mensual descartada.
