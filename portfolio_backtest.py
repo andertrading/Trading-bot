@@ -690,7 +690,7 @@ def _validate_execution_costs(execution_costs):
     if not isinstance(execution_costs, dict):
         raise ValueError("execution_costs debe ser un objeto")
     venue = str(execution_costs.get("venue", "")).upper()
-    if venue not in {"ETORO_REAL", "HYBRID_ETORO_BITVAVO_USDC"}:
+    if venue not in {"ETORO_REAL", "HYBRID_ETORO_BITVAVO_USDC", "BITVAVO_SPOT"}:
         raise ValueError("venue de costes no admitido")
     stock_fee = execution_costs.get("stock_fee_per_side_usd")
     crypto_rate = execution_costs.get("crypto_rate_per_side")

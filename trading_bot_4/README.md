@@ -10,3 +10,13 @@ Prueba inicial de investigación en BTC/EUR y ETH/EUR, al contado y sin apalanca
 - Comisión publicada del 0,25% por lado. Escenarios de fricción adicional de 10 y 30 puntos básicos por lado que cubren conjuntamente spread y deslizamiento como supuestos. Las posiciones pendientes se liquidan al cierre del último día de cada tramo para reconciliar la cartera.
 - Se informa como referencia una cartera pasiva 50/50 de los dos pares, con los mismos costes por lado y sin rebalanceo. La comparación es descriptiva porque la exposición y el riesgo son diferentes.
 - Para pasar a la fase siguiente, se requieren al menos 30 operaciones cerradas entre las dos mitades de desarrollo y patrimonio final superior al inicial en las dos mitades con 30 puntos básicos adicionales por lado. El punto medio se fija por calendario UTC, sin elegirlo por rendimiento. Si falla, se detiene esta hipótesis sin modificar sus parámetros ni abrir validación.
+
+## Resultado de la primera prueba
+
+```sh
+python -m trading_bot_4.development development.json
+```
+
+El replay devuelve un JSON con las huellas SHA-256 de las series utilizadas, los costes supuestos y la decisión. Con 30 puntos básicos de fricción adicional por lado, la primera mitad perdió USD 1,27 en dos operaciones y la segunda perdió USD 24,60 en seis operaciones. La decisión fue `STOP_HYPOTHESIS`. Con 10 puntos básicos adicionales, ambas mitades también perdieron. La prueba se queda en desarrollo y no se cambia la regla.
+
+La cartera pasiva terminó en USD 5.217,01 y USD 672,27 en las respectivas mitades del escenario de 30 puntos básicos. Su exposición fue muy distinta. El resultado del simulador mide equity realizado e incluye los cierres de fin de tramo. No acredita deslizamiento histórico real, profundidad del mercado ni la comisión aplicable a una cuenta concreta.

@@ -389,3 +389,7 @@ La opción `--calendar-control` compara esa regla con un control sin filtro de t
 | Cartera y riesgo | Ya hay simulación con USD 1.000 y límites configurados de 1% y 3%. Auditar conjuntamente pérdida neta al stop, exposición y efectos de gaps antes de aceptar estrategias. |
 | Oportunidades y Telegram | Entrega de texto de diagnóstico confirmada de extremo a extremo. Pendiente verificar una oportunidad automática con contenido, gráfico, caducidad, cancelación y deduplicación antes de aceptar el producto. Ver [automatización](SCHEDULED_AUTOMATION.md). |
 | Render, pruebas y documentación | Salud pública verificada y suite local ejecutada. Pendiente comprobar operación integral en simulación y registrar criterios cuantitativos de aceptación para cada estrategia candidata. |
+
+## Trading Bot 4
+
+La [prueba inicial](../trading_bot_4/README.md) se desarrolla en una rama separada. La regla Bitvavo de 40 semanas activó el criterio de parada en desarrollo.
