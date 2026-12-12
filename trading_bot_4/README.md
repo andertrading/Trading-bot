@@ -72,3 +72,22 @@ Para analizar el archivo local junto con las muestras del repositorio:
 ```bash
 python -m trading_bot_4.book_costs --summary trading_bot_4/book_samples/*.json DIRECTORIO/*.json
 ```
+
+## Segunda hipótesis congelada antes del replay
+
+La hipótesis es que una ruptura diaria con volumen puede capturar movimientos
+de varios días en BTC/EUR y ETH/EUR que compensen el coste de ida y vuelta.
+
+- Entrada larga si el cierre diario supera estrictamente el máximo de las 20
+  velas previas y el volumen del día alcanza 1,5 veces la mediana de esas 20
+  velas. La orden se simula a la siguiente apertura UTC.
+- Stop fijo al cierre de señal menos tres ATR diarios de 14 velas. Si el stop
+  queda fuera del intervalo entre cero y la apertura, se descarta la entrada.
+  Para una posición abierta, un salto a través del stop se liquida a la apertura.
+- Salida en la siguiente apertura si el cierre diario cae estrictamente por
+  debajo del mínimo de las 10 velas previas. Una señal de entrada mientras hay
+  posición se ignora. Se aplica el cierre de fin de tramo del motor.
+- Mismos datos, fechas, riesgo, costes, referencia pasiva y puerta de 30
+  operaciones con beneficio neto en ambas mitades bajo estrés que en la primera
+  hipótesis. Si falla, se cierra sin ajustar periodos ni volumen. El histórico
+  reservado queda fuera del replay.
