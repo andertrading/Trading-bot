@@ -69,14 +69,28 @@ def signals(history):
     return flags
 
 
-def trades_in_window(asset, history, start, end):
-    weekly = signals(history)
+def breakout_signals(history):
+    highs = history["High"].shift().rolling(20).max()
+    lows = history["Low"].shift().rolling(10).min()
+    median_volume = history["Volume"].shift().rolling(20).median()
+    close = history["Close"]
+    flags = pd.DataFrame({
+        "enter": close.gt(highs) & history["Volume"].ge(1.5 * median_volume),
+        "leave": close.lt(lows),
+        "stop": close - 3 * calculate_atr(history, 14),
+    })
+    flags.index += DAY
+    return flags
+
+
+def trades_in_window(asset, history, start, end, rule=None, exit_reason="WEEKLY_EXIT"):
+    events = (signals if rule is None else rule)(history)
     position = None
     trades = []
     window = history.loc[(history.index >= start) & (history.index < end)]
     for timestamp, row in window.iterrows():
-        if position is None and timestamp in weekly.index:
-            event = weekly.loc[timestamp]
+        if position is None and timestamp in events.index:
+            event = events.loc[timestamp]
             stop = event.stop
             if event.enter and 0 < stop < row.Open:
                 position = {
@@ -89,8 +103,8 @@ def trades_in_window(asset, history, start, end):
         stop_eur = position["stop"] / FX
         if row.Open <= stop_eur:
             exit_price, reason = row.Open, "STOP_GAP"
-        elif timestamp in weekly.index and weekly.loc[timestamp, "leave"]:
-            exit_price, reason = row.Open, "WEEKLY_EXIT"
+        elif timestamp in events.index and events.loc[timestamp, "leave"]:
+            exit_price, reason = row.Open, exit_reason
         elif row.Low <= stop_eur:
             exit_price, reason = stop_eur, "STOP"
         elif timestamp == window.index[-1]:
@@ -108,7 +122,7 @@ def trades_in_window(asset, history, start, end):
     return trades
 
 
-def audit():
+def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
     history = {asset: load_history(asset) for asset in ASSETS}
     hashes = {
         asset: sha256(frame.to_csv().encode("utf-8")).hexdigest()
@@ -121,7 +135,7 @@ def audit():
     ):
         trades = [
             trade for asset, frame in history.items()
-            for trade in trades_in_window(asset, frame, start, end)
+            for trade in trades_in_window(asset, frame, start, end, rule, exit_reason)
         ]
         for friction_bps in (10, 30):
             rate = TAKER_RATE + friction_bps / 10_000
@@ -158,8 +172,10 @@ def audit():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--volume-breakout", action="store_true")
     args = parser.parse_args()
-    args.output.write_text(json.dumps(audit(), indent=2) + "\n", encoding="utf-8")
+    result = audit(breakout_signals, "BREAKOUT_EXIT") if args.volume_breakout else audit()
+    args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

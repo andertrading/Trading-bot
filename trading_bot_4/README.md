@@ -91,3 +91,18 @@ de varios días en BTC/EUR y ETH/EUR que compensen el coste de ida y vuelta.
   operaciones con beneficio neto en ambas mitades bajo estrés que en la primera
   hipótesis. Si falla, se cierra sin ajustar periodos ni volumen. El histórico
   reservado queda fuera del replay.
+
+### Resultado de la segunda prueba
+
+```sh
+python -m trading_bot_4.development --volume-breakout breakout.json
+```
+
+Con 30 puntos básicos de fricción adicional por lado, las dos mitades
+sumaron 30 operaciones. La primera ganó USD 297,55 netos en 14 operaciones.
+La segunda perdió USD 10,50 netos en 16 operaciones y ya perdía USD 2,83 antes
+de costes sobre esas mismas posiciones. Los factores de beneficio fueron
+8,01 y 0,73. La caída máxima de patrimonio realizado fue 1,53% y 2,13%,
+respectivamente, sin salidas por salto a través del stop. Con 10 puntos
+básicos adicionales, la segunda mitad también perdió (USD 7,65 netos).
+Decisión `STOP_HYPOTHESIS`. No se abre el tramo reservado.
