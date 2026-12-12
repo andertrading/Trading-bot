@@ -20,3 +20,17 @@ python -m trading_bot_4.development development.json
 El replay devuelve un JSON con las huellas SHA-256 de las series utilizadas, los costes supuestos y la decisión. Con 30 puntos básicos de fricción adicional por lado, la primera mitad perdió USD 1,27 en dos operaciones y la segunda perdió USD 24,60 en seis operaciones. La decisión fue `STOP_HYPOTHESIS`. Con 10 puntos básicos adicionales, ambas mitades también perdieron. La prueba se queda en desarrollo y no se cambia la regla.
 
 La cartera pasiva terminó en USD 5.217,01 y USD 672,27 en las respectivas mitades del escenario de 30 puntos básicos. Su exposición fue muy distinta. El resultado del simulador mide equity realizado e incluye los cierres de fin de tramo. No acredita deslizamiento histórico real, profundidad del mercado ni la comisión aplicable a una cuenta concreta.
+
+## Medición del coste de ejecución
+
+`python -m trading_bot_4.book_costs` consulta una instantánea pública por par.
+Simula comprar €100 y €200 y vender las mismas unidades en ese libro,
+incluyendo el 0,25% taker sobre el importe de cada lado. El nominal excluye
+la comisión de entrada. La simulación usa cantidades continuas y el libro
+visible en un instante, sin modelar latencia ni redondeo del exchange.
+
+La muestra del 12 de diciembre de 2026 a las 03:25 UTC dio 50,23 puntos
+básicos de ida y vuelta en BTC-EUR y 51,04 en ETH-EUR, en ambos tamaños.
+La comisión explica casi todo el coste de esta muestra. Mantener el
+escenario de estrés hasta contar con observaciones en distintos horarios
+y condiciones de liquidez. Conservar el tramo final reservado.
