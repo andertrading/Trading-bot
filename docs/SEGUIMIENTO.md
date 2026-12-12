@@ -306,6 +306,16 @@ Antes de ejecutar se fijó la entrada tras un primer cierre por encima de EMA200
 
 La prueba admitió 45 operaciones y ganó USD 117,96 sin costes. Con 20 pb y cripto al 1% por lado, perdió USD 4,49 con USD 1 por lado en acciones y USD 62,79 con USD 2. Se activó el criterio de parada, no se evaluaron las mitades y no se ajustó la regla. Validación y prueba final siguen reservadas.
 
+## Recuperación de un hueco bajista en acciones
+
+```sh
+python -m research.gap_recovery_development resultados-backtest-v3.zip development_gap_recovery.csv
+```
+
+Antes de ejecutar se fijó una sola regla diaria. Busca acciones que abren al menos medio ATR por debajo de su cierre anterior y recuperan ese cierre al terminar la sesión. La entrada simulada es en la siguiente apertura, con stop a 1,5 ATR y objetivo a 6 ATR. El criterio de desarrollo exige 30 operaciones cerradas y P&L neto positivo en ambos escenarios de comisión con 20 pb de spread.
+
+El resultado fue de 32 operaciones y −USD 16,10 sin costes. A 20 pb perdió USD 76,13 con USD 1 por lado y USD 129,69 con USD 2. Se activó el criterio de parada y no se ajustó el umbral. Se usó solo desarrollo del artefacto #107. Validación y prueba final siguen reservadas.
+
 ## Hipótesis semanal de retroceso en tendencia
 
 ```sh
