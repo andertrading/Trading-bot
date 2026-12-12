@@ -1,0 +1,166 @@
+# Trading Bot 4 · Viabilidad de oro físico cotizado
+
+Comprobación del 12 de diciembre de 2026, limitada a los datos de mercado
+hasta el 9 de octubre de 2023 para el análisis. Este diagnóstico cuantifica
+el solapamiento con los dos ETF seleccionados, sin probar una estrategia.
+
+## Instrumentos y evidencia de mercado
+
+- **Xetra-Gold (4GLD.DE, ISIN DE000A0S9GB0)** cotiza en EUR en Xetra. Es
+  un ETC estructurado como título de deuda que da un derecho de entrega
+  de un gramo de oro por título, según el emisor. Tiene 1.467 sesiones
+  entre enero de 2018 y el corte de desarrollo, en las mismas fechas que
+  IUSQ y EUNA. En 722 sesiones comunes, la diferencia absoluta entre el
+  último precio diario publicado por el emisor y el cierre de Yahoo tuvo
+  una mediana de 0,42 puntos básicos y percentil 95 de 0,98 puntos básicos.
+  Se contrastaron cierres, sin inferir cotizaciones de compra o venta.
+- **iShares Physical Gold ETC (PPFB.DE, ISIN IE00B4ND3602)** también
+  cotiza en EUR en Xetra. El emisor publica un TER del 0,12%. La serie
+  consultada empieza el 16 de julio de 2021: solo 574 sesiones de
+  desarrollo y ninguna en el primer tramo fijado. Esta cotización
+  queda fuera de una comparación que exija ambos tramos.
+
+| Correlación diaria de Pearson de 4GLD | 2019–2020 (505 sesiones) | 2021–9 oct. 2023 (710 sesiones) |
+| --- | ---: | ---: |
+| Con IUSQ, renta variable global | 0,066 | −0,045 |
+| Con EUNA, bonos globales cubiertos a EUR | 0,157 | 0,290 |
+
+Se usan retornos de cierre ajustado a cierre ajustado en EUR. Las
+correlaciones son descriptivas y específicas de estos tramos. Con EUR
+446,43 y la misma hipótesis de costes de entrada en Xetra del estudio
+de ETF, el diagnóstico de lotes de 4GLD en 58 primeras aperturas
+mensuales arroja entre 7 y 12 títulos y un remanente mediano del 5,83%.
+El cálculo de apertura da una idea de granularidad y no presupone que
+el broker admita la orden con esos costes.
+
+## Coste pendiente y decisión
+
+Xetra-Gold publica una tarifa de custodia del 0,025% mensual a nivel
+del depositario. El importe trasladado al cliente, más el IVA si
+corresponde, depende de su entidad. La tabla general de IBKR para
+Alemania no verifica aquí la tarifa aplicable a este ETC, ni el cargo
+efectivo de custodia, el spread o la elegibilidad en una cuenta concreta.
+La estructura como título de deuda también incorpora el riesgo del
+emisor descrito en la documentación.
+
+4GLD pasa la comprobación de cobertura histórica, escala de precios y
+granularidad para considerar una exposición adicional. El coste de
+tenencia específico sigue pendiente antes de tratarlo como instrumento
+ejecutable. No se formuló ni evaluó una regla nueva con oro.
+
+## Fuentes
+
+- [Ficha de Xetra-Gold, estructura y custodia](https://www.xetra-gold.com/en/investing-in-gold/faqs/)
+- [Tabla histórica enlazada desde el emisor](https://charts3.equitystory.com/chart/dbcommodities_new/English/history/)
+- [Serie Yahoo 4GLD.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/4GLD.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
+- [Ficha del iShares Physical Gold ETC](https://www.ishares.com/uk/individual/en/products/258441/ishares-physical-gold-etc-fund)
+- [Serie Yahoo PPFB.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/PPFB.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
+
+## Alternativa con cargo anual publicado
+
+Invesco Physical Gold ETC (8PSG.DE, ISIN **IE00B579F325**) es un certificado
+respaldado por oro físico que cotiza en EUR en Xetra. La ficha del emisor
+indica un cargo fijo **del 0,12% anual**, deducido del valor del certificado.
+Si un estudio emplea los precios históricos de este producto, ese cargo
+del emisor no se resta una segunda vez. Falta verificar si una cuenta
+concreta aplica cargos adicionales y cuáles serían los costes efectivos
+de negociación y el spread.
+
+La serie de desarrollo reporta **1.467 sesiones comunes** con IUSQ, EUNA
+y 4GLD. La correlación diaria entre 8PSG y 4GLD fue 0,90 usando los cierres
+ajustados, una comprobación de exposición y no de precios de ejecución.
+Las consultas de acciones corporativas de Yahoo no devolvieron
+desdoblamientos de 8PSG en las ventanas consultadas.
+
+El coste del emisor es explícito, pero el precio por participación
+empeora la granularidad histórica. Con EUR 446,43 y el mismo escenario de
+estrés de entrada, en las 58 primeras aperturas mensuales de desarrollo
+se compraban **2–4 títulos**, frente a 7–12 de 4GLD. La mediana de efectivo
+restante fue **24,56%**, frente a **5,83%** de 4GLD. En 45 de las 58
+aperturas quedaba más del 10% en efectivo, frente a 7 en 4GLD.
+
+**Decisión.** Conservar 8PSG como alternativa investigable por la
+transparencia del cargo del emisor. Para simulaciones con EUR 446,43 por
+tramo, 4GLD ofrece mejor granularidad, condicionado a verificar su
+custodia y negociación. 8PSG no resuelve a la vez el problema de costes
+verificados y el de lotes pequeños. La comparación no evalúa una
+estrategia ni usa el tramo final para medir rentabilidad.
+
+- [Ficha oficial de Invesco](https://www.invesco.com/content/dam/invesco/emea/en/product-documents/etf/share-class/factsheet/IE00B579F325_factsheet_en.pdf)
+- [Serie Yahoo 8PSG.DE acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/8PSG.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits)
+
+## Alternativa sin cargo recurrente del emisor
+
+EUWAX Gold II (EWG2.SG, ISIN **DE000EWG2LD7**) es un título de deuda
+respaldado por oro físico. Se negocia en Stuttgart en EUR y representa
+un gramo de oro por título. Su emisor publica que no cobra gastos
+recurrentes del producto, custodia propia ni seguro. El intermediario
+puede cobrar por negociar o mantener el valor. El emisor advierte que
+la entrada y el spread pueden ser mayores que en EUWAX Gold Core.
+
+Yahoo identificó Stuttgart y EUR y devolvió 1.467 sesiones de desarrollo
+con las mismas fechas que 4GLD. Todas presentan apertura y cierre. Se
+detectaron 24 sesiones con volumen reportado igual a cero. La mediana
+del cociente de cierres EWG2/4GLD fue 1,01456; esa diferencia de nivel
+entre dos productos no mide el spread de ninguno.
+
+Con EUR 446,43 y el mismo supuesto de estrés usado para comparar lotes
+(se aplica aquí solo como control común), se podían comprar 7–12 títulos
+y quedaba una mediana del **6,74%** en efectivo en las 58 aperturas
+mensuales. La cifra comparable fue 5,83% para 4GLD y 24,56% para 8PSG.
+
+IBKR publica condiciones diferenciadas para Stuttgart. El mínimo del
+plan fijo con enrutamiento directo a esa plaza es EUR 6,00 por orden en
+la tabla alemana. Dos mínimos suman EUR 12,00, o 2,69% sobre EUR 446,43,
+antes del spread. La tarifa de plaza distingue categorías, entre ellas
+productos de inversión y Easy Euwax. No se verificó la categoría
+efectiva del instrumento, la disponibilidad en IBKR para una cuenta
+concreta ni una cotización bid/ask ejecutable en sesión. El coste fijo
+directo sirve para identificar una ruta cara, no como tarifa confirmada
+para EWG2.
+
+**Decisión.** EWG2 queda como candidato alternativo de oro para investigar:
+tiene buena granularidad y elimina la incertidumbre sobre cargos
+recurrentes del emisor. La prioridad para decidir entre EWG2 y 4GLD es
+verificar los costes de entrada y salida por plaza y la custodia del
+intermediario. No se probó rentabilidad ni se evaluó el tramo reservado.
+
+- [Ficha del emisor de EUWAX Gold II](https://bscommodities.de/ewg2ld/)
+- [Ficha de Börse Stuttgart](https://www.boerse-stuttgart.de/de-de/produkte/etps/etcs/stuttgart/ewg2ld-euwax-gold-ii)
+- [Tarifas de IBKR en Alemania](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php)
+- [Tarifas de plaza de Stuttgart](https://www.interactivebrokers.com/en/accounts/fees/SWBStkFees.php?nhf=T)
+- [Serie Yahoo EWG2.SG acotada al desarrollo](https://query1.finance.yahoo.com/v8/finance/chart/EWG2.SG?period1=1514764800&period2=1696896000&interval=1d&events=div%2Csplits)
+
+## Costes de entrada y salida en los documentos PRIIPs
+
+Se contrastó la ficha comercial de ambos productos con la sección 4
+del documento oficial de datos fundamentales (KID). Para un ejemplo
+de EUR 10.000 y salida al año, los emisores publican:
+
+| Producto | Entrada incluida en el precio | Salida del ejemplo | Coste total ilustrado |
+| --- | ---: | ---: | ---: |
+| EUWAX Gold II | EUR 59 | EUR 30 (0,30%) | EUR 89 (impacto anual 0,90%) |
+| Xetra-Gold | EUR 4 | EUR 0 en composición de costes | EUR 7 (impacto anual 0,07%) |
+
+En Xetra-Gold, las cifras desglosadas del documento no suman el total
+ilustrativo. Además, el KID señala EUR 0,02 por título cuando procede un
+reembolso en efectivo por impedimento legal para recibir el oro. Esa
+cláusula corresponde al reembolso, sin establecer la comisión de venta
+en bolsa. Para EUWAX Gold II el documento publica EUR 59 de entrada y
+0,30% de salida en el ejemplo. El 0,90% es el impacto anual ilustrado
+por el emisor, no la comisión del broker ni un spread medido.
+
+La ausencia de un cargo recurrente del emisor para EUWAX Gold II
+convive con costes de entrada y salida. Las cifras del KID no se
+extrapolan a EUR 446,43 como cotización ejecutable. Una futura
+simulación que use bid/ask observados evitará sumar de nuevo los costes
+ya incluidos en esos precios. Custodia del intermediario y corretaje
+se tratan aparte.
+
+**Decisión.** Los costes ilustrados refuerzan la prioridad de 4GLD para
+la siguiente comprobación de ejecución. Quedan por verificar spread,
+tarifa de negociación y custodia efectiva del intermediario. No se
+evaluó una estrategia de oro.
+
+- [KID de EUWAX Gold II, sección 4](https://bscommodities.de/files/2026/10/bib_ewg_ii.pdf)
+- [KID de Xetra-Gold, sección 4](https://www.xetra-gold.com/fileadmin/backup/en/DE000A0S9GB0.pdf)
