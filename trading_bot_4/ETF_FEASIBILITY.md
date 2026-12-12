@@ -187,3 +187,39 @@ pronóstico sobre el tamaño de lote después del desdoblamiento. Las aperturas
 del proveedor y los costes de estrés siguen siendo aproximaciones de
 ejecución. El diagnóstico conserva el tramo reservado y no vuelve a evaluar
 la media mensual descartada.
+
+## Alternativa de renta variable con menor precio unitario
+
+El ETF iShares MSCI ACWI UCITS ETF USD (Acc), ISIN **IE00B6R52259**,
+cotiza en EUR en Xetra como IUSQ. El emisor publica un TER de 0,20%.
+Sigue al MSCI ACWI, con empresas de capitalización grande y mediana.
+SPYI sigue la versión IMI del índice, que incluye empresas de
+capitalización pequeña.
+
+El histórico IUSQ.DE validó 1.467 sesiones de desarrollo, con el mismo
+calendario de EUNA. En 1.443 fechas comunes, el cociente mediano del
+cierre de Yahoo sobre el NAV del emisor convertido con el cambio del BCE
+fue 1,00064. En las consultas de acciones corporativas de Yahoo no
+aparecieron desdoblamientos para IUSQ en los periodos examinados.
+
+Con EUR 446,43 y el mismo escenario de costes por orden, IUSQ permitió
+comprar entre 6 y 11 participaciones. En las 58 aperturas mensuales, el
+efectivo sobrante mediano fue **5,42%**, frente al **20,74%** de SPYI.
+Quedó más del 10% sin invertir en 9 de 58 aperturas, frente a 51 de 58.
+La decisión es priorizar **IUSQ como candidato de renta variable** para
+futuras pruebas de baja rotación con lotes enteros en este presupuesto.
+La selección se basa en granularidad y cobertura histórica. No se
+compararon rentabilidades ni se recuperó la regla mensual descartada.
+Los precios y costes siguen siendo aproximaciones de ejecución.
+
+A los archivos de SPYI y EUNA se añade la respuesta IUSQ de desarrollo:
+
+```bash
+curl -fsS -A 'Mozilla/5.0' \
+  'https://query1.finance.yahoo.com/v8/finance/chart/IUSQ.DE?period1=1483228800&period2=1696896000&interval=1d&events=div%2Csplits' \
+  -o etf-archive/IUSQ
+python -m trading_bot_4.etf_lot_diagnostics etf-archive --include-iusq
+```
+
+- [Ficha oficial de iShares](https://www.ishares.com/uk/individual/en/products/251850/ishares-msci-acwi-ucits-etf)
+- [Serie de IUSQ.DE](https://finance.yahoo.com/quote/IUSQ.DE/history/)

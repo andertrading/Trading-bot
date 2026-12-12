@@ -44,9 +44,11 @@ def lot_summary(opens, budget):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive_dir", type=Path)
+    parser.add_argument("--include-iusq", action="store_true", help="Also size the IUSQ candidate")
     args = parser.parse_args()
     summaries = {}
-    for symbol in SYMBOLS:
+    symbols = (*SYMBOLS, "IUSQ") if args.include_iusq else SYMBOLS
+    for symbol in symbols:
         quotes = load_quotes(args.archive_dir / symbol, symbol)
         quotes = quotes.loc[quotes.index >= PERIODS[0][0]]
         monthly_opens = quotes.loc[~quotes.index.to_period("M").duplicated(), "reported_open"]
