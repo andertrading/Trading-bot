@@ -43,6 +43,7 @@ def load_quotes(path, symbol):
         "open": prices["open"] * prices["adjusted"] / prices["close"],
         "close": prices["adjusted"],
         "reported_open": prices["open"],
+        "reported_close": prices["close"],
     })
 
 

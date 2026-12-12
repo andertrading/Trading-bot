@@ -9,23 +9,26 @@ import pandas as pd
 from trading_bot_4.etf_monthly import INITIAL_EUR, PERIODS, SYMBOLS, load_quotes
 
 
-def stress_buy_charge(notional):
+def stress_order_charge(notional):
     return max(1.25, 0.0005 * notional) + 0.92 + 0.001008 * notional
 
 
-def lot_summary(opens, budget):
+def affordable_notional(budget):
     # Solve the budget inequality for both branches of the commission minimum.
-    affordable = min(
+    return max(0.0, min(
         (budget - 0.92 - 1.25) / 1.001008,
         (budget - 0.92) / 1.001508,
-    )
-    units = (affordable // opens).astype(int)
+    ))
+
+
+def lot_summary(opens, budget):
+    units = (affordable_notional(budget) // opens).astype(int)
     notionals = opens * units
-    charges = notionals.map(stress_buy_charge).where(units > 0, 0.0)
+    charges = notionals.map(stress_order_charge).where(units > 0, 0.0)
     cash_pct = 100 * (budget - notionals - charges) / budget
     next_notionals = notionals + opens
     if (cash_pct < -1e-8).any() or (
-        next_notionals + next_notionals.map(stress_buy_charge) <= budget
+        next_notionals + next_notionals.map(stress_order_charge) <= budget
     ).any():
         raise ValueError("Whole-share sizing does not reconcile with the available budget")
 

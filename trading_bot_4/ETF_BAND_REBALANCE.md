@@ -55,3 +55,22 @@ activos, sin filtro de tendencia.
   fechas ni costes. Registrar eventos y órdenes por separado.
 
 Fuentes y verificación de lotes en [ETF_FEASIBILITY.md](ETF_FEASIBILITY.md).
+
+## Resultado en desarrollo
+
+```bash
+python -m trading_bot_4.etf_band_rebalance etf-archive
+```
+
+El comando usa las respuestas de Yahoo para IUSQ y EUNA indicadas en la
+guía de viabilidad y emite sus huellas SHA-256.
+
+| Tramo | Rebalanceos ejecutados | Patrimonio neto final, regla / pasiva | Caída máxima, regla / pasiva |
+| --- | ---: | ---: | ---: |
+| 2019–2020 | 0 | EUR 1.078,04 / EUR 1.078,04 | 19,19% / 19,19% |
+| 2021–9 oct 2023 | 0 | EUR 903,87 / EUR 903,87 | 13,84% / 13,84% |
+
+Cada cartera pagó cuatro órdenes de entrada y liquidación por tramo. No
+hubo rebalanceos y las carteras terminaron con el mismo patrimonio neto.
+La decisión fue `STOP_HYPOTHESIS` según la puerta fijada antes del replay.
+No se modifican las bandas y no se abre el tramo reservado.
