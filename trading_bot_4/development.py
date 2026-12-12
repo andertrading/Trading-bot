@@ -84,7 +84,21 @@ def breakout_signals(history):
     return flags
 
 
-def trades_in_window(asset, history, start, end, rule=None, exit_reason="WEEKLY_EXIT"):
+def reversal_signals(history):
+    close = history["Close"]
+    prior_atr = calculate_atr(history, 14).shift()
+    flags = pd.DataFrame({
+        "enter": close.gt(close.rolling(200).mean()) & close.diff().le(-2 * prior_atr),
+        "leave": False,
+        "stop": close - 2 * prior_atr,
+    })
+    flags.index += DAY
+    return flags
+
+
+def trades_in_window(
+    asset, history, start, end, rule=None, exit_reason="WEEKLY_EXIT", max_days=None,
+):
     events = (signals if rule is None else rule)(history)
     position = None
     trades = []
@@ -104,6 +118,8 @@ def trades_in_window(asset, history, start, end, rule=None, exit_reason="WEEKLY_
         stop_eur = position["stop"] / FX
         if row.Open <= stop_eur:
             exit_price, reason = row.Open, "STOP_GAP"
+        elif max_days is not None and timestamp - position["entry_time"] >= max_days * DAY:
+            exit_price, reason = row.Open, "TIME_EXIT"
         elif timestamp in events.index and events.loc[timestamp, "leave"]:
             exit_price, reason = row.Open, exit_reason
         elif row.Low <= stop_eur:
@@ -148,7 +164,7 @@ def trade_attribution(trades):
     }
 
 
-def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
+def audit(rule=signals, exit_reason="WEEKLY_EXIT", *, max_days=None, trim_best=False):
     history = {asset: load_history(asset) for asset in ASSETS}
     hashes = {
         asset: sha256(frame.to_csv().encode("utf-8")).hexdigest()
@@ -161,7 +177,7 @@ def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
     ):
         trades = [
             trade for asset, frame in history.items()
-            for trade in trades_in_window(asset, frame, start, end, rule, exit_reason)
+            for trade in trades_in_window(asset, frame, start, end, rule, exit_reason, max_days)
         ]
         for friction_bps in (10, 30):
             rate = TAKER_RATE + friction_bps / 10_000
@@ -192,6 +208,11 @@ def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
     passed = sum(row["trades_accepted"] for row in stress) >= 30 and all(
         row["net_pnl_usd"] > 0 for row in stress
     )
+    if trim_best:
+        for row in rows:
+            best_trade = row["trade_attribution"]["largest_win_usd"] or 0
+            row["net_pnl_excluding_best_win_usd"] = round(row["net_pnl_usd"] - best_trade, 8)
+        passed = passed and all(row["net_pnl_excluding_best_win_usd"] > 0 for row in stress)
     return {"decision": "PASS_DEVELOPMENT" if passed else "STOP_HYPOTHESIS",
             "history_sha256": hashes, "scenarios": rows}
 
@@ -199,9 +220,16 @@ def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--volume-breakout", action="store_true")
+    strategy = parser.add_mutually_exclusive_group()
+    strategy.add_argument("--volume-breakout", action="store_true")
+    strategy.add_argument("--shock-reversal", action="store_true")
     args = parser.parse_args()
-    result = audit(breakout_signals, "BREAKOUT_EXIT") if args.volume_breakout else audit()
+    if args.shock_reversal:
+        result = audit(reversal_signals, max_days=7, trim_best=True)
+    elif args.volume_breakout:
+        result = audit(breakout_signals, "BREAKOUT_EXIT")
+    else:
+        result = audit()
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 

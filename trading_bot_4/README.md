@@ -134,3 +134,19 @@ Solo BTC/EUR y ETH/EUR, en largo al contado.
   positivo en cada mitad bajo estrés, incluso al restar a cada mitad su mejor
   operación ganadora. La resta se hace sobre las posiciones ya simuladas,
   sin reasignar tamaños. Si falla, se cierra sin ajustar la regla.
+
+### Resultado de la tercera prueba
+
+```sh
+python -m trading_bot_4.development --shock-reversal reversal.json
+```
+
+Bajo estrés, la primera mitad perdió USD 1,92 netos en siete operaciones.
+La segunda perdió USD 5,00 en una operación y USD 4,35 antes de costes
+sobre esa misma posición. El saldo sin la mejor ganadora fue USD −4,29 y
+USD −5,00, respectivamente. Con 10 puntos básicos adicionales por lado,
+las pérdidas netas fueron USD 0,95 y USD 5,00. No hubo salidas por salto a
+través del stop bajo estrés.
+
+Decisión `STOP_HYPOTHESIS`. La regla falló por tamaño de muestra y resultado
+neto en ambos tramos. El tramo final reservado sigue sin utilizarse.
