@@ -191,3 +191,17 @@ antes del replay una prueba con IUSQ/EUNA y lotes enteros.
 
 La [comprobación de oro cotizado](GOLD_FEASIBILITY.md) documenta la
 cobertura, el contraste de cierres y el coste de custodia pendiente.
+
+### Primer bloque del recolector horario
+
+El 12 de diciembre de 2026 se archivaron nueve capturas horarias del
+recolector. Junto con la captura inicial, hay diez muestras por mercado
+en nueve horas distintas, desde las 04:28 hasta las 12:00 en España
+peninsular. La cobertura pasa a dos de seis combinaciones, ambas en fin
+de semana (00–08 y 08–16 UTC). El coste observado de ida y vuelta,
+incluyendo la comisión taker modelada y los dos lados del libro, estuvo
+entre 50,23 y 51,08 puntos básicos en BTC/EUR y entre 50,07 y 51,98 en
+ETH/EUR, considerando 100 y 200 EUR.
+
+Sigue siendo una muestra de un solo sábado. Se conserva el escenario de
+estrés y esta recogida no reabre las reglas cripto descartadas.
