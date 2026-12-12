@@ -25,12 +25,12 @@ class BookCostTests(unittest.TestCase):
     def test_summary_deduplicates_files_and_reports_time_coverage(self):
         first = {
             "market": "BTC-EUR",
-            "retrieved_utc": "2026-12-12T08:15:00+00:00",
+            "retrieved_utc": "2026-12-12T00:00:00+01:00",
             "book": {"asks": [["100", "3"]], "bids": [["99", "3"]]},
         }
         later = {
             **first,
-            "retrieved_utc": "2026-12-12T09:00:00+00:00",
+            "retrieved_utc": "2026-12-12T08:00:00+00:00",
             "book": {"asks": [["100", "3"]], "bids": [["98", "3"]]},
         }
         rows = list(summarize([first, later, first]))
@@ -38,5 +38,9 @@ class BookCostTests(unittest.TestCase):
         for row in rows:
             self.assertEqual(row["samples"], 2)
             self.assertEqual(row["distinct_hours_utc"], 2)
+            self.assertEqual(row["coverage_utc"], {
+                "weekday": {"00-08": 0, "08-16": 0, "16-24": 1},
+                "weekend": {"00-08": 0, "08-16": 1, "16-24": 0},
+            })
             self.assertLess(row["min_bps"], row["median_bps"])
             self.assertLess(row["median_bps"], row["max_bps"])

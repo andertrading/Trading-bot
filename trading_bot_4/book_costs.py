@@ -94,18 +94,30 @@ def summarize(snapshots):
     groups = defaultdict(dict)
     for row in observations(snapshots):
         group = groups[row["market"], row["notional_eur"]]
-        timestamp = datetime.fromisoformat(row["retrieved_utc"]).astimezone(timezone.utc)
+        timestamp = datetime.fromisoformat(row["retrieved_utc"])
+        if timestamp.utcoffset() is None:
+            raise ValueError("Archived timestamps must include an offset")
+        timestamp = timestamp.astimezone(timezone.utc)
         cost = row["total_bps"]
         if group.setdefault(timestamp, cost) != cost:
             raise ValueError("Conflicting costs for the same market, size and timestamp")
 
     for (market, notional), samples in sorted(groups.items()):
         costs = list(samples.values())
+        coverage = {
+            day: {band: 0 for band in ("00-08", "08-16", "16-24")}
+            for day in ("weekday", "weekend")
+        }
+        for timestamp in samples:
+            day = "weekend" if timestamp.weekday() >= 5 else "weekday"
+            start = timestamp.hour // 8 * 8
+            coverage[day][f"{start:02d}-{start + 8:02d}"] += 1
         yield {
             "market": market,
             "notional_eur": notional,
             "samples": len(samples),
             "distinct_hours_utc": len({time.replace(minute=0, second=0, microsecond=0) for time in samples}),
+            "coverage_utc": coverage,
             "first_utc": min(samples).isoformat(),
             "last_utc": max(samples).isoformat(),
             "min_bps": min(costs),
@@ -122,6 +134,8 @@ def main():
     args = parser.parse_args()
     if args.summary:
         snapshots = [sample for path in args.summary for sample in json.loads(path.read_text())]
+        if not snapshots:
+            parser.error("No archived snapshots to summarize")
         rows = list(summarize(snapshots))
     else:
         snapshots = capture()

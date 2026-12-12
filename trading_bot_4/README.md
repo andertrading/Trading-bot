@@ -46,6 +46,8 @@ python -m trading_bot_4.book_costs --summary trading_bot_4/book_samples/*.json
 ```
 
 El resumen informa mínimo, mediana, máximo y número de horas UTC distintas.
+El campo `coverage_utc` cuenta las muestras por franja y tipo de día en UTC.
+Un cero marca una combinación pendiente de observar, por mercado y tamaño.
 Antes de reconsiderar el supuesto de costes, recoger muestras en tres franjas
 horarias (00–08, 08–16 y 16–24 UTC), tanto entre semana como en fin de semana.
 Esta cobertura exploratoria sirve para detectar variación del libro visible.
