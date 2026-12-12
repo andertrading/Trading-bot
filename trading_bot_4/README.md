@@ -186,3 +186,8 @@ incorporar una regla externa a Trading Bot 4.
 
 El [protocolo de rebalanceo por bandas](ETF_BAND_REBALANCE.md) fija
 antes del replay una prueba con IUSQ/EUNA y lotes enteros.
+
+## Exposición alternativa a oro
+
+La [comprobación de oro cotizado](GOLD_FEASIBILITY.md) documenta la
+cobertura, el contraste de cierres y el coste de custodia pendiente.
