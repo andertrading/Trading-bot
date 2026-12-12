@@ -95,3 +95,35 @@ con los límites de riesgo operativo del bot.
   Si falla alguno de los dos requisitos en cualquiera de los tramos,
   se cierra la regla. El estudio de exposición no constituye una señal
   operativa ni certifica los límites de riesgo por operación del Bot 4.
+
+## Resultado del estudio mensual
+
+El replay usa los JSON archivados `SPYI` y `EUNA` en la carpeta de
+trabajo. Si se necesita volver a consultar el proveedor, la ventana queda
+acotada por HTTP al 10 de octubre de 2023 UTC, excluido. El informe emite
+las huellas SHA-256 para detectar cambios en las respuestas.
+
+```bash
+mkdir -p etf-archive
+for symbol in SPYI EUNA; do
+  curl -fsS -A 'Mozilla/5.0' \
+    "https://query1.finance.yahoo.com/v8/finance/chart/${symbol}.DE?period1=1483228800&period2=1696896000&interval=1d" \
+    -o "etf-archive/$symbol"
+done
+python -m trading_bot_4.etf_monthly etf-archive
+```
+
+| Tramo | Rentabilidad anualizada de la regla | Rentabilidad anualizada pasiva | Caída máxima de la regla | Caída máxima pasiva |
+| --- | ---: | ---: | ---: | ---: |
+| 2019–2020 | 5,12% | 10,45% | 9,30% | 20,86% |
+| 2021–9 oct 2023 | 1,22% | 0,44% | 9,48% | 14,10% |
+
+Resultados netos con costes de estrés. La regla redujo la caída máxima
+en ambos periodos y cumplió la puerta en el segundo. En el primero cedió
+5,33 puntos de rentabilidad anualizada frente a los 2 permitidos. El
+escenario de costes inferiores dio la misma decisión. La regla ejecutó
+6 y 14 órdenes, respectivamente, incluidas las liquidaciones de cierre.
+
+Decisión `STOP_HYPOTHESIS`. No se ajusta la ventana de media ni se abre la
+prueba final. Los resultados son de una simulación con precios diarios y
+unidades continuas, sin verificación de ejecución por lotes.
