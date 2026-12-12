@@ -181,3 +181,8 @@ para una prueba mensual con SPYI y EUNA.
 La [auditoría exploratoria de Telegram](TELEGRAM_SIGNAL_AUDIT.md) contrastó
 niveles y precios independientes. Las muestras revisadas no justificaron
 incorporar una regla externa a Trading Bot 4.
+
+## Rebalanceo de dos ETF
+
+El [protocolo de rebalanceo por bandas](ETF_BAND_REBALANCE.md) fija
+antes del replay una prueba con IUSQ/EUNA y lotes enteros.
