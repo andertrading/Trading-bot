@@ -150,3 +150,22 @@ través del stop bajo estrés.
 
 Decisión `STOP_HYPOTHESIS`. La regla falló por tamaño de muestra y resultado
 neto en ambos tramos. El tramo final reservado sigue sin utilizarse.
+
+## Dependencia entre BTC y ETH
+
+`python -m trading_bot_4.universe_diagnostics` mide la correlación y la
+coincidencia de caídas de los dos pares únicamente en desarrollo. En 1.155
+sesiones diarias, la correlación de retornos fue 0,797 (0,759 y 0,873 en
+las dos mitades) y ambos retornos tuvieron el mismo signo el 82,6% de los
+días. En 82 de los 116 peores días de BTC, ETH también estuvo en su propio
+peor decil. Los deciles se calculan dentro de cada tramo. Es un diagnóstico
+de exposición común, sin inferir un tamaño de muestra efectivo para las
+operaciones de una estrategia.
+
+Con tres hipótesis descartadas y evidencia tan dependiente entre pares,
+se pausa la búsqueda de nuevas reglas sobre este universo. Se continúa la
+medición de costes. La siguiente vía de investigación es comprobar un
+universo con motores de retorno distintos y evaluar, antes de probar reglas,
+la disponibilidad de histórico con ajustes corporativos cuando procedan,
+la cobertura de regímenes, los costes al tamaño simulado y la posibilidad
+de separar desarrollo de una prueba cronológica reservada.
