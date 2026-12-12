@@ -79,6 +79,12 @@ Con 20 pb de spread y 1% de comisión por lado, USD 10 dejó 878 operaciones y u
 2. Antes de promover una candidata, cerrar la evidencia de precios ejecutables y costes de ida y vuelta aplicables al instrumento en [la incidencia #222](https://github.com/andertrading/Trading-bot/issues/222). Congelar reglas, costes y criterios antes de evaluar la validación cronológica.
 3. Reservar la prueba final para la evaluación definitiva. Las alertas operativas requieren superar los criterios de estrategia y comprobar el envío de una oportunidad en PAPER.
 
+## Revisión conjunta de candidatas de desarrollo
+
+Se cruzaron los CSV de las siete reglas diarias, las cuatro reglas y controles de baja rotación, las dos rupturas de 20 y 55 velas, las dos reglas de retroceso de tres sesiones, el cruce EMA200, la recuperación de hueco y el control semanal de 6 ATR con y sin filtro de tendencia. Total de 19 reglas distintas con ocho escenarios eToro cada una, USD 1.000 iniciales y reserva neta al stop. Se excluyeron las referencias a coste cero y las pruebas de sensibilidad que duplican una regla.
+
+Dos reglas terminaron en positivo en alguna combinación. La ruptura con volumen llegó a USD 14,48 (22 operaciones como mínimo por escenario) y el cruce EMA200 a USD 2,65 (45 operaciones). Ambas perdieron en otros escenarios. De las cinco reglas que admitieron al menos 100 operaciones en todos los escenarios, la más cercana al equilibrio fue la ruptura de 55 velas, con resultados entre −USD 216,07 y −USD 7,88. Ninguna regla fue rentable en los ocho escenarios. Los resultados son descriptivos sobre carteras con composiciones y fechas distintas y no permiten declarar una ganadora. Se conserva el período final y se mantiene el criterio de exigir margen neto, muestra y estabilidad antes de validar.
+
 ## Diagnóstico de entradas en desarrollo
 
 Ejecutar desde la raíz con el CSV del artefacto:
