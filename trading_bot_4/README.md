@@ -115,3 +115,22 @@ de la suma de ganancias de las operaciones ganadoras. En la segunda mitad
 ambos pares perdieron (USD −10,13 en BTC y −0,36 en ETH). Esta descomposición
 es descriptiva y mantiene los tamaños reales del replay. La decisión
 `STOP_HYPOTHESIS` se mantiene.
+
+## Tercera hipótesis congelada antes del replay
+
+Reversión tras una caída diaria brusca dentro de una tendencia alcista.
+Solo BTC/EUR y ETH/EUR, en largo al contado.
+
+- Señal al cierre si el precio sigue estrictamente por encima de la SMA de 200
+  cierres diarios y cae al menos dos ATR(14) en unidades de cotización EUR respecto
+  al cierre previo, usando el ATR disponible al cierre previo.
+- Entrada en la siguiente apertura UTC. Stop fijo a dos ATR(14) desde el
+  cierre de señal, usando el ATR previo a la caída. Se descarta la entrada
+  si la apertura queda en o por debajo del stop o el stop no es positivo.
+- Salida a la apertura siete días después de la entrada, o antes por stop.
+  Se aplica el tratamiento de saltos y cierre de fin de tramo del motor.
+- Se mantienen los periodos de desarrollo, capital, riesgo y ambos escenarios
+  de costes. La puerta exige 30 operaciones o más en total y beneficio neto
+  positivo en cada mitad bajo estrés, incluso al restar a cada mitad su mejor
+  operación ganadora. La resta se hace sobre las posiciones ya simuladas,
+  sin reasignar tamaños. Si falla, se cierra sin ajustar la regla.
