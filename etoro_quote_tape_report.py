@@ -195,23 +195,30 @@ def summarize_quote_snapshots(
             session_name = _market_session_at(symbol, timestamp)
             quotes_by_session.setdefault(session_name, {})[timestamp] = spread
 
+        pooled = _spread_statistics(unambiguous_quotes, min_samples)
+        session_stats = {
+            name: _spread_statistics(quotes, min_samples)
+            for name, quotes in sorted(quotes_by_session.items())
+        }
+        review = dict(session_stats[expected_session])
+        if expected_session == "unknown":
+            review["status"] = "UNKNOWN_MARKET_SESSION"
         assets_report[symbol] = {
-            **_spread_statistics(unambiguous_quotes, min_samples),
+            **review,
+            "review_quote_session": expected_session,
+            "pooled_diagnostic_statistics": pooled,
             "fresh_realtime_captures": item["fresh_capture_count"],
             "conflicting_quote_timestamps": len(by_timestamp) - len(unambiguous_quotes),
             "capture_count": item["capture_count"],
             "coverage_by_capture_session": item["coverage_by_capture_session"],
-            "spread_statistics_by_quote_session": {
-                name: _spread_statistics(quotes, min_samples)
-                for name, quotes in sorted(quotes_by_session.items())
-            },
+            "spread_statistics_by_quote_session": session_stats,
             "last_session_not_executable": item["last_session_count"],
             "missing_or_rejected": item["missing_or_rejected_count"],
         }
 
     ordered_times = sorted(captured_times)
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "mode": "FORWARD_QUOTE_SPREAD_DISTRIBUTION",
         "evidence_scope": "SAMPLED_REALTIME_QUOTES_NOT_EXECUTION_FILL_HISTORY",
         "account_data_accessed": False,
