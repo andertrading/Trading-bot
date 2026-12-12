@@ -4,6 +4,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+from statistics import median
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -122,6 +123,31 @@ def trades_in_window(asset, history, start, end, rule=None, exit_reason="WEEKLY_
     return trades
 
 
+def trade_attribution(trades):
+    by_asset = {}
+    for asset in ASSETS:
+        asset_trades = [trade for trade in trades if trade["asset"] == asset]
+        pnl = [trade["realized_pnl_usd"] for trade in asset_trades]
+        by_asset[asset] = {
+            "trades": len(pnl),
+            "net_pnl_usd": round(sum(pnl), 8),
+            "median_trade_net_usd": round(median(pnl), 8) if pnl else None,
+        }
+
+    winners = sorted(
+        (trade["realized_pnl_usd"] for trade in trades if trade["realized_pnl_usd"] > 0),
+        reverse=True,
+    )
+    return {
+        "by_asset": by_asset,
+        "winning_trades": len(winners),
+        "largest_win_usd": winners[0] if winners else None,
+        "top_three_share_of_winning_pnl_pct": (
+            round(100 * sum(winners[:3]) / sum(winners), 6) if winners else None
+        ),
+    }
+
+
 def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
     history = {asset: load_history(asset) for asset in ASSETS}
     hashes = {
@@ -159,6 +185,7 @@ def audit(rule=signals, exit_reason="WEEKLY_EXIT"):
                 "period": label, "start_utc": start.isoformat(), "end_exclusive_utc": end.isoformat(),
                 "friction_bps_per_side": friction_bps, "passive_ending_equity_usd": passive_equity,
                 **result["summary"],
+                "trade_attribution": trade_attribution(result["trades"]),
             })
 
     stress = [row for row in rows if row["friction_bps_per_side"] == 30]

@@ -106,3 +106,12 @@ de costes sobre esas mismas posiciones. Los factores de beneficio fueron
 respectivamente, sin salidas por salto a través del stop. Con 10 puntos
 básicos adicionales, la segunda mitad también perdió (USD 7,65 netos).
 Decisión `STOP_HYPOTHESIS`. No se abre el tramo reservado.
+
+El campo `trade_attribution` audita las posiciones aceptadas por el motor.
+En la primera mitad bajo estrés, BTC aportó USD 199,77 y ETH USD 97,78.
+La mediana de la operación fue negativa en ambos pares (USD −3,54 y −1,87).
+La mejor operación ganó USD 213,23. Las tres mejores concentraron el 96,43%
+de la suma de ganancias de las operaciones ganadoras. En la segunda mitad
+ambos pares perdieron (USD −10,13 en BTC y −0,36 en ETH). Esta descomposición
+es descriptiva y mantiene los tamaños reales del replay. La decisión
+`STOP_HYPOTHESIS` se mantiene.
