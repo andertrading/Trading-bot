@@ -1890,22 +1890,24 @@ def _download_twelvedata(
             if isinstance(error_payload, dict):
                 api_code = error_payload.get("code")
                 api_message = error_payload.get("message")
-        if isinstance(api_message, str):
-            # Error bodies are provider-controlled. Redact the credential and
-            # bound the text before logging; never log the response or URL.
-            api_message = api_message.replace(api_key, "[REDACTED]")[:240]
-            api_message = " ".join(api_message.split())
-        else:
-            api_message = "no disponible"
+        def safe_provider_field(value):
+            # All provider-controlled fields must be sanitized before logging.
+            if type(value) is int:
+                value = str(value)
+            if not isinstance(value, str):
+                return "no disponible"
+            if api_key:
+                value = value.replace(api_key, "[REDACTED]")
+            return " ".join(value[:240].split()) or "no disponible"
         logger.error(
             "Error de solicitud Twelve Data | %s | exception=%s | "
             "status=%s | reason=%s | api_code=%s | api_message=%s",
             asset,
             type(exc).__name__,
             status_code if status_code is not None else "sin respuesta HTTP",
-            reason or "no disponible",
-            api_code if api_code is not None else "no disponible",
-            api_message,
+            safe_provider_field(reason),
+            safe_provider_field(api_code),
+            safe_provider_field(api_message),
         )
         return None
 
