@@ -205,3 +205,9 @@ ETH/EUR, considerando 100 y 200 EUR.
 
 Sigue siendo una muestra de un solo sábado. Se conserva el escenario de
 estrés y esta recogida no reabre las reglas cripto descartadas.
+
+Se recuperaron seis muestras adicionales del mismo sábado, de 16:00 a
+21:00 UTC. El archivo ahora contiene 16 muestras por mercado y cubre
+las tres franjas de fin de semana. Las tres franjas laborables siguen
+sin cobertura archivada. El recolector ya no estaba activo al comprobarlo.
+Se mantienen los supuestos de estrés.

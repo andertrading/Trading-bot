@@ -164,3 +164,40 @@ evaluó una estrategia de oro.
 
 - [KID de EUWAX Gold II, sección 4](https://bscommodities.de/files/2026/10/bib_ewg_ii.pdf)
 - [KID de Xetra-Gold, sección 4](https://www.xetra-gold.com/fileadmin/backup/en/DE000A0S9GB0.pdf)
+
+## Comprobación de cotización en sesión del 14 de diciembre de 2026
+
+Durante la sesión regular, la ficha pública de Deutsche Börse identificó
+el instrumento DE000A0S9GB0 y la plaza Xetra (MIC XETR). Mostró un último
+cruce de EUR 110,35 a las 10:22:34 CET. En la consulta, alrededor de las
+10:38 CET, ese dato tenía unos 15 minutos de antigüedad. La ficha no
+proporcionó dos lados válidos ni tamaños, por lo que ese cruce no permite
+estimar el spread de Xetra.
+
+Para el mismo ISIN, el libro público de **Tradegate BSX** mostró EUR
+110,39 de bid y EUR 110,42 de ask, con 3.000 títulos en cada lado. La
+página marcaba la actualización general de cotizaciones a las **10:38:32
+CET** y las identificaba como de tiempo real. No se disponía de un sello
+de tiempo específico para ambos lados del instrumento. La diferencia
+de EUR 0,03 equivale a **2,72 puntos básicos** sobre el punto medio.
+Es una instantánea de Tradegate, con costes y liquidez propios de esa plaza.
+
+A ese ask, cuatro títulos representan EUR 441,68. Usando como supuesto
+EUR 1,25 de comisión IBKR por lado y EUR 0,12 de spread para cuatro
+títulos, la ida y vuelta ilustrativa en Tradegate suma EUR 2,62
+(**0,59%** sobre el nominal de compra). La tabla pública de IBKR para
+Tradegate indica tarifa de plaza de EUR 0,00 al añadir o retirar liquidez.
+La comisión base depende del plan y del enrutamiento, y ninguna de esas
+tablas confirma el coste final de esta orden para una cuenta concreta.
+El cálculo excluye custodia y no equivale a un precio garantizado.
+El 0,025% mensual de custodia publicado para Xetra-Gold sigue siendo
+un cargo a nivel depositario con repercusión al cliente sin verificar.
+
+**Decisión.** Tradegate aporta una referencia observable para una
+comparación de plazas. El spread de Xetra y la custodia efectiva siguen
+pendientes. No se realizó ninguna operación ni se evaluó una estrategia.
+
+- [Ficha pública de Xetra](https://live.deutsche-boerse.com/etf/xetra-gold-etc)
+- [Libro público de Tradegate](https://www.tradegate.de/orderbuch.php?isin=DE000A0S9GB0)
+- [Tarifa de plaza de Tradegate publicada por IBKR](https://www.interactivebrokers.com/en/accounts/fees/TRADEGATEStkFees.php?nhf=T)
+- [Comisiones de IBKR en Alemania](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php)
