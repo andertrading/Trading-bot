@@ -201,3 +201,28 @@ pendientes. No se realizó ninguna operación ni se evaluó una estrategia.
 - [Libro público de Tradegate](https://www.tradegate.de/orderbuch.php?isin=DE000A0S9GB0)
 - [Tarifa de plaza de Tradegate publicada por IBKR](https://www.interactivebrokers.com/en/accounts/fees/TRADEGATEStkFees.php?nhf=T)
 - [Comisiones de IBKR en Alemania](https://www.interactivebrokers.com/en/pricing/commissions-stocks.php)
+
+## Primera observación de bid/ask de Xetra
+
+El 15 de diciembre de 2026, Onvista publicó dos lados para Xetra
+(4GLD, DE000A0S9GB0). El bid fue **EUR 110,51** y el ask **EUR 110,54**,
+con **1.217 títulos por lado**. Los sellos de las dos cotizaciones
+fueron las **16:50:25 CET** (separados 0,51 segundos). La consulta se
+hizo a las 17:05:26 CET y el proveedor marcaba ambos lados como
+retrasados (DLY). El spread de EUR 0,03 equivale a **2,71 puntos
+básicos** del punto medio. Es una observación de precio y tamaño
+en sesión, sin garantía de ejecución en el momento de consulta.
+
+Cuatro títulos suponían EUR 442,16 antes de costes. Con la comisión
+mínima de IBKR asumida de EUR 1,25 por lado, el supuesto de plaza
+estándar de EUR 0,90 y compensación de EUR 0,02 más 0,0008% por lado,
+el coste total de ida y vuelta sumaría **EUR 4,47 (1,01%)** si se
+aplica el spread observado. La tarifa de plaza se toma del ejemplo
+general de ETF como supuesto para este ETC. Se excluye la custodia,
+la latencia y el deslizamiento adicional. La tarifa efectiva para
+el contrato y la cuenta sigue sin confirmar. Una observación
+retrasada no basta para reducir el escenario de estrés.
+
+- [Observación archivada](4gld_xetra_20261215.json)
+- [Ficha de cotizaciones públicas de Onvista](https://www.onvista.de/derivate/ETCs/18869269-A0S9GB-DE000A0S9GB0)
+- [Tarifas de Xetra publicadas por IBKR](https://www.interactivebrokers.com/en/accounts/fees/IBIS-StkFees.php?nhf=T)

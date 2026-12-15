@@ -218,3 +218,8 @@ muestra laborable (00–08 UTC). El coste simulado de ida y vuelta fue de
 como para EUR 200. El archivo pasa a 17 muestras por mercado y cuatro de
 seis franjas. Quedan pendientes las franjas laborables 08–16 y 16–24 UTC.
 Una sola observación laborable no cambia el supuesto de estrés.
+
+El 15 de diciembre se añadió la franja laborable 16–24 UTC. La nueva
+captura de las 17:05 CET dio 50,72 puntos básicos en BTC/EUR y 50,47 en
+ETH/EUR en ambos tamaños. Hay 18 muestras por mercado y cinco de seis
+franjas cubiertas. Falta la franja laborable 08–16 UTC.
