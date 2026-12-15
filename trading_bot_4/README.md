@@ -211,3 +211,10 @@ Se recuperaron seis muestras adicionales del mismo sábado, de 16:00 a
 las tres franjas de fin de semana. Las tres franjas laborables siguen
 sin cobertura archivada. El recolector ya no estaba activo al comprobarlo.
 Se mantienen los supuestos de estrés.
+
+El 15 de diciembre a las 02:35 en España peninsular se archivó la primera
+muestra laborable (00–08 UTC). El coste simulado de ida y vuelta fue de
+50,24 puntos básicos en BTC/EUR y 50,93 en ETH/EUR, tanto para EUR 100
+como para EUR 200. El archivo pasa a 17 muestras por mercado y cuatro de
+seis franjas. Quedan pendientes las franjas laborables 08–16 y 16–24 UTC.
+Una sola observación laborable no cambia el supuesto de estrés.
