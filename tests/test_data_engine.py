@@ -1838,6 +1838,31 @@ class TestTwelveDataAdjustmentMode(unittest.TestCase):
         self.assertNotIn("secret-test-key", output)
 
 
+    def test_http_diagnostics_redact_reason_and_code(self):
+        class Response:
+            status_code = 400
+            reason = "Invalid secret-test-key\nheader"
+
+            @staticmethod
+            def json():
+                return {"code": "secret-test-key", "message": "Bad request"}
+
+        error = requests.HTTPError("bad request")
+        error.response = Response()
+        with (
+            patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "secret-test-key"}),
+            patch.object(engine, "_twelvedata_request", side_effect=error),
+            self.assertLogs(level="ERROR") as captured,
+        ):
+            result = engine._download_twelvedata(
+                "TSLA", engine.ASSETS["TSLA"], "1d"
+            )
+        self.assertIsNone(result)
+        output = "\n".join(captured.output)
+        self.assertIn("reason=Invalid [REDACTED] header", output)
+        self.assertIn("api_code=[REDACTED]", output)
+        self.assertNotIn("secret-test-key", output)
+
     def test_rate_limit_logs_http_429_without_retrying_or_leaking_key(self):
         class Response:
             status_code = 429
