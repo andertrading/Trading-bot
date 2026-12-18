@@ -226,3 +226,23 @@ retrasada no basta para reducir el escenario de estrés.
 - [Observación archivada](4gld_xetra_20261215.json)
 - [Ficha de cotizaciones públicas de Onvista](https://www.onvista.de/derivate/ETCs/18869269-A0S9GB-DE000A0S9GB0)
 - [Tarifas de Xetra publicadas por IBKR](https://www.interactivebrokers.com/en/accounts/fees/IBIS-StkFees.php?nhf=T)
+
+## Custodia del intermediario y del depositario
+
+IBKR indica en su página pública de tarifas que no cobra custodia propia
+y que terceros pueden repercutir sus cargos. La información pública
+consultada el 18 de diciembre de 2026 no especifica si se traslada al
+titular de 4GLD el 0,025% mensual que publica el emisor para su
+depositario, ni cómo se aplicaría el IVA en esa cuenta.
+
+Para dimensionar ese cargo incierto, cuatro títulos valorados en EUR
+442,16 constantes representarían EUR 0,11 al mes y EUR 1,33 en doce
+meses si se trasladara íntegramente el 0,025% mensual, antes de IVA.
+Es una sensibilidad del coste de tenencia. La estimación de EUR 4,47
+de ida y vuelta anterior corresponde a la negociación. La consulta de
+Onvista se hizo fuera de sesión y no contenía bid ni ask para Xetra.
+La observación archivada del 15 de diciembre sigue siendo la referencia
+disponible para el spread.
+
+- [Política pública de otros cargos y custodia de IBKR](https://www.interactivebrokers.com/en/pricing/other-fees.php)
+- [Custodia del depositario en las preguntas frecuentes de Xetra-Gold](https://www.xetra-gold.com/en/investing-in-gold/faqs/)
