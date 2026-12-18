@@ -1,0 +1,15 @@
+{
+  "source": "https://www.onvista.de/derivate/ETCs/18869269-A0S9GB-DE000A0S9GB0",
+  "isin": "DE000A0S9GB0",
+  "mic": "XETR",
+  "retrieved_utc": "2026-12-15T16:05:26+00:00",
+  "currency": "EUR",
+  "quality": "DLY",
+  "bid_eur": "110.51",
+  "ask_eur": "110.54",
+  "bid_units": 1217,
+  "ask_units": 1217,
+  "bid_utc": "2026-12-15T15:50:25.810+00:00",
+  "ask_utc": "2026-12-15T15:50:25.300+00:00",
+  "spread_bps_mid": "2.714318"
+}
