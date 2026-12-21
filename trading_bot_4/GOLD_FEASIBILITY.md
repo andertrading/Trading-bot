@@ -246,3 +246,22 @@ disponible para el spread.
 
 - [Política pública de otros cargos y custodia de IBKR](https://www.interactivebrokers.com/en/pricing/other-fees.php)
 - [Custodia del depositario en las preguntas frecuentes de Xetra-Gold](https://www.xetra-gold.com/en/investing-in-gold/faqs/)
+
+## Segunda observación de bid/ask de Xetra
+
+El 21 de diciembre de 2026, Onvista mostró para 4GLD en Xetra un bid
+de EUR 109,57 y un ask de EUR 109,60, con 1.187 títulos por lado.
+Los sellos correspondían a las 10:17:32 y 10:17:31 CET, respectivamente.
+La consulta fue a las 10:52:13 CET. El proveedor marcaba ambos lados
+como retrasados (DLY) y tenían unos 35 minutos de antigüedad.
+El spread era de EUR 0,03, o 2,74 puntos básicos sobre el punto medio.
+
+Con los mismos supuestos de corretaje, plaza y compensación, la ida
+y vuelta de cuatro títulos costaría EUR 4,47 sobre un nominal de EUR
+438,40, aproximadamente un 1,02% antes de custodia. La tarifa efectiva
+del contrato y la cuenta sigue pendiente de confirmación. Las dos
+observaciones muestran una diferencia nominal similar en el libro, con
+un alcance limitado para estimar ejecución y deslizamiento.
+
+- [Segunda observación archivada](4gld_xetra_20261221.json)
+- [Ficha pública de Onvista](https://www.onvista.de/derivate/ETCs/18869269-A0S9GB-DE000A0S9GB0)

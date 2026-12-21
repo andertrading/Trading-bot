@@ -223,3 +223,9 @@ El 15 de diciembre se añadió la franja laborable 16–24 UTC. La nueva
 captura de las 17:05 CET dio 50,72 puntos básicos en BTC/EUR y 50,47 en
 ETH/EUR en ambos tamaños. Hay 18 muestras por mercado y cinco de seis
 franjas cubiertas. Falta la franja laborable 08–16 UTC.
+
+El 21 de diciembre a las 10:52 CET se cubrió la franja laborable 08–16 UTC
+que faltaba. La ida y vuelta simulada dio 50,24 puntos básicos en BTC/EUR
+y 50,07 en ETH/EUR en ambos tamaños. El archivo cubre las seis franjas
+con 19 muestras por mercado. La cobertura laborable consta de una
+observación por franja, por lo que se mantiene el supuesto de estrés.
