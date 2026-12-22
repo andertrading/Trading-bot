@@ -265,3 +265,22 @@ un alcance limitado para estimar ejecución y deslizamiento.
 
 - [Segunda observación archivada](4gld_xetra_20261221.json)
 - [Ficha pública de Onvista](https://www.onvista.de/derivate/ETCs/18869269-A0S9GB-DE000A0S9GB0)
+
+## Tercera observación de bid/ask de Xetra
+
+El 22 de diciembre de 2026 a las 10:32:13 CET, Onvista registró para
+4GLD en Xetra un bid de EUR 107,82 (1.179 títulos) y un ask de EUR
+107,86 (2.947 títulos). La consulta de las 10:47:16 CET marcaba la
+cotización como retrasada (DLY). El spread fue de EUR 0,04, o
+3,71 puntos básicos sobre el punto medio, frente a EUR 0,03 en las dos
+observaciones anteriores.
+
+Cuatro títulos representaban EUR 431,44 al ask. Con los supuestos de
+corretaje, plaza y compensación ya descritos, la ida y vuelta costaría
+EUR 4,51 (1,04%) antes de custodia. Las tres observaciones retrasadas
+muestran un spread de EUR 0,03–0,04. La tarifa efectiva para el contrato
+y la cuenta sigue pendiente de confirmación, por lo que se conserva el
+escenario de estrés.
+
+- [Tercera observación archivada](4gld_xetra_20261222.json)
+- [Ficha pública de Onvista](https://www.onvista.de/derivate/ETCs/18869269-A0S9GB-DE000A0S9GB0)
